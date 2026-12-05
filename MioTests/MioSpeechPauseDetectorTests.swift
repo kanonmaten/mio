@@ -72,6 +72,59 @@ final class MioSpeechPauseDetectorTests: XCTestCase {
         XCTAssertEqual(tail.endedAt.timeIntervalSince1970, 1_013.5, accuracy: 1e-6)
     }
 
+    /// A steady hum that never goes away, and a speaker whose level moves around it. The room
+    /// tone has to be the room next to the pause: measured over the whole window, the soft words
+    /// set it and the pause disappears behind it.
+    func testSteadyHumRoomUsesThePauseInsteadOfWaitingForTheForcedCut() {
+        var energies = Array(repeating: 30_000.0, count: 900)      // soft, distant speech
+        for phrase in stride(from: 0, to: 900, by: 60) {
+            for frame in phrase..<min(900, phrase + 40) { energies[frame] = 110_000 }
+        }
+        for frame in 825..<840 { energies[frame] = 5_000 }          // 300 ms of the room alone
+        XCTAssertNil(detector.coreEnd(energies: Array(energies[0..<881]), coreStart: 0),
+                     "the pause at 16.5 s needs its second of right context")
+        XCTAssertEqual(detector.coreEnd(energies: energies, coreStart: 0), 832,
+                       "cut in the middle of the pause instead of at the forced 22 s cut")
+    }
+
+    /// The same room as actual sound: a 50 Hz mains hum under the speech, and a pause where only
+    /// the hum is left. A steady tone has the same energy in every frame, so it must read as the
+    /// room that the assembler cuts through, never as something to cut at.
+    func testAssemblerCutsInsideThePauseAboveAFiftyHertzHum() throws {
+        let hum = Self.pcm(seconds: 0.5, amplitude: 100, frequency: 50)
+        let speech = Self.mix(Self.pcm(seconds: 12, amplitude: 300),
+                              Self.pcm(seconds: 12, amplitude: 100, frequency: 50))
+        let rest = Self.mix(Self.pcm(seconds: 3, amplitude: 300),
+                            Self.pcm(seconds: 3, amplitude: 100, frequency: 50))
+        var assembler = AudioChunkAssembler(sessionID: UUID())
+        let chunks = Self.feed(speech + hum + rest, to: &assembler, origin: Date(timeIntervalSince1970: 1_000))
+        let first = try XCTUnwrap(chunks.first)
+        XCTAssertEqual(chunks.count, 1)
+        XCTAssertEqual(first.coreEnd, 607 * 320, "cut in the middle of the 300 ms that confirmed the pause")
+        XCTAssertEqual(first.pcm.count, (607 + 50) * 320 * 2)
+    }
+
+    /// Speech without a single 300 ms gap keeps every frame above the room tone around it, so no
+    /// run opens and the request runs into the forced cut, which stops at 22 s.
+    func testContinuousSpeechOverTheHumIsForcedToTheTwentyTwoSecondCut() {
+        let energies = Array(repeating: 65_000.0, count: 1_150)     // 60 000 speech over 5 000 room
+        XCTAssertNil(detector.coreEnd(energies: Array(energies[0..<1_149]), coreStart: 0),
+                     "22 s core plus 1 s of right context is not buffered yet")
+        XCTAssertEqual(detector.coreEnd(energies: energies, coreStart: 0), 1_100,
+                       "every 300 ms window ties, and the latest one keeps requests long")
+    }
+
+    /// One very loud frame — a chair, a cough — right before the pause must not lift the room
+    /// tone: only the quiet quarter of the short window is the room, while a mean would have
+    /// followed the loud frame and lost the pause.
+    func testOneLoudFrameDoesNotRaiseTheRoomToneOfThePause() {
+        var energies = Array(repeating: 22_000.0, count: 700)   // a quiet room: the hum is 5 000
+        energies[636] = 4_000_000                               // one frame of a chair
+        for frame in 640..<660 { energies[frame] = 5_000 }       // 300 ms of the room alone
+        XCTAssertNil(detector.coreEnd(energies: Array(energies[0..<696]), coreStart: 0))
+        XCTAssertEqual(detector.coreEnd(energies: energies, coreStart: 0), 647)
+    }
+
     func testEveryRequestStaysWithinApiLimitsAndCoresWithinEightToTwentyTwoSeconds() {
         // Speech with pauses every 3 s, then continuous speech, then silence.
         var audio = Data()
@@ -117,14 +170,31 @@ final class MioSpeechPauseDetectorTests: XCTestCase {
         return chunks
     }
 
-    private static func pcm(seconds: Double, amplitude: Double, constant: Bool = false) -> Data {
+    private static func pcm(seconds: Double, amplitude: Double, frequency: Double = 440,
+                            constant: Bool = false) -> Data {
         let count = Int((seconds * 16_000).rounded())
         var data = Data(capacity: count * 2)
         for index in 0..<count {
-            let value = constant ? amplitude : amplitude * sin(2 * Double.pi * 440 * Double(index) / 16_000)
+            let value = constant ? amplitude : amplitude * sin(2 * Double.pi * frequency * Double(index) / 16_000)
             var sample = Int16(value.rounded()).littleEndian
             withUnsafeBytes(of: &sample) { data.append(contentsOf: $0) }
         }
         return data
+    }
+
+    /// Adds two signals sample by sample, the way one microphone hears a room at once.
+    private static func mix(_ first: Data, _ second: Data) -> Data {
+        let count = min(first.count, second.count) / 2
+        var data = Data(capacity: count * 2)
+        for index in 0..<count {
+            let sum = sample(first, index) + sample(second, index)
+            var value = Int16(clamping: sum).littleEndian
+            withUnsafeBytes(of: &value) { data.append(contentsOf: $0) }
+        }
+        return data
+    }
+
+    private static func sample(_ pcm: Data, _ index: Int) -> Int {
+        Int(Int16(littleEndian: pcm.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: index * 2, as: Int16.self) }))
     }
 }
