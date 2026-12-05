@@ -34,7 +34,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends python3 ca-certificates curl gcc libc6-dev \
             libssl-dev
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Tillåt arbetskopian för git i containern
@@ -65,13 +65,18 @@ jobs:
           # Pianissimo's test dependencies come from the uv cache instead of PyPI on every run.
           enable-cache: true
           cache-dependency-glob: transcription-server/uv.lock
+      - name: Linta arbetsflödena med zizmor
+        # zizmor läser arbetsflödena och dependabot.yml och avslutar med kod 14 när något hittas.
+        # Bara containerbilden är undantagen i .github/zizmor.yml. Körs utan nätverk så att
+        # kontrollen blir förutsägbar; kända sårbarheter täcks av Dependabot i stället.
+        run: uvx zizmor@1.33.1 --offline .
       - name: Kör samma lokala verifiering
         # The control panel runs in the parallel control job; the receipt records it as SKIPPED
         # and the result as PARTIAL, so check both jobs for a commit.
         run: cargo run --locked --manifest-path "$GITHUB_WORKSPACE/tools/Cargo.toml" -- verify --skip-control --logs-dir "$GITHUB_WORKSPACE/.mio-verification"
       - name: Spara syntetiska kontrollresultat
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Mio-Linux-verification
           # Workspace-relative paths resolve identically inside the job container.
@@ -91,7 +96,7 @@ jobs:
     # GPUI (gpui-kit) takes most of this to compile with a cold cache.
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Installera GPUI-biblioteken
