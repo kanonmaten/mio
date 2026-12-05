@@ -87,10 +87,11 @@ class Pianissimo:
 
     def load(self):
         # Import lazily so /health remains responsive while the GPU model loads.
+        from pathlib import Path
+
         import torch
         from huggingface_hub import snapshot_download
         from nemo.collections.asr.models import ASRModel
-        from pathlib import Path
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA required")
         folder = Path(snapshot_download(repo_id=self.model_id, revision=self.revision,
@@ -160,11 +161,11 @@ class Pianissimo:
             self.transcribe(bytes(16_000 * 2))
             in_time()
             self.vocabulary = len(phrases) if boosted else 0
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — the word list stays as it was
             log.warning("Egna ord kunde inte laddas om (%s); ordlistan är som förut.", type(error).__name__)
             try:
                 self.model.change_decoding_strategy(previous)
-            except Exception as restore_error:
+            except Exception as restore_error:  # noqa: BLE001 — restoring decoding is best effort
                 log.warning("Avkodningen kunde inte återställas (%s).", type(restore_error).__name__)
 
     def vocabulary_size(self):

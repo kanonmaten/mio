@@ -147,7 +147,7 @@ class SpeakerLabeler:
             self.diarizer.load()
             self.status = "ready"
             log.warning("Talarmärkning aktiv.")
-        except Exception as error:  # the diarizer is optional; transcription continues
+        except Exception as error:  # noqa: BLE001 — the diarizer is optional; transcription continues
             self.status = "off"
             log.warning("Talarmärkning avstängd: modellen kunde inte laddas (%s).", type(error).__name__)
 
@@ -164,7 +164,7 @@ class SpeakerLabeler:
             segments, state = self.diarizer.diarize(core, state)
             segments = valid_segments(segments, len(core) / RATE)
             self.sessions.checkin(chunk.session_id, state)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — words still arrive, only without a speaker
             self.sessions.drop(chunk.session_id)
             log.warning("Talarmärkning misslyckades för en ljuddel (%s); orden saknar talare.",
                         type(error).__name__)
@@ -206,10 +206,11 @@ class SortformerDiarizer:
         self.model = None
 
     def load(self):
+        from pathlib import Path
+
         import torch
         from huggingface_hub import snapshot_download
         from nemo.collections.asr.models import SortformerEncLabelModel
-        from pathlib import Path
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA required")
         folder = Path(snapshot_download(repo_id=self.model_id, revision=self.revision,

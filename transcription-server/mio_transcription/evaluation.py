@@ -92,7 +92,7 @@ def add_noise(audio, rng, level_dbfs=-60.0):
 def overlap_mix(first, second, overlap_seconds):
     """`second` starts `overlap_seconds` before `first` ends (turn-taking with overlap)."""
     first, second = np.asarray(first, dtype=np.float64), np.asarray(second, dtype=np.float64)
-    start = max(len(first) - int(round(overlap_seconds * RATE)), 0)
+    start = max(len(first) - round(overlap_seconds * RATE), 0)
     mixed = np.zeros(max(len(first), start + len(second)))
     mixed[:len(first)] += first
     mixed[start:start + len(second)] += second

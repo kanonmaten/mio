@@ -1,9 +1,18 @@
 import numpy as np
 import pytest
 
-from mio_transcription.preprocess import (MAX_GAIN_DB, RATE, TARGET_DBFS, float_to_pcm, frame_levels_db,
-                                          highpass, normalization_gain_db, pcm_to_float, preprocess,
-                                          preprocess_pcm)
+from mio_transcription.preprocess import (
+    MAX_GAIN_DB,
+    RATE,
+    TARGET_DBFS,
+    float_to_pcm,
+    frame_levels_db,
+    highpass,
+    normalization_gain_db,
+    pcm_to_float,
+    preprocess,
+    preprocess_pcm,
+)
 
 TIME = np.arange(8 * RATE) / RATE
 

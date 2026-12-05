@@ -1,20 +1,30 @@
 import asyncio
-from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
 import hmac
-from importlib.metadata import PackageNotFoundError, version as package_version
 import json
 import logging
 import os
 import re
 import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as package_version
 from uuid import UUID
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
-from .core import (Chunk, MAX_BYTES, MAX_RESPONSE_BYTES, RATE, RequestError, decode_wave,
-                   validate_backend_words, validate_backend_metadata)
+
+from .core import (
+    MAX_BYTES,
+    MAX_RESPONSE_BYTES,
+    RATE,
+    Chunk,
+    RequestError,
+    decode_wave,
+    validate_backend_metadata,
+    validate_backend_words,
+)
 from .preprocess import float_to_pcm, pcm_to_float, preprocess
 from .speakers import SpeakerLabeler, strip_speakers
 from .vocabulary import PhoneVocabulary, VocabularyFull, normalize_phrase
@@ -92,7 +102,7 @@ def create_app(backend=None, token=None, inference_timeout=45, fatal_exit=os._ex
                 side_executor.submit(labeler.load)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 — any load failure must restart the process, whatever it was
             state["status"] = "failed"
             # A stuck/native CUDA operation cannot safely be reused after a timeout.
             # systemd restarts the complete process. Never print exception payloads.
@@ -144,7 +154,7 @@ def create_app(backend=None, token=None, inference_timeout=45, fatal_exit=os._ex
         # Additive and optional: a backend without own-word support reports none.
         try:
             size = getattr(backend, "vocabulary_size", lambda: 0)()
-        except Exception:
+        except Exception:  # noqa: BLE001 — a backend without own words reports none
             return 0
         return size if isinstance(size, int) and not isinstance(size, bool) and 0 <= size <= 500 else 0
 
@@ -182,7 +192,7 @@ def create_app(backend=None, token=None, inference_timeout=45, fatal_exit=os._ex
                 audio = preprocess(audio)
                 model_pcm = float_to_pcm(audio)
                 preprocess_ms = (time.monotonic() - preprocess_started) * 1_000
-            except Exception as error:  # cleanup is an enhancement, never a reason to drop speech
+            except Exception as error:  # noqa: BLE001 — cleanup is an enhancement, never a reason to drop speech
                 if not state["preprocess_warned"]:
                     state["preprocess_warned"] = True
                     log.warning("Förbehandling misslyckades (%s); originalljudet används.", type(error).__name__)
@@ -203,7 +213,7 @@ def create_app(backend=None, token=None, inference_timeout=45, fatal_exit=os._ex
         reload never stops the transcription, and the journal line has the type name only."""
         try:
             reload(timeout=reload_timeout)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — a failing reload never stops transcription
             log.warning("Egna ord kunde inte laddas om (%s); ordlistan är som förut.", type(error).__name__)
 
     def hold_until_reloaded(loop, pending):
@@ -257,13 +267,13 @@ def create_app(backend=None, token=None, inference_timeout=45, fatal_exit=os._ex
             while len(cache) > 8:
                 cache.popitem(last=False)
             return body
-        except asyncio.TimeoutError:
+        except TimeoutError:
             state["status"] = "failed"
             fatal_exit(1)
             raise RequestError(503, "inference_timeout") from None
         except RequestError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 — every model failure is one 503 and a restart
             state["status"] = "failed"
             fatal_exit(1)
             raise RequestError(503, "model_failed") from None
@@ -295,7 +305,7 @@ def create_app(backend=None, token=None, inference_timeout=45, fatal_exit=os._ex
             chunk = Chunk.from_headers(request.headers)
             try:
                 body = await asyncio.wait_for(read_audio(request), 10)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 raise RequestError(408, "body_timeout") from None
             pcm = decode_wave(body, chunk)
             key = (chunk.session_id, chunk.chunk_id)
@@ -340,7 +350,7 @@ def create_app(backend=None, token=None, inference_timeout=45, fatal_exit=os._ex
             raise RequestError(415, "json_required")
         try:
             body = await asyncio.wait_for(read_small_body(request, MAX_VOCABULARY_BODY), 10)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise RequestError(408, "body_timeout") from None
         try:
             payload = json.loads(body.decode("utf-8"))

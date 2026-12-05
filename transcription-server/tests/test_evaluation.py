@@ -1,13 +1,24 @@
 import importlib.util
-from pathlib import Path
 import wave
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from mio_transcription.evaluation import (CONDITIONS, add_noise, attenuate, edit_distance, lowpass,
-                                          normalize_text, overlap_mix, peak_safe, reverberate, rms_dbfs,
-                                          synthetic_impulse_response, word_error_rate)
+from mio_transcription.evaluation import (
+    CONDITIONS,
+    add_noise,
+    attenuate,
+    edit_distance,
+    lowpass,
+    normalize_text,
+    overlap_mix,
+    peak_safe,
+    reverberate,
+    rms_dbfs,
+    synthetic_impulse_response,
+    word_error_rate,
+)
 from mio_transcription.preprocess import RATE, float_to_pcm
 
 TIME = np.arange(2 * RATE) / RATE
@@ -24,12 +35,12 @@ def test_swedish_normalization():
 
 
 def test_edit_distance_counts_each_error_type():
-    assert edit_distance("a b c".split(), "a b c".split()) == 0
-    assert edit_distance("a b c".split(), "a x c".split()) == 1
-    assert edit_distance("a b c".split(), "a c".split()) == 1
-    assert edit_distance("a b c".split(), "a b b c".split()) == 1
-    assert edit_distance([], "a b".split()) == 2
-    assert edit_distance("a b".split(), []) == 2
+    assert edit_distance(["a", "b", "c"], ["a", "b", "c"]) == 0
+    assert edit_distance(["a", "b", "c"], ["a", "x", "c"]) == 1
+    assert edit_distance(["a", "b", "c"], ["a", "c"]) == 1
+    assert edit_distance(["a", "b", "c"], ["a", "b", "b", "c"]) == 1
+    assert edit_distance([], ["a", "b"]) == 2
+    assert edit_distance(["a", "b"], []) == 2
 
 
 def test_corpus_wer_uses_total_reference_words():

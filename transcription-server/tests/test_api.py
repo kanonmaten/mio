@@ -1,18 +1,17 @@
-import asyncio
+import threading
+import time
+import wave
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
-import threading
-import time
 from uuid import uuid4
-import wave
 
-from fastapi.testclient import TestClient
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 
 from mio_transcription.app import create_app
-from mio_transcription.core import Chunk, RequestError, decode_wave, normalize_words
+from mio_transcription.core import RequestError, normalize_words
 
 TOKEN = "synthetic_test_token_" + "x" * 32
 
