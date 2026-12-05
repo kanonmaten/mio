@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use zbus::blocking::Connection;
+use zbus::Connection;
 
 /// The login entry `control/install.sh` installs, kept identical so the toggle can restore it.
 pub const AUTOSTART_ENTRY: &str = include_str!("../../desktop/app.mio.control-autostart.desktop");
@@ -115,17 +115,24 @@ pub struct Inhibition {
 
 pub fn inhibit() -> Result<Inhibition, String> {
     let unavailable = |_| "Skrivbordet tar inte emot begäran om att hålla datorn vaken (org.freedesktop.PowerManagement saknas).".to_owned();
-    let connection = Connection::session().map_err(unavailable)?;
-    let reply = connection
-        .call_method(Some(POWER), INHIBIT_PATH, Some(INHIBIT), "Inhibit", &("Mio Kontroll", "Mio transkriberar och svarar telefonen"))
-        .map_err(unavailable)?;
-    let cookie = reply.body().deserialize::<u32>().map_err(unavailable)?;
+    let connection = zbus::block_on(Connection::session()).map_err(unavailable)?;
+    let cookie = zbus::block_on(async {
+        let reply = connection
+            .call_method(Some(POWER), INHIBIT_PATH, Some(INHIBIT), "Inhibit", &("Mio Kontroll", "Mio transkriberar och svarar telefonen"))
+            .await?;
+        reply.body().deserialize::<u32>()
+    })
+    .map_err(unavailable)?;
     Ok(Inhibition { connection, cookie })
 }
 
 impl Drop for Inhibition {
     fn drop(&mut self) {
-        let _ = self.connection.call_method(Some(POWER), INHIBIT_PATH, Some(INHIBIT), "UnInhibit", &(self.cookie,));
+        // zbus 6 has no blocking API and no async drop, so the release is one `block_on` here. That
+        // still works whatever thread drops this: the connection runs on the zruntime of the thread
+        // that made `inhibit()`, and zruntime's helper thread drives it while no `block_on` runs
+        // there, so a release from the panel's thread waits for that request and no longer.
+        let _ = zbus::block_on(self.connection.call_method(Some(POWER), INHIBIT_PATH, Some(INHIBIT), "UnInhibit", &(self.cookie,)));
     }
 }
 
