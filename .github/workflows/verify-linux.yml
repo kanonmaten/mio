@@ -82,6 +82,12 @@ jobs:
           tools_bin="$(uv tool dir --bin)"
           export PATH="$tools_bin:$PATH"
           actionlint
+      - name: Linta Pianissimo med ruff
+        # Reglerna står i transcription-server/pyproject.toml. Steget körs före de långa byggena
+        # så att oanvända importer och blinda except syns direkt.
+        run: |
+          cd transcription-server
+          uvx ruff@0.17.6 check .
       - name: Kör samma lokala verifiering
         # The control panel runs in the parallel control job; the receipt records it as SKIPPED
         # and the result as PARTIAL, so check both jobs for a commit.

@@ -21,3 +21,8 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["mio_transcription*"]
+
+[tool.ruff]
+# Standardreglerna räcker: de fångar oanvända och osorterade importer, loopvariabler som
+# binds i ett sent anrop och blinda except. E501 slås medvetet inte på — några rader i
+# app.py och i testerna är långa men läsbara, och en radbrytning skulle bara flytta kod.
