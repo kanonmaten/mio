@@ -1,0 +1,41 @@
+# Veckovisa versionsuppdateringar: patch och minor samlas per ekosystem i en pull request som
+# granskas och går genom CI som allt annat, i stället för en bot som öppnar en PR per paket.
+# Majorversioner hålls utanför grupperingen och kommer som egen PR, eftersom de kan bryta API:er.
+# Nedkylningen väntar sju dagar innan en ny utgåva tas emot, så en kapad utgåva hinner dras
+# tillbaka först. Ett manifest per post: Dependabot läser en katalog i taget.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /tools
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      patch-minor: { update-types: [patch, minor] }
+  - package-ecosystem: cargo
+    directory: /server
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      patch-minor: { update-types: [patch, minor] }
+  - package-ecosystem: cargo
+    directory: /control
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      patch-minor: { update-types: [patch, minor] }
+    ignore:
+      # Verifieraren kräver den exakta "=X.Y.Z"-pinnen (tools/src/project.rs); en bot-PR som
+      # höjde versionen skulle underkännas, så gpui-kit uppgraderas för hand.
+      - dependency-name: gpui-kit
+  - package-ecosystem: uv
+    directory: /transcription-server
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      patch-minor: { update-types: [patch, minor] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      patch-minor: { update-types: [patch, minor] }
