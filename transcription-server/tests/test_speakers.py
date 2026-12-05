@@ -41,8 +41,12 @@ def test_zero_length_word_uses_its_point():
 
 def test_probability_runs_become_segments():
     probabilities = np.array([[.9, .1], [.8, .7], [.1, .9], [.1, .1], [.9, .1]])
-    assert segments_from_probabilities(probabilities, 0.08) == pytest.approx(
-        [(0.0, 0.16, 0), (0.08, 0.24, 1), (0.32, 0.4, 0)])
+    segments, expected = segments_from_probabilities(probabilities, 0.08), [
+        (0.0, 0.16, 0), (0.08, 0.24, 1), (0.32, 0.4, 0)]
+    # pytest 9 refuses approx() on a sequence of sequences, so compare one segment at a time.
+    assert len(segments) == len(expected)
+    for got, want in zip(segments, expected):
+        assert got == pytest.approx(want)
     assert segments_from_probabilities(np.zeros((0, 4)), 0.08) == []
 
 
