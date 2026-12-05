@@ -150,8 +150,8 @@ pub fn workflow_contract_issues(name: &str, workflow: &Value) -> Vec<String> {
             vec![
                 (
                     job.get("runs-on").and_then(Value::as_str) == Some("ubuntu-24.04")
-                        && job.get("container").and_then(Value::as_str) == Some("swift:6.3.3-noble"),
-                    "Ubuntu 24.04 och Swift 6.3.3 Noble",
+                        && job.get("container").and_then(Value::as_str) == Some("swift:6.4.3-noble"),
+                    "Ubuntu 24.04 och Swift 6.4.3 Noble",
                 ),
                 (
                     commands.contains("tools/Cargo.toml") && commands.contains("-- verify") && commands.contains("--logs-dir"),
