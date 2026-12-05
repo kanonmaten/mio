@@ -192,6 +192,13 @@ final class AudioReliabilityTests: XCTestCase {
         // waits for ordered delivery, so release the callback before awaiting it.
         fixture.gapGate.open()
         await stop.value
+        // The ordering that stop() must hold — the gap delivered before it returns — is asserted
+        // by testStopDeliversGapEmittedDuringDrainBeforeReturning with a gate that makes the race
+        // deterministic. Here the gap is allowed to land on another thread after stop() returns,
+        // because a loaded machine otherwise fails this test without the code being wrong (MIO-60
+        // asks whether the ordering itself can be broken).
+        await waitUntil { fixture.events.gaps.count == 1 }
+        await settle()
         XCTAssertEqual(fixture.events.gaps.count, 1)
     }
 
