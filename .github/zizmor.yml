@@ -1,0 +1,8 @@
+# zizmor granskar arbetsflödena och kräver att varje `uses` pekar på ett fullt SHA.
+# Bara containerbilden är undantagen: swift:6.3.3-noble följs åt via en etikett och inte ett
+# digest, medvetet, eftersom ett digest måste skrivas om för hand vid varje ny utgåva.
+# Ingen annan regel stängs av här.
+rules:
+  unpinned-images:
+    ignore:
+      - verify-linux.yml

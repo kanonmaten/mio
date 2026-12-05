@@ -3,8 +3,14 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from mio_transcription.speakers import (SpeakerLabeler, SpeakerSessions, assign_speakers,
-                                        segments_from_probabilities, strip_speakers, valid_segments)
+from mio_transcription.speakers import (
+    SpeakerLabeler,
+    SpeakerSessions,
+    assign_speakers,
+    segments_from_probabilities,
+    strip_speakers,
+    valid_segments,
+)
 
 
 class Clock:
@@ -61,7 +67,7 @@ def test_sessions_expire_after_idle_ttl_and_are_bounded():
     clock = Clock()
     sessions = SpeakerSessions(ttl=600, max_sessions=2, clock=clock)
     for name in ("a", "b", "c"):
-        sessions.checkin(name, sessions.checkout(name, lambda: name.upper()))
+        sessions.checkin(name, sessions.checkout(name, lambda name=name: name.upper()))
     assert len(sessions) == 2                                    # oldest ("a") evicted
     assert sessions.checkout("a", lambda: "new") == "new"
     sessions.checkin("b", sessions.checkout("b", lambda: "unused"))

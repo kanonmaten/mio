@@ -1,0 +1,5 @@
+# actionlint känner inte igen GitHubs värdade Mac-körare xcode-27 (listan i verktyget är
+# äldre), och rapporterar den annars som en okänd etikett. Den är ingen självhostad körare.
+self-hosted-runner:
+  labels:
+    - xcode-27

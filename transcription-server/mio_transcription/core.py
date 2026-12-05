@@ -1,10 +1,10 @@
+import math
+import re
+import wave
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
-import math
-import re
 from uuid import UUID
-import wave
 
 RATE = 16_000
 MAX_BYTES = 1_048_576

@@ -34,7 +34,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends python3 ca-certificates curl gcc libc6-dev \
             libssl-dev
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Tillåt arbetskopian för git i containern
@@ -65,13 +65,36 @@ jobs:
           # Pianissimo's test dependencies come from the uv cache instead of PyPI on every run.
           enable-cache: true
           cache-dependency-glob: transcription-server/uv.lock
+      - name: Linta arbetsflödena med zizmor
+        # zizmor läser arbetsflödena och dependabot.yml och avslutar med kod 14 när något hittas.
+        # Bara containerbilden är undantagen i .github/zizmor.yml. Körs utan nätverk så att
+        # kontrollen blir förutsägbar; kända sårbarheter täcks av Dependabot i stället.
+        run: uvx zizmor@1.33.1 --offline .
+      - name: Linta arbetsflödena med actionlint
+        # actionlint granskar uttryck och anropar shellcheck på `run:`-skripten när shellcheck
+        # finns i PATH. Det finns ingen actionlint i uvx (det är ett Go-program), så båda
+        # binärerna installeras som uv-verktyg. .github/actionlint.yaml deklarerar xcode-27.
+        run: |
+          set -eu
+          uv tool install --quiet actionlint-py==1.7.12.25
+          uv tool install --quiet shellcheck-py==0.11.0.1
+          # Separat tilldelning: shellcheck SC2155, så att ett fel i kommandot syns i stället för att maskeras.
+          tools_bin="$(uv tool dir --bin)"
+          export PATH="$tools_bin:$PATH"
+          actionlint
+      - name: Linta Pianissimo med ruff
+        # Reglerna står i transcription-server/pyproject.toml. Steget körs före de långa byggena
+        # så att oanvända importer och blinda except syns direkt.
+        run: |
+          cd transcription-server
+          uvx ruff@0.17.6 check .
       - name: Kör samma lokala verifiering
         # The control panel runs in the parallel control job; the receipt records it as SKIPPED
         # and the result as PARTIAL, so check both jobs for a commit.
         run: cargo run --locked --manifest-path "$GITHUB_WORKSPACE/tools/Cargo.toml" -- verify --skip-control --logs-dir "$GITHUB_WORKSPACE/.mio-verification"
       - name: Spara syntetiska kontrollresultat
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Mio-Linux-verification
           # Workspace-relative paths resolve identically inside the job container.
@@ -91,7 +114,7 @@ jobs:
     # GPUI (gpui-kit) takes most of this to compile with a cold cache.
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Installera GPUI-biblioteken

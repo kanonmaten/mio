@@ -6,16 +6,15 @@ import stat
 import threading
 import time
 
-from fastapi.testclient import TestClient
 import pytest
+from fastapi.testclient import TestClient
+from test_api import TOKEN, Backend, audio, headers
+from test_vocabulary import Model
 
 from mio_transcription.app import create_app
 from mio_transcription.backend import Pianissimo
 from mio_transcription.core import MAX_VOCABULARY
 from mio_transcription.vocabulary import PhoneVocabulary, normalize_phrase, read_merged
-
-from test_api import TOKEN, Backend, audio, headers
-from test_vocabulary import Model
 
 WORD = "Åsa Lindqvist"
 
@@ -102,7 +101,8 @@ def test_a_word_is_appended_once_and_reloaded_before_the_next_transcription(phon
         assert post(client, {"phrase": WORD}).json() == {"added": False, "vocabulary": 2}
         assert post(client, {"phrase": "Klang AI"}).json()["added"] is False, "the /etc list counts too"
         assert not backend.requested, "a word that already exists does not reload the decoder"
-    text = open(phone.phone_path, encoding="utf-8").read()
+    with open(phone.phone_path, encoding="utf-8") as handle:
+        text = handle.read()
     assert text == f"{WORD}\n"
     assert stat.S_IMODE(os.stat(phone.phone_path).st_mode) == 0o600
     assert "Åsa" not in caplog.text and "Lindqvist" not in caplog.text
@@ -131,7 +131,8 @@ def test_limits_auth_and_content_type(phone):
         too_large = post(client, b'{"phrase":"' + b"a" * 1_100 + b'"}')
         assert too_large.status_code == 413
         assert post(client, {"phrase": "x" * 100}).status_code == 200, "100 bytes is allowed"
-    assert open(phone.phone_path, encoding="utf-8").read() == "x" * 100 + "\n"
+    with open(phone.phone_path, encoding="utf-8") as handle:
+        assert handle.read() == "x" * 100 + "\n"
 
 
 def test_a_full_list_answers_409(phone):
@@ -143,7 +144,8 @@ def test_a_full_list_answers_409(phone):
         response = post(client, {"phrase": "en till"})
         assert response.status_code == 409 and response.json() == {"error": "vocabulary_full"}
         assert post(client, {"phrase": "ord3"}).json()["added"] is False, "an existing word is still recognised"
-    assert open(phone.phone_path, encoding="utf-8").read() == "sista\n"
+    with open(phone.phone_path, encoding="utf-8") as handle:
+        assert handle.read() == "sista\n"
 
 
 def test_an_unwritable_state_directory_never_stops_transcription(files, caplog):
@@ -171,7 +173,8 @@ def test_a_hand_edited_phone_file_without_final_newline_gets_a_new_line(phone):
     with open(phone.phone_path, "w", encoding="utf-8") as file:
         file.write("Rix Vox")
     assert phone.add("Pianissimo") is True
-    assert open(phone.phone_path, encoding="utf-8").read() == "Rix Vox\nPianissimo\n"
+    with open(phone.phone_path, encoding="utf-8") as handle:
+        assert handle.read() == "Rix Vox\nPianissimo\n"
 
 
 def test_phrase_normalisation():

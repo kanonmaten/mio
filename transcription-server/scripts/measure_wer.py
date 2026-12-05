@@ -14,18 +14,18 @@ import argparse
 import csv
 import json
 import os
-from pathlib import Path
 import sys
 import time
 import wave
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import numpy as np  # noqa: E402
+import numpy as np
 
-from mio_transcription.backend import PRECISIONS  # noqa: E402
-from mio_transcription.evaluation import CONDITIONS, word_error_rate  # noqa: E402
-from mio_transcription.preprocess import RATE, float_to_pcm, pcm_to_float, preprocess  # noqa: E402
+from mio_transcription.backend import PRECISIONS
+from mio_transcription.evaluation import CONDITIONS, word_error_rate
+from mio_transcription.preprocess import RATE, float_to_pcm, pcm_to_float, preprocess
 
 MAX_SECONDS = 24
 FORBIDDEN = (Path("/var/lib/mio-transcription"), Path("/etc"))
