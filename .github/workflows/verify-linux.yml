@@ -47,7 +47,7 @@ jobs:
         run: |
           set -eu
           curl --proto '=https' --tlsv1.2 -sSf -o "$RUNNER_TEMP/rustup-init.sh" https://sh.rustup.rs
-          sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --component clippy --default-toolchain 1.100.0
+          sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --component clippy --default-toolchain 1.100.1
           "$HOME/.cargo/bin/cargo" --version
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Återanvänd Rust-byggena
@@ -100,14 +100,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libfontconfig-dev libwayland-dev \
             libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libvulkan1
-      - name: Installera Rust 1.100.0
+      - name: Installera Rust 1.100.1
         # The same pinned toolchain as the verify job; the runner's rustup checks the download.
         run: |
-          rustup toolchain install 1.100.0 --profile minimal --component clippy
-          rustup default 1.100.0
+          rustup toolchain install 1.100.1 --profile minimal --component clippy
+          rustup default 1.100.1
           # rust-cache hashes every installed toolchain into its key, and runner images differ in
           # which stable they ship (1.99.1 on one, none on the next), so drop all but the pinned one.
-          for toolchain in $(rustup toolchain list | awk '{print $1}' | grep -v '^1\.100\.0-'); do
+          for toolchain in $(rustup toolchain list | awk '{print $1}' | grep -v '^1\.100\.1-'); do
             rustup toolchain uninstall "$toolchain"
           done
           rustup toolchain list

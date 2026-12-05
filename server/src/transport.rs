@@ -10,7 +10,10 @@ pub struct HttpsTransport {
 
 impl HttpsTransport {
     pub fn new() -> Result<Self, TransportError> {
-        // The process-wide TLS provider; a second install (tests) is harmless.
+        // The process-wide TLS provider; a second install (tests) is harmless. *ring* is the
+        // provider the gateway links. rustls 0.23.48 deprecates it only because aws-lc-rs brings
+        // the post-quantum groups, and that would add a cmake-built dependency (MIO-54).
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let client = reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
             .no_proxy().connect_timeout(Duration::from_secs(10)).user_agent(concat!("reqwest/", "0.13"))
