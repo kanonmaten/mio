@@ -9,7 +9,7 @@ license.workspace = true
 
 [dependencies]
 # The pairing QR code drawn in the window; no image or SVG output needed.
-qrcode = { version = "0.14.1", default-features = false }
+qrcode = { version = "0.15.0", default-features = false }
 serde_json = "1.0.154"
 # D-Bus for systemd's unit states and the sleep inhibition, at the version notify-rust already
 # builds. zbus 6 dropped its blocking API, so each read wraps the async calls in `zbus::block_on`.

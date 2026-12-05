@@ -29,9 +29,11 @@ impl Pairing {
         let transcription_url = text("transcriptionURL").filter(|_| text("transcriptionToken").is_some());
         // Medium correction, as `qrencode` uses by default in the installers.
         let code = QrCode::with_error_correction_level(payload.trim_ascii(), EcLevel::M).ok()?;
-        let width = code.width();
-        let modules = code.to_colors().into_iter().map(|color| color == Color::Dark).collect();
-        Some(Self { ai_url, transcription_url, modules, width })
+        let modules: Vec<bool> = code.to_colors().into_iter().map(|color| color == Color::Dark).collect();
+        // qrcode 0.15 removed `QrCode::width()`, so the side comes from the module count: a symbol
+        // is always square, and a count that is not one means no code rather than a skewed one.
+        let width = modules.len().isqrt();
+        (width * width == modules.len() && width > 0).then_some(Self { ai_url, transcription_url, modules, width })
     }
 }
 
