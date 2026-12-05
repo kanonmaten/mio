@@ -70,6 +70,18 @@ jobs:
         # Bara containerbilden är undantagen i .github/zizmor.yml. Körs utan nätverk så att
         # kontrollen blir förutsägbar; kända sårbarheter täcks av Dependabot i stället.
         run: uvx zizmor@1.33.1 --offline .
+      - name: Linta arbetsflödena med actionlint
+        # actionlint granskar uttryck och anropar shellcheck på `run:`-skripten när shellcheck
+        # finns i PATH. Det finns ingen actionlint i uvx (det är ett Go-program), så båda
+        # binärerna installeras som uv-verktyg. .github/actionlint.yaml deklarerar xcode-27.
+        run: |
+          set -eu
+          uv tool install --quiet actionlint-py==1.7.12.25
+          uv tool install --quiet shellcheck-py==0.11.0.1
+          # Separat tilldelning: shellcheck SC2155, så att ett fel i kommandot syns i stället för att maskeras.
+          tools_bin="$(uv tool dir --bin)"
+          export PATH="$tools_bin:$PATH"
+          actionlint
       - name: Kör samma lokala verifiering
         # The control panel runs in the parallel control job; the receipt records it as SKIPPED
         # and the result as PARTIAL, so check both jobs for a commit.
