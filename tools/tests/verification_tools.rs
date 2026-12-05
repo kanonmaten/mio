@@ -108,7 +108,7 @@ fn ipa_workflow_requires_parallel_ipa_and_test_jobs() {
 fn linux_workflow_requires_the_shared_gate_and_evidence_artifact() {
     let mut workflow = json!({"jobs": {"verify": {
         "runs-on": "ubuntu-24.04",
-        "container": "swift:6.3.3-noble",
+        "container": "swift:6.4.3-noble",
         "steps": [
             {"run": r#"cargo run --locked --manifest-path "$GITHUB_WORKSPACE/tools/Cargo.toml" -- verify --logs-dir "$RUNNER_TEMP/mio-verification""#},
             {"uses": "actions/upload-artifact@v7"},
@@ -122,7 +122,7 @@ fn linux_workflow_requires_the_shared_gate_and_evidence_artifact() {
     let issues = workflow_contract_issues("verify-linux.yml", &workflow);
     assert_eq!(issues.len(), 3);
     for expected in [
-        "Ubuntu 24.04 och Swift 6.3.3 Noble",
+        "Ubuntu 24.04 och Swift 6.4.3 Noble",
         "den gemensamma verifieraren med sparad loggplats",
         "uppladdning av verifieringsbevis",
     ] {
