@@ -153,6 +153,8 @@ Båda är på som standard och styrs med rader i `/etc/mio-transcription.conf`. 
 
 Talarmärkningen numrerar upp till fyra talare per session (1, 2, …) i den ordning de hörs först. Den laddas efter att transkriptionen redan är redo, och om den fallerar skrivs en rad i journalen och texten kommer ändå, bara utan talare. Detaljer finns i [API.md](API.md#talarmärkning).
 
+Enheten sätter `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1`, eftersom NeMo 3.0 läser modellfilerna utan `weights_only` och torch från 2.6 annars vägrar. Står raden inte där skrivs `Talarmärkning avstängd` i journalen vid start; se [DECISIONS.md](../docs/DECISIONS.md).
+
 När både förbehandling och talarmärkning är avstängda skickas rå PCM direkt till modellen utan extra PCM→float-konvertering.
 
 **Ej verifierat:** den riktiga talarmodellen och förbehandlingen är bara provade med syntetiska signaler och falska modeller, inte på GPU eller med riktigt tal. Talarmodellen är främst tränad på engelska. Mät gärna med skriptet nedan innan du litar på resultatet.

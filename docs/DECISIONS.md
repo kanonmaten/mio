@@ -2,6 +2,17 @@
 
 Aktuella beslut står först. Daterade avsnitt bevarar beslutens historia; ett senare uttryckligt beslut ersätter ett äldre där de skiljer sig. [Ändringsloggen](../CHANGELOG.md) beskriver källändringar; [status](STATUS.md) beskriver faktiskt utförda kontroller.
 
+## Talarmodellen läses med NeMo:s egen väg runt weights_only, 2026-12-06
+
+Vid första riktiga installationen av Pianissimo på `cachyos-pc` 2026-12-06 slog talarmärkningen av sig: `SortformerEncLabelModel.restore_from` går via `SaveRestoreConnector._load_state_dict_from_disk`, som anropar `torch.load` utan `weights_only`, och torch 2.14 sätter då `True` enligt sin nya standard. Den fastnålade checkpointen (`nvidia/diar_streaming_sortformer_4spk-v2 @ 84edd51`) innehåller objekt som inte går att plocka upp så, och tjänsten skrev `Talarmärkning avstängd: modellen kunde inte laddas (UnpicklingError)` ([MIO-70](https://linear.app/kanonmaten/issue/MIO-70)). NeMo 3.0.0 har en uttalad väg runt det: kommentaren i `nemo/core/connectors/save_restore_connector.py:761` säger att torchens standard gäller "so TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD is honored".
+
+| Val | Varför | Bortvalt |
+|---|---|---|
+| `Environment=TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1` i `transcription-server/systemd/mio-transcription.service` | Den väg NeMo själv pekar ut, synlig i enheten tillsammans med resten av tjänstens miljö. Provat på datorn 2026-12-06: med variabeln laddas checkpointen i samma venv (torch 2.14.0+cu130, NeMo 3.0.0) och `n_spk` blir 4; utan faller den på `UnpicklingError` | Att sätta variabeln i Python före `restore_from` (dold global sidoeffekt långt från orsaken), att monkeypatcha `torch.load` (samma sak, men osynligare), att bygga NeMo själva och att konvertera checkpointen (ingen dokumenterad konverterare) |
+| Flaggan gäller hela processen, även ASR-checkpointen | Båda filerna hämtas av `install.sh` från de Hugging Face-revisioner den pinnar, aldrig från indata, och tjänsten kör med `ProtectSystem=strict`, `NoNewPrivileges`, `PrivateTmp` och `MemorySwapMax=0` | Att bara läsa talarmodellen utan `weights_only` (kräver egna anrop genom NeMo:s lastare) |
+
+`weights_only=False` betyder att en checkpoint kan köra kod när den läses, så regeln är att bara filer som `install.sh` själv hämtat från en fastnålad revision får läsas. En enhet som saknar variabeln får talarmärkningen avstängd, inte ett fel: texten kommer ändå.
+
 ## Fyra verktyg som bara kräver konfiguration, 2026-12-05
 
 Användarens beslut ([MIO-49](https://linear.app/kanonmaten/issue/MIO-49)): fyra verktyg som är gratis, öppen källkod och bara kräver konfiguration, i stället för fler egna kontroller i verifieraren. Läget mättes 2026-12-05 på `main` (7f59783) före valet: två arbetsflöden med tolv `uses`-anrop, varav nio låg på en rörlig etikett; sexton Python-filer i `transcription-server/`; och fem manifest utan automatiska uppdateringar. zizmor gav 9 fynd, actionlint 2 och ruff 47.

@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -146,3 +147,11 @@ def test_failed_load_turns_labels_off():
     labeler.load()
     assert labeler.status == "off"
     assert labeler.label(chunk(), np.zeros(64_000, dtype=np.float32), WORDS) == WORDS
+
+
+def test_the_unit_lets_nemo_read_the_pinned_checkpoint():
+    """NeMo 3.0 hands torch.load no weights_only, so torch 2.6+ defaults to True and the pinned
+    diarization checkpoint cannot be read (MIO-70). The unit sets the variable NeMo documents;
+    without it speaker labels turn off silently, which no other test would notice."""
+    unit = Path(__file__).resolve().parents[1] / "systemd" / "mio-transcription.service"
+    assert "Environment=TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1" in unit.read_text()

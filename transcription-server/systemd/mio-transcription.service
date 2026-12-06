@@ -13,6 +13,11 @@ EnvironmentFile=/etc/mio-transcription.conf
 Environment=HF_HOME=/var/lib/mio-transcription/models
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=TOKENIZERS_PARALLELISM=false
+# NeMo 3.0 restores the pinned checkpoints through torch.load without weights_only, and torch 2.6+
+# then defaults to True, which the diarization checkpoint cannot be read with: speaker labels
+# stayed off on cachyos-pc 2026-12-06 (MIO-70). This variable is NeMo's own way out. It covers the
+# ASR checkpoint too; both are downloaded by install.sh from the Hugging Face revisions it pins.
+Environment=TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1
 ExecStart=/opt/mio-transcription/.venv/bin/uvicorn mio_transcription.app:create_app --factory --host 127.0.0.1 --port 8765 --workers 1 --no-access-log --log-level critical --limit-concurrency 8
 Restart=on-failure
 RestartSec=10
