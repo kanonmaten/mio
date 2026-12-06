@@ -2,6 +2,19 @@
 
 Aktuella beslut står först. Daterade avsnitt bevarar beslutens historia; ett senare uttryckligt beslut ersätter ett äldre där de skiljer sig. [Ändringsloggen](../CHANGELOG.md) beskriver källändringar; [status](STATUS.md) beskriver faktiskt utförda kontroller.
 
+## Amazon Bedrock med API-nyckel, 2026-12-06
+
+Användarens önskemål 2026-12-06 ([MIO-69](https://linear.app/kanonmaten/issue/MIO-69)): Amazon Bedrock ska gå att välja som leverantör. Nyckeln är en **Bedrock API-nyckel**, inte AWS-nycklar, och den skickas som `Authorization: Bearer`, utan SigV4 och utan IAM-roll. Bedrock har ett OpenAI-kompatibelt API på `https://bedrock-runtime.<region>.amazonaws.com/openai/v1`, så gatewayens `chat`-adapter används oförändrad.
+
+| Val | Varför | Bortvalt |
+|---|---|---|
+| Leverantörsrad `bedrock` med adressen för `eu-north-1` (Stockholm) | En Bedrock API-nyckel fungerar bara i regionen den skapades i, och användarens nyckel är skapad där. Adressen står i raden precis som för de andra leverantörerna | Ett regionsfält i `gateway.env` och i Mio Kontroll: mer konfiguration för en region användaren redan valt. En annan region blir en ny granskad rad, aldrig en gissning utifrån nyckeln |
+| `openai.gpt-oss-20b-1:0` bunden till `lesson`, `mistral.ministral-3-14b-instruct` och `mistral.ministral-3-8b-instruct` för `ask` och `everyday` | gpt-oss-20b är den enda OpenAI-modellen på Bedrock vars kort listar strukturerat svar, och den har ingen dokumenterad avstängning av resonemanget, så den får bara använda lektioner. Ministral 3 har inget resonemang alls | `openai.gpt-oss-120b-1:0` (kortet listar strukturerat svar som ej stött) och hela Amazon Nova (korten säger att Chat Completions inte stöds). `mistral.mistral-large-3-675b-instruct` erbjuds inte i någon EU-region |
+| Schemat skickas som `response_format` med dialekten `json-schema`, och varje svar kontrolleras | Bedrocks strukturerade utdata beskrivs för öppna modeller, men sidans tabell över stödda API:er nämner inte Chat Completions; att påstå strikt tillämpning vore en gissning | Dialekten `strict-json-schema` (kräver ett dokumenterat `strict` för just den här adressen) |
+| Temperatur 0 skickas, och paret är blockerat tills ett godkänt prov | Regeln är temperatur 0 när modellen inte resonerar; ingen av modellernas kort anger vilket intervall adressen tar, så provet avgör | Att lämna bort temperaturen utan belägg |
+
+Ingen riktig modelltrafik har gått till Bedrock, och inget par är valbart förrän användaren godkänt ett syntetiskt prov i Mio Kontroll. Det som återstår att prova är om `response_format` med `strict`-fri schemaform accepteras, om `max_tokens` eller `max_completion_tokens` gäller, och om `reasoning_effort` styr gpt-oss.
+
 ## Talarmodellen läses med NeMo:s egen väg runt weights_only, 2026-12-06
 
 Vid första riktiga installationen av Pianissimo på `cachyos-pc` 2026-12-06 slog talarmärkningen av sig: `SortformerEncLabelModel.restore_from` går via `SaveRestoreConnector._load_state_dict_from_disk`, som anropar `torch.load` utan `weights_only`, och torch 2.14 sätter då `True` enligt sin nya standard. Den fastnålade checkpointen (`nvidia/diar_streaming_sortformer_4spk-v2 @ 84edd51`) innehåller objekt som inte går att plocka upp så, och tjänsten skrev `Talarmärkning avstängd: modellen kunde inte laddas (UnpicklingError)` ([MIO-70](https://linear.app/kanonmaten/issue/MIO-70)). NeMo 3.0.0 har en uttalad väg runt det: kommentaren i `nemo/core/connectors/save_restore_connector.py:761` säger att torchens standard gäller "so TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD is honored".

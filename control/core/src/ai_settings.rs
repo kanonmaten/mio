@@ -178,6 +178,7 @@ pub fn provider_name(provider: &str) -> &str {
         "openai" => "OpenAI",
         "openrouter" => "OpenRouter",
         "gemini" => "Google Gemini",
+        "bedrock" => "Amazon Bedrock",
         other => other,
     }
 }

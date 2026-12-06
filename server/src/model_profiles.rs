@@ -17,7 +17,7 @@ pub struct Provider {
     pub wire: &'static str,
 }
 
-pub const PROVIDERS: [Provider; 7] = [
+pub const PROVIDERS: [Provider; 8] = [
     Provider { id: "groq", base: "https://api.groq.com/openai/v1", secret_variable: "GROQ_API_KEY", wire: "chat" },
     Provider { id: "anthropic", base: "https://api.anthropic.com/v1", secret_variable: "ANTHROPIC_API_KEY", wire: "messages" },
     Provider { id: "mistral", base: "https://api.mistral.ai/v1", secret_variable: "MISTRAL_API_KEY", wire: "chat" },
@@ -26,6 +26,10 @@ pub const PROVIDERS: [Provider; 7] = [
     Provider { id: "openai", base: "https://api.openai.com/v1", secret_variable: "OPENAI_API_KEY", wire: "chat" },
     Provider { id: "openrouter", base: "https://openrouter.ai/api/v1", secret_variable: "OPENROUTER_API_KEY", wire: "chat" },
     Provider { id: "gemini", base: "https://generativelanguage.googleapis.com/v1beta/openai", secret_variable: "GEMINI_API_KEY", wire: "chat" },
+    // Added 2026-12-06 (MIO-69). A Bedrock API key is a bearer token that only works in the region
+    // it was created in, so the reviewed base names that region; another region is a new entry,
+    // never a guess made from the key.
+    Provider { id: "bedrock", base: "https://bedrock-runtime.eu-north-1.amazonaws.com/openai/v1", secret_variable: "BEDROCK_API_KEY", wire: "chat" },
 ];
 
 pub const CAPABILITIES: [&str; 3] = ["reasoning-off", "temperature-zero", "strict-json"];
@@ -91,12 +95,13 @@ impl Reasoning {
 /// same for Gemini 3.8 Flash; OpenRouter's `reasoning.effort` takes them. OpenAI's guide says the
 /// values are model-dependent but GPT-6.2 Sol's page lists none, so Sol keeps the one level it
 /// was reviewed at. Every candidate that always reasons is listed (tests/reasoning_usage.rs).
-pub const REASONING_LEVELS: [(&str, &str, &[&str]); 5] = [
+pub const REASONING_LEVELS: [(&str, &str, &[&str]); 6] = [
     ("mistral", "mistral-large-4-0", &["low", "medium", "high"]),
     ("gemini", "gemini-3.8-flash", &["low", "medium", "high"]),
     ("openrouter", "mistralai/mistral-large-4-0", &["low", "medium", "high"]),
     ("openrouter", "google/gemini-3.8-flash", &["low", "medium", "high"]),
     ("openai", "gpt-6.2-sol", &["medium"]),
+    ("bedrock", "openai.gpt-oss-20b-1:0", &["low", "medium", "high"]),
 ];
 
 /// The levels a user may choose for a pair; empty for one with reasoning off.
@@ -188,7 +193,7 @@ pub const REVIEWED_MODELS: [Reviewed; 2] = [
 /// so it is bound to `lesson`; `mistral-large-4-0` is the version-locked ID, while
 /// `mistral-large-4` and `mistral-large-latest` are aliases that can move. Large 4 reasons, so it
 /// is sent without temperature (`Reviewed::sends_zero_temperature`); Mistral documents no value.
-pub const CANDIDATE_MODELS: [Reviewed; 14] = [
+pub const CANDIDATE_MODELS: [Reviewed; 17] = [
     Reviewed { provider: "mistral", model: "mistral-small-2603", schema_dialect: "json-schema", plain: false,
         reasoning: Reasoning::EffortNone, temperature: true, reviewed_at: "2026-11-20",
         blocked: Some("Strikt JSON-schema är inte bekräftat i Mistrals dokumentation; kräver ett godkänt prov."),
@@ -275,7 +280,33 @@ pub const CANDIDATE_MODELS: [Reviewed; 14] = [
         reasoning: Reasoning::Effort("medium"), temperature: true, reviewed_at: "2026-11-22",
         blocked: Some("Resonerar alltid och får bara användas för lektioner. Går via OpenRouter till en underleverantör; kräver ett godkänt prov."),
         sources: OPENROUTER_SOURCES },
+    // Amazon Bedrock through its OpenAI-compatible endpoint (read 2026-12-06, MIO-69). Bedrock
+    // publishes no allowlist for this route: it points at OpenAI's chat-completions fields, and the
+    // structured-output page describes the schema for open-weight models while its "supported
+    // APIs" table omits Chat Completions. The schema therefore rides in `response_format` with the
+    // `json-schema` dialect and every answer is validated. Amazon Nova is absent because its model
+    // cards say Chat Completions is not supported; gpt-oss-120b because its card puts structured
+    // output under "not supported". gpt-oss has no documented way to turn reasoning off, so it is
+    // bound to lessons, and no card states a temperature range for either family.
+    Reviewed { provider: "bedrock", model: "openai.gpt-oss-20b-1:0", schema_dialect: "json-schema", plain: false,
+        reasoning: Reasoning::Effort("medium"), temperature: true, reviewed_at: "2026-12-06",
+        blocked: Some("Resonerar alltid och får bara användas för lektioner. Varken nivåfältet eller temperatur 0 är dokumenterade på Bedrocks OpenAI-adress; kräver ett godkänt prov."),
+        sources: BEDROCK_SOURCES },
+    Reviewed { provider: "bedrock", model: "mistral.ministral-3-14b-instruct", schema_dialect: "json-schema", plain: false,
+        reasoning: Reasoning::None, temperature: true, reviewed_at: "2026-12-06",
+        blocked: Some("Bedrock anger ingen temperatur för modellen, så temperatur 0 är inte dokumenterat; kräver ett godkänt prov."),
+        sources: BEDROCK_SOURCES },
+    Reviewed { provider: "bedrock", model: "mistral.ministral-3-8b-instruct", schema_dialect: "json-schema", plain: false,
+        reasoning: Reasoning::None, temperature: true, reviewed_at: "2026-12-06",
+        blocked: Some("Bedrock anger ingen temperatur för modellen, så temperatur 0 är inte dokumenterat; kräver ett godkänt prov."),
+        sources: BEDROCK_SOURCES },
 ];
+
+const BEDROCK_SOURCES: &[&str] = &["https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html",
+    "https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html",
+    "https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html",
+    "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-oss-20b.html",
+    "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-mistral-ai-ministral-3.html"];
 
 const OPENROUTER_SOURCES: &[&str] = &["https://openrouter.ai/docs/features/structured-outputs",
     "https://openrouter.ai/docs/features/provider-routing", "https://openrouter.ai/docs/use-cases/reasoning-tokens",

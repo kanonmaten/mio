@@ -342,3 +342,24 @@ fn gemini_candidates_use_the_openai_compatible_endpoint_and_bind_reasoning_to_le
         ("MIO_AI_TASK_PROFILES", r#"{"ask":{"provider":"gemini","model":"gemini-3.8-flash"}}"#)]));
     assert!(approved.is_err() || !resolve_task_profile(&approved.unwrap(), "ask").configured);
 }
+
+#[test]
+fn bedrock_uses_its_stockholm_openai_address_with_a_bearer_key() {
+    // Not selectable until a synthetic trial passes, like every candidate.
+    assert_eq!(provider_profile("bedrock", "mistral.ministral-3-14b-instruct", None), Err(Incompatible::Model));
+    let profile = candidate_profile("bedrock", "mistral.ministral-3-14b-instruct").unwrap();
+    let request = build_for_profile(profile, "fixture-bedrock", &create_task_request(Mode::Ask, &payload())).unwrap();
+    assert_eq!(request.url, "https://bedrock-runtime.eu-north-1.amazonaws.com/openai/v1/chat/completions");
+    // A Bedrock API key is a bearer token; there is no SigV4 signature and no other credential.
+    assert_eq!(request.header("Authorization"), Some("Bearer fixture-bedrock"));
+    assert_eq!(request.body["model"], "mistral.ministral-3-14b-instruct");
+    assert_eq!(request.body["temperature"], 0);
+    assert_eq!(request.body["response_format"]["type"], "json_schema");
+    assert!(request.body.get("reasoning_effort").is_none());
+    // gpt-oss has no documented way to turn reasoning off, so it may only serve lessons and is
+    // sent at the level it was reviewed at, with no temperature.
+    let lesson = candidate_profile("bedrock", "openai.gpt-oss-20b-1:0").unwrap();
+    assert!(lesson.reasoning.reasons());
+    let request = build_for_profile(lesson, "fixture-bedrock", &create_task_request(Mode::Lesson, &payload())).unwrap();
+    assert_eq!(request.body["reasoning_effort"], "medium");
+}
