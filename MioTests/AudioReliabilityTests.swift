@@ -67,11 +67,11 @@ final class AudioReliabilityTests: XCTestCase {
         let fixture = AudioPipelineFixture(now: 100, capturedAt: 1)
         let pipeline = fixture.pipeline()
         _ = try await pipeline.start()
-        await settle()
+        // The queued audio is expired by the capture path, which runs on another thread: wait for
+        // that path's diagnostic before stopping, or a slow simulator stops first and the ingest
+        // never happens, so no gap exists and the wait below times out for no real reason.
+        await waitUntil { !fixture.diagnostics.expired.isEmpty }
         await pipeline.stop(discard: true)
-        // The gap is written by the expiry path, which may still be running on another thread:
-        // wait for the event itself instead of a fixed number of yields, or a loaded machine
-        // fails the test without the code being wrong.
         await waitUntil { !fixture.events.gaps.isEmpty }
         await settle()
         XCTAssertEqual(fixture.events.gaps.count, 1)
@@ -177,29 +177,58 @@ final class AudioReliabilityTests: XCTestCase {
         XCTAssertEqual(chunk.captureEpoch, epoch)
     }
 
+    func testSecondStopWaitsForTheSameDelivery() async throws {
+        let fixture = AudioPipelineFixture(now: 59, capturedAt: 1, slowGaps: true)
+        let pipeline = fixture.pipeline()
+        _ = try await pipeline.start()
+        let first = Task { await pipeline.stop(); fixture.order.append("first") }
+        await waitUntil { fixture.transport.requestCount == 1 }
+        fixture.time.advance(to: 61)
+        // The expiry gap has reached the blocked callback, so the first stop() is in delivery.
+        await waitUntil { fixture.events.gaps.count == 1 }
+        // A flag, not an order entry: the assertion below requires an empty order, and this only
+        // proves the second caller has entered stop() before that assertion runs.
+        let secondEntered = AudioTestFlag()
+        let second = Task { secondEntered.set(); await pipeline.stop(); fixture.order.append("second") }
+        await waitUntil { secondEntered.isSet }
+        // A second caller that finds the pipeline stopping sleeps on the test clock, so move
+        // it past that sleep; nothing else in the pipeline needs the time.
+        fixture.time.advance(to: 62)
+        await settle()
+        // A caller that finds the pipeline already stopping must wait for the same ordered
+        // delivery: otherwise it finalizes the session while the last gap is still in flight.
+        XCTAssertEqual(fixture.order.values, [], "stop() returned while the gap callback was blocked")
+        fixture.gapGate.open()
+        await advanceUntil({ fixture.order.values.contains("second") }, fixture.time)
+        await first.value
+        await second.value
+        // The gap reaches the application before either caller returns, and only once.
+        let order = fixture.order.values
+        XCTAssertEqual(order.filter { $0 == "gap" }.count, 1)
+        let gapIndex = try XCTUnwrap(order.firstIndex(of: "gap"))
+        XCTAssertEqual(Set(order[(gapIndex + 1)...]), ["first", "second"], "both callers return after the gap")
+        XCTAssertEqual(fixture.events.gaps.count, 1)
+    }
+
     func testGracefulStopExpiresOriginalAudioBeforeSlowGapCallbackCompletes() async throws {
         let fixture = AudioPipelineFixture(now: 59, capturedAt: 1, slowGaps: true)
         let pipeline = fixture.pipeline()
         _ = try await pipeline.start()
-        let stop = Task { await pipeline.stop() }
+        let stop = Task { await pipeline.stop(); fixture.order.append("stopped") }
         await waitUntil { fixture.transport.requestCount == 1 }
         await settle()
         XCTAssertEqual(fixture.transport.requestCount, 1)
         fixture.time.advance(to: 61)
-        await settle()
-        XCTAssertEqual(fixture.transport.cancelledCount, 1)
+        // The expiry runs on another thread; settle() is only yields, so wait for the cancel itself.
+        await waitUntil { fixture.transport.cancelledCount == 1 }
         XCTAssertEqual(fixture.results.count, 0)
-        // Audio was released while the gap callback is still blocked; stop() itself
-        // waits for ordered delivery, so release the callback before awaiting it.
+        // The released audio is a gap whose callback is still blocked. stop() waits for that
+        // ordered delivery, so it cannot have returned while the callback is blocked (MIO-60).
+        XCTAssertEqual(fixture.order.values, [], "stop() returned while the gap callback was blocked")
         fixture.gapGate.open()
+        await advanceUntil({ fixture.order.values.contains("stopped") }, fixture.time)
         await stop.value
-        // The ordering that stop() must hold — the gap delivered before it returns — is asserted
-        // by testStopDeliversGapEmittedDuringDrainBeforeReturning with a gate that makes the race
-        // deterministic. Here the gap is allowed to land on another thread after stop() returns,
-        // because a loaded machine otherwise fails this test without the code being wrong (MIO-60
-        // asks whether the ordering itself can be broken).
-        await waitUntil { !fixture.events.gaps.isEmpty }
-        await settle()
+        XCTAssertEqual(fixture.order.values, ["gap", "stopped"])
         XCTAssertEqual(fixture.events.gaps.count, 1)
     }
 
@@ -213,6 +242,7 @@ final class AudioReliabilityTests: XCTestCase {
         await settle()
         XCTAssertEqual(fixture.order.values, [], "stop() returned before the expiry gap was delivered")
         fixture.gapGate.open()
+        await advanceUntil({ fixture.order.values.contains("stopped") }, fixture.time)
         await stop.value
         XCTAssertEqual(fixture.order.values, ["gap", "stopped"])
     }
@@ -229,6 +259,7 @@ final class AudioReliabilityTests: XCTestCase {
         await settle()
         XCTAssertEqual(fixture.order.values, [], "stop() returned while the final result was still being delivered")
         fixture.resultGate.open()
+        await advanceUntil({ fixture.order.values.contains("stopped") }, fixture.time)
         await stop.value
         XCTAssertEqual(fixture.order.values, ["result", "stopped"])
         XCTAssertEqual(fixture.results.count, 1)
@@ -248,9 +279,10 @@ final class AudioReliabilityTests: XCTestCase {
         let pipeline = fixture.pipeline()
         _ = try await pipeline.start()
         await waitUntil { fixture.results.count == 1 }
-        let stop = Task { await pipeline.stop() }
+        let stop = Task { await pipeline.stop(); fixture.order.append("stopped") }
         await waitUntil { fixture.results.count == 2 }
         fixture.time.advance(to: 41.2)
+        await advanceUntil({ fixture.order.values.contains("stopped") }, fixture.time)
         await stop.value
         let chunks = fixture.results.chunks
         XCTAssertEqual(chunks.count, 2)
@@ -273,9 +305,10 @@ final class AudioReliabilityTests: XCTestCase {
         let pipeline = fixture.pipeline()
         _ = try await pipeline.start()
         await waitUntil { fixture.results.count == 1 }
-        let stop = Task { await pipeline.stop() }
+        let stop = Task { await pipeline.stop(); fixture.order.append("stopped") }
         await waitUntil { fixture.results.count == 2 }
         fixture.time.advance(to: 32.2)
+        await advanceUntil({ fixture.order.values.contains("stopped") }, fixture.time)
         await stop.value
         XCTAssertEqual(fixture.results.chunks.map(\.timingValidity), [.hostTime, .estimated])
     }
@@ -296,16 +329,21 @@ final class AudioReliabilityTests: XCTestCase {
         let fixture = AudioPipelineFixture(now: 59, capturedAt: 59)
         let pipeline = fixture.pipeline()
         _ = try await pipeline.start()
-        let stop = Task { await pipeline.stop() }
+        let stop = Task { await pipeline.stop(); fixture.order.append("stopped") }
         // Conversion runs on real threads; the drain deadline only means something once
         // the chunk is actually in flight, so wait for that instead of a yield count.
         await waitUntil { fixture.transport.requestCount == 1 }
         await settle()
         fixture.time.advance(to: 74)
+        // The cancel and the gap happen on other threads; wait for both without moving the clock,
+        // so the audio cannot expire at 119 and stand in for the fifteen-second limit. Without the
+        // limit nothing happens at 74, this wait times out, and the assertions below report it.
+        await waitUntil { fixture.transport.cancelledCount == 1 && fixture.events.gaps.count == 1 }
         await settle()
-        await stop.value
-        XCTAssertEqual(fixture.transport.cancelledCount, 1)
+        XCTAssertEqual(fixture.transport.cancelledCount, 1, "the drain deadline cancels the request")
         XCTAssertEqual(fixture.events.gaps.count, 1)
+        await advanceUntil({ fixture.order.values.contains("stopped") }, fixture.time)
+        await stop.value
     }
 
     func testRetryPreservesChunkIdentityAndOriginalExpiry() async throws {
@@ -331,6 +369,18 @@ final class AudioReliabilityTests: XCTestCase {
 }
 
 private func settle() async { for _ in 0..<200 { await Task.yield() } }
+/// Moves the injected clock until `condition` holds. `stop()` awaits the worker, and the worker
+/// backs off on sleeps that only end when the test clock moves; without this a loaded machine
+/// leaves `stop()` waiting on the worker forever (MIO-55, MIO-60).
+private func advanceUntil(_ condition: @Sendable () -> Bool, _ time: AudioTestTime,
+                         function: StaticString = #function) async {
+    for _ in 0..<400 {
+        if condition() { return }
+        time.advance(to: time.uptime + 0.2)
+        await settle()
+    }
+    XCTFail("Timed out while waiting for a stop to finish in \(function)", file: #filePath, line: #line)
+}
 private func waitUntil(_ condition: @escaping @Sendable () -> Bool) async {
     // Bounded by wall time, not yields: on a loaded simulator, audio conversion on other
     // threads can outlast any fixed number of cooperative yields.
@@ -421,6 +471,13 @@ private final class AudioTestResults: @unchecked Sendable {
     var chunks: [AudioChunk] { lock.withLock { stored } }
     func receive(_ chunk: AudioChunk) { lock.withLock { stored.append(chunk) } }
 }
+private final class AudioTestFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raised = false
+    var isSet: Bool { lock.withLock { raised } }
+    func set() { lock.withLock { raised = true } }
+}
+
 private final class AudioTestOrder: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [String] = []
