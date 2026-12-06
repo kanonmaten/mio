@@ -51,7 +51,7 @@ Kräver en Mac som stöder vald Xcode-version och telefonens iOS. Kontrollera [A
 | `mio-pair` visar ingen kod | Kör `server/install.sh` först. Saknar koden transkriptionen: installera Pianissimo och kör `mio-pair` igen |
 | Transkription offline | Datorn vaken, `transcription-server/check.sh` redo, Tailscale på i båda enheterna. Se [Pianissimo-guiden](../transcription-server/README.md) |
 | AI svarar inte | `systemctl status mio-gateway` på datorn; se [gatewayguiden](../server/README.md) |
-| `nvidia-smi` säger `Failed to initialize NVML: Driver/library version mismatch` | Kärnmodulen är äldre än `nvidia-utils` efter en drivrutinsuppdatering. Starta om datorn: modulen kan inte laddas om medan KWin håller den, och den gamla kärnans modulkatalog finns ofta inte kvar. Kör sedan `transcription-server/install.sh` |
+| `nvidia-smi` säger `Failed to initialize NVML: Driver/library version mismatch` | Kärnmodulen är äldre än `nvidia-utils` efter en drivrutinsuppdatering. Starta om datorn: modulen kan inte laddas om medan KWin håller den, och den gamla kärnans modulkatalog finns ofta inte kvar. En omstart räcker som åtgärd för drivrutinsfelet; kör `transcription-server/install.sh` bara om installationen inte blev klar, så att ditt val att stänga av modelluppdateringar står kvar |
 | `tailscale` säger `client version ... != tailscaled server version ...` | Klienten uppdaterades men daemonen kör vidare på den gamla binären: `sudo systemctl restart tailscaled`. Ingen omstart behövs |
 | Mikrofon nekad | Slå på Mio under **Integritet och säkerhet → Mikrofon** |
 | Texten stannar efter ett avbrott | Mio startar om mikrofonen själv eller visar notisen "Tryck för att fortsätta lyssna". Annars: välj Fortsätt |
