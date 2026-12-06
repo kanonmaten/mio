@@ -28,12 +28,13 @@ jobs:
     steps:
       - name: Installera Python och byggverktyg för verifieraren
         # The Swift image has no python3 or curl; uv and the Pianissimo tests use the system
-        # interpreter, rustup needs curl, and the gateway's TLS library compiles C code with gcc.
+        # interpreter, rustup needs curl, and the gateway's TLS library (aws-lc-rs, MIO-54) builds
+        # its C code with cmake and gcc.
         # The control panel's GPUI libraries are only needed in the control job below.
         run: |
           apt-get update
           apt-get install -y --no-install-recommends python3 ca-certificates curl gcc libc6-dev \
-            libssl-dev
+            cmake libssl-dev
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
