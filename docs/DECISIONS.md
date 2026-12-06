@@ -2,6 +2,15 @@
 
 Aktuella beslut står först. Daterade avsnitt bevarar beslutens historia; ett senare uttryckligt beslut ersätter ett äldre där de skiljer sig. [Ändringsloggen](../CHANGELOG.md) beskriver källändringar; [status](STATUS.md) beskriver faktiskt utförda kontroller.
 
+## Ingen sparad timerinställning i `install.sh`, 2026-12-06
+
+[MIO-67](https://linear.app/kanonmaten/issue/MIO-67) gäller att en nattlig modelluppdatering du stängt av inte ska slås på vid ominstallation. Första lösningen sparade valet i `/var/lib/mio-transcription/update-timer`, men granskningen visade två fel: katalogen ägs av tjänstekontot, så en symbolisk länk där kunde få `sudo tee` att skriva över vilken rootägd fil som helst, och en avbruten körning gick ändå inte att skilja från ditt val.
+
+| Val | Varför | Bortvalt |
+|---|---|---|
+| Tajmerns eget läge avgör: finns enheten men är den inte aktiverad lämnas den av, annars slås den på | Inget tillstånd skrivs, alltså ingen privilegierad skrivning i en katalog tjänstekontot äger och ingen fil som kan bli tom eller feltolkad. Läget läses innan enheterna skrivs över | En valfil i `/var/lib/mio-transcription` (säkerhetshålet ovan) eller i `/etc` (ännu ett tillstånd att hålla reda på, för samma beteende) |
+| En första installation som avbröts innan tajmern startades lämnas avstängd, och utskriften säger `sudo systemctl enable --now mio-pianissimo-update.timer` | Det enda fallet där läget inte är ditt eget val. Att hellre lämna den av kostar ett kommando; att slå på en tajmer du stängt av kostar nattliga hämtningar och förtroende | Att gissa utifrån en tidsstämpel eller att fråga mitt i skriptet |
+
 ## Fyra verktyg som bara kräver konfiguration, 2026-12-05
 
 Användarens beslut ([MIO-49](https://linear.app/kanonmaten/issue/MIO-49)): fyra verktyg som är gratis, öppen källkod och bara kräver konfiguration, i stället för fler egna kontroller i verifieraren. Läget mättes 2026-12-05 på `main` (7f59783) före valet: två arbetsflöden med tolv `uses`-anrop, varav nio låg på en rörlig etikett; sexton Python-filer i `transcription-server/`; och fem manifest utan automatiska uppdateringar. zizmor gav 9 fynd, actionlint 2 och ruff 47.
