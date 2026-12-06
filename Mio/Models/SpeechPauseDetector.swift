@@ -16,12 +16,15 @@ struct SpeechPauseDetector: Sendable {
     var contextFrames = 50           // 1 s right context must exist after the cut
     var pauseFrames = 15             // 300 ms of quiet frames counts as a pause
     /// Early cuts need audible content: the loud reference (90th percentile, mean-square
-    /// Int16 units) must exceed this (about −47 dBFS) and be 6 dB over the noise floor.
+    /// Int16 units) must exceed this (about −47 dBFS), and the room next to a pause must hold
+    /// something 6 dB over its own tone.
     var speechFloor = 20_000.0
     var speechOverNoise = 4.0
-    /// A pause frame is at most twice the noise floor or 3 % of the loud reference, whichever
-    /// is higher. The noise floor is the 2nd percentile: one 300 ms pause in a 23 s window
-    /// is still about 1.3 % of its frames, so a higher percentile would land inside speech.
+    /// A pause frame is at most twice the room tone around it or 3 % of the loud reference,
+    /// whichever is higher. The room tone is the quiet quarter of the 0.6 s around the frame:
+    /// the loudest frames there (a chair, a cough, one loud word) never lift it, and measuring
+    /// close to the frame keeps it the room the pause sits in instead of a percentile of up to
+    /// 23 s of speech.
     var pauseOverNoise = 2.0
     var pauseFractionOfSpeech = 0.03
 
@@ -54,15 +57,28 @@ struct SpeechPauseDetector: Sendable {
         let latest = coreStart + maximumCoreFrames
         guard coreStart >= 0, available - contextFrames >= earliest else { return nil }
         let window = energies[coreStart..<available].sorted()
-        let noise = window[window.count / 50]
-        let reference = window[min(window.count - 1, window.count * 9 / 10)]
-        if reference >= speechFloor, reference >= noise * speechOverNoise {
-            let threshold = max(noise * pauseOverNoise, reference * pauseFractionOfSpeech)
+        let loud = window[min(window.count - 1, window.count * 9 / 10)]
+        if loud >= speechFloor {
             let lastCut = min(latest, available - contextFrames)
             var run = 0
+            var opening = 0.0
             var frame = earliest - half
             while frame < available {
-                run = energies[frame] <= threshold ? run + 1 : 0
+                let (room, near) = levels(energies, around: frame, from: coreStart, to: available)
+                // The threshold is fixed where the pause opened: a room that grows louder during
+                // the pause must not lift it, or resumed speech would keep counting as a pause.
+                let threshold = run > 0 ? opening : max(room * pauseOverNoise, loud * pauseFractionOfSpeech)
+                // Hysteresis: every frame of the run stays under the threshold, and a run may
+                // only open where the room is still louder than its own tone. Silence and steady
+                // noise therefore never open one — they wait for the forced cut — while a pause
+                // that began next to speech keeps counting however long it lasts.
+                let quiet = energies[frame] <= threshold
+                if quiet && (run > 0 || near >= room * speechOverNoise) {
+                    if run == 0 { opening = threshold }
+                    run += 1
+                } else {
+                    run = 0
+                }
                 let cut = frame - pauseFrames + 1 + half
                 if cut > lastCut { break }
                 if run >= pauseFrames, cut >= earliest { return cut }
@@ -78,5 +94,15 @@ struct SpeechPauseDetector: Sendable {
             if sum <= bestEnergy { best = cut; bestEnergy = sum }
         }
         return best
+    }
+
+    /// The room tone at a frame and the loud quarter of the same short window, both from
+    /// `pauseFrames` on either side so a 300 ms pause fills about half of what is measured.
+    /// The quiet quarter is the room; the loud quarter is what the room has over it, which is
+    /// how a cut can tell speech that stopped from a room that never had any.
+    private func levels(_ energies: [Double], around frame: Int,
+                        from lower: Int, to upper: Int) -> (room: Double, near: Double) {
+        let window = energies[max(lower, frame - pauseFrames)..<min(upper, frame + pauseFrames + 1)].sorted()
+        return (window[window.count / 4], window[window.count * 3 / 4])
     }
 }
