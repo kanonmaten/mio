@@ -1,6 +1,23 @@
 # Bygg- och teststatus
 
-Senast uppdaterad **2026-11-21**. Version **0.10.0, ej släppt** (hette 0.9.1 till 2026-11-21) (0.9.0 är revisionen `8f90ddc`, ej taggad). Den här filen innehåller bara vad som faktiskt är kontrollerat. Äldre poster finns i Git-historiken (`git log -- docs/STATUS.md`). [Ändringsloggen](../CHANGELOG.md) beskriver vad koden gör; [helhetstestet](TESTPLAN_HELHET.md) beskriver acceptansproven.
+Senast uppdaterad **2026-12-06**. Version **0.10.0, ej släppt** (hette 0.9.1 till 2026-11-21) (0.9.0 är revisionen `8f90ddc`, ej taggad). Den här filen innehåller bara vad som faktiskt är kontrollerat. Äldre poster finns i Git-historiken (`git log -- docs/STATUS.md`). [Ändringsloggen](../CHANGELOG.md) beskriver vad koden gör; [helhetstestet](TESTPLAN_HELHET.md) beskriver acceptansproven.
+
+## Beroenden, granskning och UI-tester, 2026-12-05–06
+
+Sex ändringar mergade: MIO-51 (`AGENTS.md` som länk, `.vibe/config.toml`), MIO-52 (rustc 1.100.1, låsfilerna, Python-patcher), MIO-53 (Swift 6.4.3 och uv 0.13.13 i CI), MIO-49 (Dependabot, zizmor, actionlint, ruff), MIO-55 (ljudprov väntar på händelsen) och MIO-50 (pausdelar mäts där pausen är). Flera PR:ar väntade dessutom på CodeRabbits granskning, som ger en per timme.
+
+| Kontroll | Resultat |
+|---|---|
+| Hela grinden på `main` | `mio-verify verify` godkänd lokalt på `e483acd` (efter #37), `e4167c3` (efter #39) och `b168211` (efter #40): tolv steg, inga fel. Kvitton i `/tmp/mio-verify-*/verification.json`. |
+| CI per PR | `verify` i `swift:6.4.3-noble`, `Mio Kontroll (control/)`, `Analyze (rust)`, `CodeQL`, `Xcode 27 – IPA` och `Xcode 27 – tester` gröna för commiten i varje mergad PR. IPA- och testjobben står som `skipping` när PR:en inte rör appen, vilket GitHub räknar som godkänt. |
+| `tools/` | `cargo test` och `clippy -D warnings` gröna, även arbetsflödets kontraktstester. `-- project` 321–324 kontroller. |
+| `server/` och `control/` | `cargo test` och `clippy -D warnings` gröna efter `cargo update`; kontrollpanelen 120 tester, sedan 144 efter zbus 6. |
+| Pianissimo | `uv sync --locked --extra test --python 3.12` och `uv run pytest tests` 133 godkända, före och efter Python-patcharna. |
+| Portabel Swift | `-- swift-core` 456 tester före MIO-50, 460 efter. |
+| UI-tester i CI | Manuell `Bygg Mio IPA` med `uitester` på `e483acd` föll: fyra prov, två slog i 120-sekundstaket. Samma två prov föll likadant på `93f20d0` (före MIO-46), så det var taket och inte appen. Med 300 sekunder (MIO-66, prövad på grenen i körning 47598038475) gick tre av fyra prov igenom; `testHomeMorningEveningAndSettingsNavigation` väntade 232 s på en UI-fråga och föll sedan, vilket är simulatorstoppet i körning #31, #33, #37 och #38 (MIO-63). |
+| Diagnostiken | Kördes inte: UI-jobbet föll före diagnostiksteget. |
+| Telefon och dator | **Inget provat.** Ingen IPA installerad och ingen av provlistorna körda. `cachyos-pc` väntar på en omstart (MIO-57) innan Pianissimo kan installeras, så transkriptionshalvan av MIO-6, hela MIO-9 och GPU-punkten i MIO-37 är kvar. |
+| Nattkörningen | Avslöjade en blindfläck: fyra nätter i rad 2026-12-01 till 12-05 rapporterade `success` med `Xcode 27 – tester: skipped`, eftersom en nattkörning som hoppat över testerna räknades som lyckad. UI-testerna hade inte körts sedan #67. Rättat (MIO-65). |
 
 ## Grillningen, 2026-11-20–21
 
