@@ -135,14 +135,26 @@ PY
 fi
 
 step "systemd-tjänst och nattlig modelluppdatering"
+# En tajmer som redan finns men som du stängt av medvetet ska en ominstallation inte slå på
+# igen: valet att slippa nattliga modellhämtningar ska överleva en uppdatering av Mio.
+update_timer_disabled=0
+if systemctl cat mio-pianissimo-update.timer >/dev/null 2>&1 \
+    && ! systemctl is-enabled --quiet mio-pianissimo-update.timer; then
+    update_timer_disabled=1
+fi
 for name in mio-transcription.service mio-pianissimo-update.service mio-pianissimo-update.timer; do
     sudo install -m 644 "$source_dir/systemd/$name" "/etc/systemd/system/$name"
 done
 sudo systemd-analyze verify "$unit" /etc/systemd/system/mio-pianissimo-update.service
 sudo systemctl daemon-reload
-sudo systemctl enable mio-transcription.service mio-pianissimo-update.timer
+sudo systemctl enable mio-transcription.service
 sudo systemctl restart mio-transcription.service
-sudo systemctl start mio-pianissimo-update.timer
+if [ "$update_timer_disabled" -eq 0 ]; then
+    sudo systemctl enable mio-pianissimo-update.timer
+    sudo systemctl start mio-pianissimo-update.timer
+else
+    echo "Den nattliga modelluppdateringen var avstängd och förblir avstängd. Slå på den med: sudo systemctl enable --now mio-pianissimo-update.timer"
+fi
 
 step "Väntar på att modellen laddas (högst 5 min)"
 "$app_dir/check.sh" --wait
