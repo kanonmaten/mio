@@ -2,6 +2,20 @@
 
 Aktuella beslut står först. Daterade avsnitt bevarar beslutens historia; ett senare uttryckligt beslut ersätter ett äldre där de skiljer sig. [Ändringsloggen](../CHANGELOG.md) beskriver källändringar; [status](STATUS.md) beskriver faktiskt utförda kontroller.
 
+## Kvanttåligt TLS med aws-lc-rs, 2026-12-06
+
+rustls 0.23.48 markerar `ring` som föråldrad eftersom providern saknar de kvanttåliga nyckelutbytesgrupperna ([MIO-54](https://linear.app/kanonmaten/issue/MIO-54)). Gatewayen länkar nu `aws-lc-rs`.
+
+| Val | Varför | Bortvalt |
+|---|---|---|
+| `aws-lc-rs` som enda TLS-provider, installerad en gång för hela processen i `server/src/transport.rs` | Det är den av rustls två provider som erbjuder X25519MLKEM768, alltså hybriden X25519 och ML-KEM-768, så anropen till leverantörerna får kvanttåligt nyckelutbyte där servern stöder det | `ring`: dagens läge, men inga kvanttåliga grupper och därför deprecated i rustls 0.23.48. OpenSSL-providern: drar in systemets libssl som gatewayen då måste följa med i |
+| `cmake` i apt-raden för `verify`-jobbet | `aws-lc-sys` bygger sin C-kod med cmake; utan den faller `gateway-lint` i `swift:6.4.3-noble` | Att hoppa över cmake och lita på förgenererade bindningar: aws-lc-sys skeppar bindningarna, men bygget kör cmake ändå |
+| Ett prov som kräver X25519MLKEM768 i `aws_lc_rs::default_provider()` | Ett återfall till `ring` skulle annars tyst tappa den hybrida handskakningen; provet fäller det i stället för att det märks först hos en leverantör | Att bara lita på att `Cargo.toml` står kvar: feature-flaggor byts lätt av misstag |
+
+Kostnaden är ett tyngre bygge (C-koden kompileras en gång per maskin) och att CI-containern får cmake. Ingen beteendeändring för appen.
+
+Ej verifierat mot leverantör: ingen riktig modelltrafik har körts med den nya providern, så handskakningen mot Mistral, Groq, Anthropic, OpenAI, OpenRouter och Gemini är oprövad. Provet ovan visar bara att providern erbjuder gruppen.
+
 ## Dependabot grupperar säkerhetsuppdateringar, 2026-12-06
 
 Användarens beslut ([MIO-68](https://linear.app/kanonmaten/issue/MIO-68)): säkerhetsuppdateringar grupperas per ekosystem i stället för att komma som en PR per paket.
