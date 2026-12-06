@@ -4,7 +4,7 @@ Senast uppdaterad **2026-12-06**. Version **0.10.0, ej släppt** (hette 0.9.1 ti
 
 ## Beroenden, granskning och UI-tester, 2026-12-05–06
 
-Tio ändringar mergade: MIO-51 (`AGENTS.md` som länk, `.vibe/config.toml`), MIO-52 (rustc 1.100.1, låsfilerna, Python-patcher), MIO-53 (Swift 6.4.3 och uv 0.13.13 i CI), MIO-49 (Dependabot, zizmor, actionlint, ruff), MIO-55 (ljudprovet väntar på händelsen, plus uppföljningen som väntar på minst en), MIO-50 (pausdelar mäts där pausen är), MIO-57 (omstarten räcker för drivrutinsfelet), MIO-58 (FastAPI 0.165.2, uvicorn 0.55.0, huggingface-hub 2.6.0) och MIO-59 (zbus 6.6 och qrcode 0.15 i Mio Kontroll). Varje PR väntade dessutom på CodeRabbits granskning, som ger en i timmen.
+Tretton ändringar mergade: MIO-51 (`AGENTS.md` som länk, `.vibe/config.toml`), MIO-52 (rustc 1.100.1, låsfilerna, Python-patcher), MIO-53 (Swift 6.4.3 och uv 0.13.13 i CI), MIO-49 (Dependabot, zizmor, actionlint, ruff), MIO-55 (ljudprovet väntar på händelsen, plus uppföljningen), MIO-50 (pausdelar mäts där pausen är), MIO-57 (omstarten räcker för drivrutinsfelet), MIO-58 (FastAPI 0.165.2, uvicorn 0.55.0, huggingface-hub 2.6.0), MIO-59 (zbus 6.6 och qrcode 0.15 i Mio Kontroll), MIO-64 (filelock 4.3.3, noll öppna Dependabot-larm), MIO-65 (nattkörningen hoppar bara över prov som faktiskt körts), MIO-66 (UI-proven får 300 s) och MIO-60 (varje stopp väntar på pausen). Varje PR väntade dessutom på CodeRabbits granskning, som ger en i timmen.
 
 | Kontroll | Resultat |
 |---|---|
@@ -13,7 +13,7 @@ Tio ändringar mergade: MIO-51 (`AGENTS.md` som länk, `.vibe/config.toml`), MIO
 | `tools/` | `cargo test` och `clippy -D warnings` gröna, även arbetsflödets kontraktstester. `-- project` 321–324 kontroller. |
 | `server/` och `control/` | `cargo test` och `clippy -D warnings` gröna efter `cargo update`; kontrollpanelen 120 tester, sedan 144 efter zbus 6. |
 | Pianissimo | `uv sync --locked --extra test --python 3.12` och `uv run pytest tests` 133 godkända, före och efter Python-patcharna och efter bytet till `httpx2` i testberoendet (#54). |
-| Portabel Swift | `-- swift-core` 456 tester före MIO-50, 460 efter. |
+| Portabel Swift | `-- swift-core` 456 tester före MIO-50, 460 efter, 461 efter MIO-60. Sviten hängde två gånger på grenar från `main`: `stop()` väntar på arbetaren, och arbetarens backoff sover på den injicerade testklockan. Proven flyttar nu klockan medan ett stopp väntar (MIO-60), och tre körningar i rad gav 461 tester utan fel. `Xcode 27 – tester` föll på `0c8d625` i två av samma prov, båda gångerna för att ett `settle()` lästes som en väntan; rättat på `2103a20` där jobbet är grönt. |
 | UI-tester i CI | Manuell `Bygg Mio IPA` med `uitester` på `e483acd` föll: fyra prov, två slog i 120-sekundstaket. Samma två prov föll likadant på `93f20d0` (före MIO-46), så det var taket och inte appen. Med 300 sekunder (MIO-66, prövad på grenen i körning 47598038475) gick tre av fyra prov igenom; `testHomeMorningEveningAndSettingsNavigation` väntade 232 s på en UI-fråga och föll sedan, vilket är simulatorstoppet i körning #31, #33, #37 och #38 (MIO-63). |
 | Diagnostiken | Kördes inte: UI-jobbet föll före diagnostiksteget. |
 | Telefon och dator | **Inget provat.** Ingen IPA installerad och ingen av provlistorna körda. `cachyos-pc` väntar på en omstart (MIO-57) innan Pianissimo kan installeras, så transkriptionshalvan av MIO-6, hela MIO-9 och GPU-punkten i MIO-37 är kvar. |
