@@ -135,10 +135,17 @@ PY
 fi
 
 step "systemd-tjänst och nattlig modelluppdatering"
-# En tajmer som redan finns men som du stängt av medvetet ska en ominstallation inte slå på
-# igen: valet att slippa nattliga modellhämtningar ska överleva en uppdatering av Mio.
+# En tajmer som du stängt av medvetet ska en ominstallation inte slå på igen. Valet sparas därför
+# vid första körningen: en avbruten installation lämnar en tajmer som finns men inte är aktiverad,
+# och utan det sparade valet skulle nästa körning tro att du stängt av den. Saknas filen är
+# körningen den första, och då gäller tajmern som Mio installerar.
+timer_choice="$state_dir/update-timer"
 update_timer_disabled=0
-if systemctl cat mio-pianissimo-update.timer >/dev/null 2>&1 \
+if sudo test -f "$timer_choice"; then
+    if [ "$(sudo cat "$timer_choice")" = "disabled" ]; then
+        update_timer_disabled=1
+    fi
+elif systemctl cat mio-pianissimo-update.timer >/dev/null 2>&1 \
     && ! systemctl is-enabled --quiet mio-pianissimo-update.timer; then
     update_timer_disabled=1
 fi
@@ -152,7 +159,9 @@ sudo systemctl restart mio-transcription.service
 if [ "$update_timer_disabled" -eq 0 ]; then
     sudo systemctl enable mio-pianissimo-update.timer
     sudo systemctl start mio-pianissimo-update.timer
+    echo "enabled" | sudo tee "$timer_choice" >/dev/null
 else
+    echo "disabled" | sudo tee "$timer_choice" >/dev/null
     echo "Den nattliga modelluppdateringen var avstängd och förblir avstängd. Slå på den med: sudo systemctl enable --now mio-pianissimo-update.timer"
 fi
 
