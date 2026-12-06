@@ -16,6 +16,18 @@ Kostnaden är ett tyngre bygge (C-koden kompileras en gång per maskin) och att 
 
 Ej verifierat mot leverantör: ingen riktig modelltrafik har körts med den nya providern, så handskakningen mot Mistral, Groq, Anthropic, OpenAI, OpenRouter och Gemini är oprövad. Provet ovan visar bara att providern erbjuder gruppen.
 
+## Dependabot grupperar säkerhetsuppdateringar, 2026-12-06
+
+Användarens beslut ([MIO-68](https://linear.app/kanonmaten/issue/MIO-68)): säkerhetsuppdateringar grupperas per ekosystem i stället för att komma som en PR per paket.
+
+| Val | Varför | Bortvalt |
+|---|---|---|
+| `security: { applies-to: security-updates }` på varje ekosystem i `.github/dependabot.yml` | GitHub grupperar bara versionsuppdateringar automatiskt; 30 larm blev 30 pull requests 2026-12-05. Grupperingen gäller per ekosystem **och katalog**: ett larm som rör flera kataloger ger en pull request per katalog, utom när katalogerna delar post. Därför läser `/tools` och `/server` en gemensam `directories`-post, medan `/control` står för sig eftersom `gpui-kit` undantas där | Att batcha bumparna för hand: fungerar, men kräver att någon kommer ihåg det och ger en större PR att felsöka |
+| Gruppen har ingen `update-types` | Ett säkerhetslarm kan kräva en majorversion, och då ska det ändå åtgärdas | Att bara gruppera patch och minor, som för versionsuppdateringarna |
+| En grupperad beroende-PR räknas som ett issue i `CLAUDE.md` | Annars krockar "en PR per issue" med grupperna | En PR per paket, som förut |
+
+Bot-PR:arna mergas ändå inte av sig själva: CodeRabbit hoppar över PR:ar från bottar, så de får aldrig den godkända granskning som branch-skyddet kräver. De återskapas därför som egna PR:ar — en per grupp i stället för en per paket.
+
 ## Fyra verktyg som bara kräver konfiguration, 2026-12-05
 
 Användarens beslut ([MIO-49](https://linear.app/kanonmaten/issue/MIO-49)): fyra verktyg som är gratis, öppen källkod och bara kräver konfiguration, i stället för fler egna kontroller i verifieraren. Läget mättes 2026-12-05 på `main` (7f59783) före valet: två arbetsflöden med tolv `uses`-anrop, varav nio låg på en rörlig etikett; sexton Python-filer i `transcription-server/`; och fem manifest utan automatiska uppdateringar. zizmor gav 9 fynd, actionlint 2 och ruff 47.
