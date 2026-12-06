@@ -166,9 +166,17 @@ actor LiveTranscriptionPipeline: MioCapturePipeline {
             let gaps = releaseAllAudio(reason: "Väntande transkription avbröts.")
             emit(gaps)
         }
-        if stopped { return }
+        if stopped {
+            // The pipeline is finished, but its ordered delivery may still be running: a
+            // caller that returns before it can finalize a session without the last gap.
+            await deliveryTail?.value
+            return
+        }
         if stopping {
             while !stopped { try? await clock.sleep(0.02); await Task.yield() }
+            // `stopped` is set after the first caller has queued its last gap, so the tail
+            // read here is that gap's chain and not an older one.
+            await deliveryTail?.value
             return
         }
         stopping = true
@@ -200,8 +208,10 @@ actor LiveTranscriptionPipeline: MioCapturePipeline {
             gaps.append(CaptureGap(startedAt: start, endedAt: clock.date(), reason: "Mikrofonen var avbruten."))
             interruptionStart = nil
         }
-        stopped = true
+        // Set after the last emit: a second caller wakes on `stopped` and then awaits the
+        // delivery tail, so the flag must not become visible before that tail exists.
         emit(gaps)
+        stopped = true
         // Released audio cannot be resent; awaiting only finishes text/gap delivery so
         // callers never finalize a session before its last result or gap arrives.
         await finishingWorker?.value
