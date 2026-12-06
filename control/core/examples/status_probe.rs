@@ -3,13 +3,14 @@
 
 use mio_control_core::probe;
 use mio_control_core::status::Overview;
-use zbus::blocking::Connection;
+use zbus::Connection;
 
 fn main() {
     let overview = probe::overview(8787, &Overview::default());
     println!("{overview:#?}");
     println!("Systemfältet: {:?} — {}", overview.tray_status(), overview.summary());
-    if let Ok(connection) = Connection::system() {
+    // zbus 6 has no blocking API: build the connection the same way `probe` reads it.
+    if let Ok(connection) = zbus::block_on(Connection::system()) {
         println!("systemd-journald.service: {:?}", probe::unit_state(&connection, "systemd-journald.service"));
     }
 }

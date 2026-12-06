@@ -85,11 +85,23 @@ jobs:
               ;;
             schedule)
               uitester=true diagnostik=true
-              # Nothing new on main since the last nightly run that passed: end early.
-              last="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-unsigned-ipa.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')"
-              if [[ "$last" == "$GITHUB_SHA" ]]; then
-                echo "Ingen ny commit sedan senaste lyckade nattkörning ($last); hoppar över."
+              # Skip only when the newest successful nightly both covered this commit and actually
+              # ran the tests. A nightly whose test job was skipped still counts as successful, and
+              # comparing the commit alone let four nights in a row report success without the UI
+              # tests ever running (MIO-63, MIO-65) — the tests went two weeks without a real run.
+              last_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-unsigned-ipa.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0] | select(. != null) | "\(.id) \(.head_sha)"')"
+              last="${last_run#* }"
+              # With no successful nightly yet, there is no run to ask about its jobs: leave
+              # `tested` empty and let the nightly run instead of failing the plan step.
+              tested=""
+              if [[ -n "${last_run%% *}" ]]; then
+                tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${last_run%% *}/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Xcode 27 – tester") | .conclusion] | first // ""')"
+              fi
+              if [[ "$last" == "$GITHUB_SHA" && "$tested" == "success" ]]; then
+                echo "Ingen ny commit sedan senaste nattkörning som faktiskt körde testerna ($last); hoppar över."
                 run=false
+              elif [[ "$last" == "$GITHUB_SHA" ]]; then
+                echo "Samma commit som senaste nattkörningen ($last), men dess testjobb var $tested; kör i stället för att hoppa över."
               fi
               ;;
             pull_request)
@@ -403,6 +415,9 @@ jobs:
         # job limit. The iOS 27 simulator sometimes reports the app busy for 60 s after a tap and
         # then stalls (runs #31 and #33); one retry separates that from a real failure, and a retry
         # that passes is still recorded in the result bundle. Spindumps stay on for real UI hangs.
+        # Each test gets five minutes, not two: the accessibility audit and the three-page settings
+        # tour genuinely need more on a cold runner (MIO-66), and the same two tests failed at two
+        # minutes on code from before the settings redesign as well.
         if: ${{ !cancelled() && env.SIMULATOR_UDID != '' && needs.plan.outputs.uitester == 'true' }}
         timeout-minutes: 16
         run: |
@@ -423,7 +438,7 @@ jobs:
             -retry-tests-on-failure \
             -test-iterations 2 \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 120 \
+            -default-test-execution-time-allowance 300 \
             -maximum-test-execution-time-allowance 300 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \

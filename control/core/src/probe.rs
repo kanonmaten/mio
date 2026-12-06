@@ -7,8 +7,7 @@ use std::process::{Command as Process, Stdio};
 use std::time::Duration;
 
 use serde_json::Value;
-use zbus::blocking::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant};
 
 use crate::command::{Command, UPDATE_TIMER, Unit};
 use crate::helper_client::run_helper;
@@ -20,47 +19,64 @@ use crate::watch::WINDOW_SECONDS;
 
 const SYSTEMD: &str = "org.freedesktop.systemd1";
 
-fn property(connection: &Connection, path: &OwnedObjectPath, interface: &str, name: &str) -> Option<OwnedValue> {
+// zbus 6 removed the blocking API and freezes only the async one, so the D-Bus reads are async and
+// each public read below runs its calls in one `block_on`. That keeps this module blocking as its
+// callers expect: `block_on` drives the connection on the calling thread's own zruntime.
+async fn property(connection: &Connection, path: &OwnedObjectPath, interface: &str, name: &str) -> Option<OwnedVariant> {
     let reply = connection
         .call_method(Some(SYSTEMD), path, Some("org.freedesktop.DBus.Properties"), "Get", &(interface, name))
+        .await
         .ok()?;
-    reply.body().deserialize::<OwnedValue>().ok()
+    reply.body().deserialize::<OwnedVariant>().ok()
 }
 
-fn text(connection: &Connection, path: &OwnedObjectPath, interface: &str, name: &str) -> String {
-    property(connection, path, interface, name).and_then(|value| String::try_from(value).ok()).unwrap_or_default()
+async fn text(connection: &Connection, path: &OwnedObjectPath, interface: &str, name: &str) -> String {
+    property(connection, path, interface, name).await.and_then(|value| String::try_from(value).ok()).unwrap_or_default()
 }
 
 /// The object path of a unit; `LoadUnit` answers even for units that do not exist.
-fn unit_path(connection: &Connection, name: &str) -> Option<OwnedObjectPath> {
+async fn unit_path(connection: &Connection, name: &str) -> Option<OwnedObjectPath> {
     let reply = connection
         .call_method(Some(SYSTEMD), "/org/freedesktop/systemd1", Some("org.freedesktop.systemd1.Manager"), "LoadUnit", &(name,))
+        .await
         .ok()?;
     reply.body().deserialize::<OwnedObjectPath>().ok()
 }
 
 pub fn unit_state(connection: &Connection, name: &str) -> UnitState {
-    let Some(path) = unit_path(connection, name) else { return UnitState::Unknown };
-    let unit = "org.freedesktop.systemd1.Unit";
-    UnitState::from_systemd(&text(connection, &path, unit, "LoadState"), &text(connection, &path, unit, "ActiveState"), &text(connection, &path, unit, "SubState"))
+    zbus::block_on(async {
+        let Some(path) = unit_path(connection, name).await else { return UnitState::Unknown };
+        let unit = "org.freedesktop.systemd1.Unit";
+        UnitState::from_systemd(
+            &text(connection, &path, unit, "LoadState").await,
+            &text(connection, &path, unit, "ActiveState").await,
+            &text(connection, &path, unit, "SubState").await,
+        )
+    })
 }
 
 pub fn timer_status(connection: &Connection) -> Option<TimerStatus> {
-    let timer = unit_path(connection, UPDATE_TIMER)?;
-    if text(connection, &timer, "org.freedesktop.systemd1.Unit", "LoadState") == "not-found" {
-        return None;
-    }
-    let last = property(connection, &timer, "org.freedesktop.systemd1.Timer", "LastTriggerUSec")
-        .and_then(|value| u64::try_from(value).ok())
-        .filter(|usec| *usec > 0);
-    let service = unit_path(connection, "mio-pianissimo-update.service");
-    let result = service
-        .map(|path| text(connection, &path, "org.freedesktop.systemd1.Service", "Result"))
-        .filter(|result| !result.is_empty());
-    Some(TimerStatus {
-        enabled: text(connection, &timer, "org.freedesktop.systemd1.Unit", "UnitFileState") == "enabled",
-        last_run_usec: last,
-        last_result: result.filter(|_| last.is_some()),
+    zbus::block_on(async {
+        let timer = unit_path(connection, UPDATE_TIMER).await?;
+        if text(connection, &timer, "org.freedesktop.systemd1.Unit", "LoadState").await == "not-found" {
+            return None;
+        }
+        let last = property(connection, &timer, "org.freedesktop.systemd1.Timer", "LastTriggerUSec")
+            .await
+            .and_then(|value| u64::try_from(value).ok())
+            .filter(|usec| *usec > 0);
+        let result = match unit_path(connection, "mio-pianissimo-update.service").await {
+            Some(path) => {
+                let result = text(connection, &path, "org.freedesktop.systemd1.Service", "Result").await;
+                (!result.is_empty()).then_some(result)
+            }
+            None => None,
+        };
+        Some(TimerStatus {
+            enabled: text(connection, &timer, "org.freedesktop.systemd1.Unit", "UnitFileState").await == "enabled",
+            last_run_usec: last,
+            last_result: result.filter(|_| last.is_some()),
+        })
     })
 }
 
@@ -120,7 +136,9 @@ fn helper_answer(command: &Command) -> Result<Option<(u64, Value)>, crate::helpe
 /// Reads everything once. `previous` supplies what a failed read leaves as it was.
 /// `gateway_port` is only used when the helper is missing; the helper knows the configured port.
 pub fn overview(gateway_port: u16, previous: &Overview) -> Overview {
-    let connection = Connection::system().ok();
+    // Built inside a `block_on`, so it runs on this thread's zruntime and the reads that follow
+    // can reuse it: zruntime hands it to a helper thread while no `block_on` is running here.
+    let connection = zbus::block_on(Connection::system()).ok();
     let units = |unit: Unit| connection.as_ref().map_or(UnitState::Unknown, |connection| unit_state(connection, unit.name()));
     let gateway_unit = units(Unit::Gateway);
     let transcription_unit = units(Unit::Transcription);
