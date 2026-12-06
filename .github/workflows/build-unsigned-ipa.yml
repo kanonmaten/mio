@@ -91,7 +91,12 @@ jobs:
               # tests ever running (MIO-63, MIO-65) — the tests went two weeks without a real run.
               last_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-unsigned-ipa.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0] | "\(.id) \(.head_sha)"')"
               last="${last_run#* }"
-              tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${last_run%% *}/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Xcode 27 – tester") | .conclusion] | first // ""')"
+              # With no successful nightly yet, there is no run to ask about its jobs: leave
+              # `tested` empty and let the nightly run instead of failing the plan step.
+              tested=""
+              if [[ -n "${last_run%% *}" ]]; then
+                tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${last_run%% *}/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Xcode 27 – tester") | .conclusion] | first // ""')"
+              fi
               if [[ "$last" == "$GITHUB_SHA" && "$tested" == "success" ]]; then
                 echo "Ingen ny commit sedan senaste nattkörning som faktiskt körde testerna ($last); hoppar över."
                 run=false
