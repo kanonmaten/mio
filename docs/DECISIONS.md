@@ -8,7 +8,7 @@ Användarens beslut ([MIO-68](https://linear.app/kanonmaten/issue/MIO-68)): säk
 
 | Val | Varför | Bortvalt |
 |---|---|---|
-| `security: { applies-to: security-updates }` på varje ekosystem i `.github/dependabot.yml` | GitHub grupperar bara versionsuppdateringar automatiskt; 30 larm blev 30 pull requests 2026-12-05 | Att batcha bumparna för hand: fungerar, men kräver att någon kommer ihåg det och ger en större PR att felsöka |
+| `security: { applies-to: security-updates }` på varje ekosystem i `.github/dependabot.yml` | GitHub grupperar bara versionsuppdateringar automatiskt; 30 larm blev 30 pull requests 2026-12-05. Grupperingen gäller per ekosystem **och katalog**: ett larm som rör flera kataloger ger en pull request per katalog, utom när katalogerna delar post. Därför läser `/tools` och `/server` en gemensam `directories`-post, medan `/control` står för sig eftersom `gpui-kit` undantas där | Att batcha bumparna för hand: fungerar, men kräver att någon kommer ihåg det och ger en större PR att felsöka |
 | Gruppen har ingen `update-types` | Ett säkerhetslarm kan kräva en majorversion, och då ska det ändå åtgärdas | Att bara gruppera patch och minor, som för versionsuppdateringarna |
 | En grupperad beroende-PR räknas som ett issue i `CLAUDE.md` | Annars krockar "en PR per issue" med grupperna | En PR per paket, som förut |
 

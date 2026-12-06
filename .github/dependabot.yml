@@ -5,18 +5,13 @@
 # så utan `security`-gruppen blev 30 larm 30 pull requests. Gruppen saknar `update-types`, eftersom
 # ett säkerhetslarm kan kräva en majorversion.
 # Nedkylningen väntar sju dagar innan en ny utgåva tas emot, så en kapad utgåva hinner dras
-# tillbaka först. Ett manifest per post: Dependabot läser en katalog i taget.
+# tillbaka först. En post kan läsa flera kataloger (`directories`), och då kan ett larm som rör
+# båda hamna i samma pull request: /tools och /server delar post av det skälet. /control står för
+# sig eftersom `gpui-kit` undantas där.
 version: 2
 updates:
   - package-ecosystem: cargo
-    directory: /tools
-    schedule: { interval: weekly }
-    cooldown: { default-days: 7 }
-    groups:
-      patch-minor: { update-types: [patch, minor] }
-      security: { applies-to: security-updates }
-  - package-ecosystem: cargo
-    directory: /server
+    directories: ["/tools", "/server"]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     groups:
