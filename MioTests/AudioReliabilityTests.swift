@@ -67,11 +67,11 @@ final class AudioReliabilityTests: XCTestCase {
         let fixture = AudioPipelineFixture(now: 100, capturedAt: 1)
         let pipeline = fixture.pipeline()
         _ = try await pipeline.start()
-        await settle()
+        // The queued audio is expired by the capture path, which runs on another thread: wait for
+        // that path's diagnostic before stopping, or a slow simulator stops first and the ingest
+        // never happens, so no gap exists and the wait below times out for no real reason.
+        await waitUntil { !fixture.diagnostics.expired.isEmpty }
         await pipeline.stop(discard: true)
-        // The gap is written by the expiry path, which may still be running on another thread:
-        // wait for the event itself instead of a fixed number of yields, or a loaded machine
-        // fails the test without the code being wrong.
         await waitUntil { !fixture.events.gaps.isEmpty }
         await settle()
         XCTAssertEqual(fixture.events.gaps.count, 1)
@@ -219,8 +219,8 @@ final class AudioReliabilityTests: XCTestCase {
         await settle()
         XCTAssertEqual(fixture.transport.requestCount, 1)
         fixture.time.advance(to: 61)
-        await settle()
-        XCTAssertEqual(fixture.transport.cancelledCount, 1)
+        // The expiry runs on another thread; settle() is only yields, so wait for the cancel itself.
+        await waitUntil { fixture.transport.cancelledCount == 1 }
         XCTAssertEqual(fixture.results.count, 0)
         // The released audio is a gap whose callback is still blocked. stop() waits for that
         // ordered delivery, so it cannot have returned while the callback is blocked (MIO-60).
