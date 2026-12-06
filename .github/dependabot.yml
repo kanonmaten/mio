@@ -1,6 +1,9 @@
 # Veckovisa versionsuppdateringar: patch och minor samlas per ekosystem i en pull request som
 # granskas och går genom CI som allt annat, i stället för en bot som öppnar en PR per paket.
 # Majorversioner hålls utanför grupperingen och kommer som egen PR, eftersom de kan bryta API:er.
+# Säkerhetsuppdateringar grupperas var för sig (MIO-68): GitHub grupperar dem inte automatiskt,
+# så utan `security`-gruppen blev 30 larm 30 pull requests. Gruppen saknar `update-types`, eftersom
+# ett säkerhetslarm kan kräva en majorversion.
 # Nedkylningen väntar sju dagar innan en ny utgåva tas emot, så en kapad utgåva hinner dras
 # tillbaka först. Ett manifest per post: Dependabot läser en katalog i taget.
 version: 2
@@ -11,18 +14,21 @@ updates:
     cooldown: { default-days: 7 }
     groups:
       patch-minor: { update-types: [patch, minor] }
+      security: { applies-to: security-updates }
   - package-ecosystem: cargo
     directory: /server
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     groups:
       patch-minor: { update-types: [patch, minor] }
+      security: { applies-to: security-updates }
   - package-ecosystem: cargo
     directory: /control
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     groups:
       patch-minor: { update-types: [patch, minor] }
+      security: { applies-to: security-updates }
     ignore:
       # Verifieraren kräver den exakta "=X.Y.Z"-pinnen (tools/src/project.rs); en bot-PR som
       # höjde versionen skulle underkännas, så gpui-kit uppgraderas för hand.
@@ -33,9 +39,11 @@ updates:
     cooldown: { default-days: 7 }
     groups:
       patch-minor: { update-types: [patch, minor] }
+      security: { applies-to: security-updates }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     groups:
       patch-minor: { update-types: [patch, minor] }
+      security: { applies-to: security-updates }

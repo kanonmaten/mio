@@ -2,6 +2,18 @@
 
 Aktuella beslut står först. Daterade avsnitt bevarar beslutens historia; ett senare uttryckligt beslut ersätter ett äldre där de skiljer sig. [Ändringsloggen](../CHANGELOG.md) beskriver källändringar; [status](STATUS.md) beskriver faktiskt utförda kontroller.
 
+## Dependabot grupperar säkerhetsuppdateringar, 2026-12-06
+
+Användarens beslut ([MIO-68](https://linear.app/kanonmaten/issue/MIO-68)): säkerhetsuppdateringar grupperas per ekosystem i stället för att komma som en PR per paket.
+
+| Val | Varför | Bortvalt |
+|---|---|---|
+| `security: { applies-to: security-updates }` på varje ekosystem i `.github/dependabot.yml` | GitHub grupperar bara versionsuppdateringar automatiskt; 30 larm blev 30 pull requests 2026-12-05 | Att batcha bumparna för hand: fungerar, men kräver att någon kommer ihåg det och ger en större PR att felsöka |
+| Gruppen har ingen `update-types` | Ett säkerhetslarm kan kräva en majorversion, och då ska det ändå åtgärdas | Att bara gruppera patch och minor, som för versionsuppdateringarna |
+| En grupperad beroende-PR räknas som ett issue i `CLAUDE.md` | Annars krockar "en PR per issue" med grupperna | En PR per paket, som förut |
+
+Bot-PR:arna mergas ändå inte av sig själva: CodeRabbit hoppar över PR:ar från bottar, så de får aldrig den godkända granskning som branch-skyddet kräver. De återskapas därför som egna PR:ar — en per grupp i stället för en per paket.
+
 ## Fyra verktyg som bara kräver konfiguration, 2026-12-05
 
 Användarens beslut ([MIO-49](https://linear.app/kanonmaten/issue/MIO-49)): fyra verktyg som är gratis, öppen källkod och bara kräver konfiguration, i stället för fler egna kontroller i verifieraren. Läget mättes 2026-12-05 på `main` (7f59783) före valet: två arbetsflöden med tolv `uses`-anrop, varav nio låg på en rörlig etikett; sexton Python-filer i `transcription-server/`; och fem manifest utan automatiska uppdateringar. zizmor gav 9 fynd, actionlint 2 och ruff 47.
