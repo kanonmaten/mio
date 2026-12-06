@@ -335,9 +335,11 @@ final class AudioReliabilityTests: XCTestCase {
         await waitUntil { fixture.transport.requestCount == 1 }
         await settle()
         fixture.time.advance(to: 74)
+        // The cancel and the gap happen on other threads; wait for both without moving the clock,
+        // so the audio cannot expire at 119 and stand in for the fifteen-second limit. Without the
+        // limit nothing happens at 74, this wait times out, and the assertions below report it.
+        await waitUntil { fixture.transport.cancelledCount == 1 && fixture.events.gaps.count == 1 }
         await settle()
-        // Checked before the clock moves again: the audio would expire at 119 and produce the same
-        // cancellation and gap, so a later check would pass even without the fifteen-second limit.
         XCTAssertEqual(fixture.transport.cancelledCount, 1, "the drain deadline cancels the request")
         XCTAssertEqual(fixture.events.gaps.count, 1)
         await advanceUntil({ fixture.order.values.contains("stopped") }, fixture.time)
