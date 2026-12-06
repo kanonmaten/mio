@@ -61,16 +61,24 @@ struct SpeechPauseDetector: Sendable {
         if loud >= speechFloor {
             let lastCut = min(latest, available - contextFrames)
             var run = 0
+            var opening = 0.0
             var frame = earliest - half
             while frame < available {
                 let (room, near) = levels(energies, around: frame, from: coreStart, to: available)
-                let threshold = max(room * pauseOverNoise, loud * pauseFractionOfSpeech)
+                // The threshold is fixed where the pause opened: a room that grows louder during
+                // the pause must not lift it, or resumed speech would keep counting as a pause.
+                let threshold = run > 0 ? opening : max(room * pauseOverNoise, loud * pauseFractionOfSpeech)
                 // Hysteresis: every frame of the run stays under the threshold, and a run may
                 // only open where the room is still louder than its own tone. Silence and steady
                 // noise therefore never open one — they wait for the forced cut — while a pause
                 // that began next to speech keeps counting however long it lasts.
                 let quiet = energies[frame] <= threshold
-                run = quiet && (run > 0 || near >= room * speechOverNoise) ? run + 1 : 0
+                if quiet && (run > 0 || near >= room * speechOverNoise) {
+                    if run == 0 { opening = threshold }
+                    run += 1
+                } else {
+                    run = 0
+                }
                 let cut = frame - pauseFrames + 1 + half
                 if cut > lastCut { break }
                 if run >= pauseFrames, cut >= earliest { return cut }
