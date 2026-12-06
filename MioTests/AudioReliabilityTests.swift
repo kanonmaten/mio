@@ -186,7 +186,11 @@ final class AudioReliabilityTests: XCTestCase {
         fixture.time.advance(to: 61)
         // The expiry gap has reached the blocked callback, so the first stop() is in delivery.
         await waitUntil { fixture.events.gaps.count == 1 }
-        let second = Task { await pipeline.stop(); fixture.order.append("second") }
+        // A flag, not an order entry: the assertion below requires an empty order, and this only
+        // proves the second caller has entered stop() before that assertion runs.
+        let secondEntered = AudioTestFlag()
+        let second = Task { secondEntered.set(); await pipeline.stop(); fixture.order.append("second") }
+        await waitUntil { secondEntered.isSet }
         // A second caller that finds the pipeline stopping sleeps on the test clock, so move
         // it past that sleep; nothing else in the pipeline needs the time.
         fixture.time.advance(to: 62)
@@ -198,8 +202,11 @@ final class AudioReliabilityTests: XCTestCase {
         await advanceUntil({ fixture.order.values.contains("second") }, fixture.time)
         await first.value
         await second.value
-        // Both callers return, and the gap reached the application exactly once.
-        XCTAssertEqual(fixture.order.values.filter { $0 == "gap" }.count, 1)
+        // The gap reaches the application before either caller returns, and only once.
+        let order = fixture.order.values
+        XCTAssertEqual(order.filter { $0 == "gap" }.count, 1)
+        let gapIndex = try XCTUnwrap(order.firstIndex(of: "gap"))
+        XCTAssertEqual(Set(order[(gapIndex + 1)...]), ["first", "second"], "both callers return after the gap")
         XCTAssertEqual(fixture.events.gaps.count, 1)
     }
 
@@ -329,10 +336,12 @@ final class AudioReliabilityTests: XCTestCase {
         await settle()
         fixture.time.advance(to: 74)
         await settle()
+        // Checked before the clock moves again: the audio would expire at 119 and produce the same
+        // cancellation and gap, so a later check would pass even without the fifteen-second limit.
+        XCTAssertEqual(fixture.transport.cancelledCount, 1, "the drain deadline cancels the request")
+        XCTAssertEqual(fixture.events.gaps.count, 1)
         await advanceUntil({ fixture.order.values.contains("stopped") }, fixture.time)
         await stop.value
-        XCTAssertEqual(fixture.transport.cancelledCount, 1)
-        XCTAssertEqual(fixture.events.gaps.count, 1)
     }
 
     func testRetryPreservesChunkIdentityAndOriginalExpiry() async throws {
@@ -460,6 +469,13 @@ private final class AudioTestResults: @unchecked Sendable {
     var chunks: [AudioChunk] { lock.withLock { stored } }
     func receive(_ chunk: AudioChunk) { lock.withLock { stored.append(chunk) } }
 }
+private final class AudioTestFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raised = false
+    var isSet: Bool { lock.withLock { raised } }
+    func set() { lock.withLock { raised = true } }
+}
+
 private final class AudioTestOrder: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [String] = []
