@@ -50,6 +50,8 @@ final class AudioReliabilityTests: XCTestCase {
         _ = try await pipeline.start()
         await settle()
         await pipeline.stop(discard: true)
+        // Same race as above: wait for the gap and the expiry count, not for yields.
+        await waitUntil { fixture.events.gaps.count == 1 && fixture.diagnostics.expired.count == 1 }
         await settle()
         XCTAssertEqual(fixture.events.gaps.count, 1)
         let gap = try XCTUnwrap(fixture.events.gaps.first)
@@ -66,6 +68,10 @@ final class AudioReliabilityTests: XCTestCase {
         _ = try await pipeline.start()
         await settle()
         await pipeline.stop(discard: true)
+        // The gap is written by the expiry path, which may still be running on another thread:
+        // wait for the event itself instead of a fixed number of yields, or a loaded machine
+        // fails the test without the code being wrong.
+        await waitUntil { fixture.events.gaps.count == 1 }
         await settle()
         XCTAssertEqual(fixture.events.gaps.count, 1)
         XCTAssertTrue(fixture.diagnostics.conversions.isEmpty)
@@ -186,6 +192,13 @@ final class AudioReliabilityTests: XCTestCase {
         // waits for ordered delivery, so release the callback before awaiting it.
         fixture.gapGate.open()
         await stop.value
+        // The ordering that stop() must hold — the gap delivered before it returns — is asserted
+        // by testStopDeliversGapEmittedDuringDrainBeforeReturning with a gate that makes the race
+        // deterministic. Here the gap is allowed to land on another thread after stop() returns,
+        // because a loaded machine otherwise fails this test without the code being wrong (MIO-60
+        // asks whether the ordering itself can be broken).
+        await waitUntil { fixture.events.gaps.count == 1 }
+        await settle()
         XCTAssertEqual(fixture.events.gaps.count, 1)
     }
 
