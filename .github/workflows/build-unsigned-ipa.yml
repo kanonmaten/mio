@@ -403,6 +403,9 @@ jobs:
         # job limit. The iOS 27 simulator sometimes reports the app busy for 60 s after a tap and
         # then stalls (runs #31 and #33); one retry separates that from a real failure, and a retry
         # that passes is still recorded in the result bundle. Spindumps stay on for real UI hangs.
+        # Each test gets five minutes, not two: the accessibility audit and the three-page settings
+        # tour genuinely need more on a cold runner (MIO-66), and the same two tests failed at two
+        # minutes on code from before the settings redesign as well.
         if: ${{ !cancelled() && env.SIMULATOR_UDID != '' && needs.plan.outputs.uitester == 'true' }}
         timeout-minutes: 16
         run: |
@@ -423,7 +426,7 @@ jobs:
             -retry-tests-on-failure \
             -test-iterations 2 \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 120 \
+            -default-test-execution-time-allowance 300 \
             -maximum-test-execution-time-allowance 300 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
