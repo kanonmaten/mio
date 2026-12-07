@@ -24,6 +24,8 @@ Panelen går att bygga och köra på Windows. Det som rör systemet och skiljer 
 
 Windows 11 kör inga `.ps1`-filer förrän du säger till, så kör skriptet så här från repots rot:
 
+Kör en av de två raderna, inte båda: den första registrerar start vid inloggning, den andra tar bort den.
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\control\install.ps1
 powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -UtanAutostart

@@ -49,7 +49,14 @@ pub fn write_atomic(path: &Path, contents: &[u8], _new_mode: u32) -> std::io::Re
     if !path.exists() {
         return std::fs::rename(&temporary, path);
     }
-    replace_with_backup(path, &temporary, &backup_path(path))
+    // ReplaceFileW refuses to run when the name it should give the old file is already taken, so
+    // the previous backup goes first: without this, the second save of a file would fail.
+    let backup = backup_path(path);
+    match std::fs::remove_file(&backup) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    replace_with_backup(path, &temporary, &backup)
 }
 
 /// A file created with its final mode, so a secret is never readable by others, not even briefly.

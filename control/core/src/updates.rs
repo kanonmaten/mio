@@ -45,6 +45,13 @@ impl Part {
         }
     }
 
+    /// Parts whose installed version cannot be read on this computer, which are offered anyway
+    /// because running their step is harmless and is how they get current.
+    pub fn always_offered(self) -> bool {
+        // `control/install.ps1` writes no commit file, so the panel can only be reinstalled.
+        self == Part::Panel && cfg!(windows)
+    }
+
     /// The repo directory and the installed commit file of the parts built from the repo.
     fn installed_from(self) -> Option<(&'static str, &'static str)> {
         match self {
@@ -121,7 +128,7 @@ impl UpdateState {
 /// What `git rev-parse --local-env-vars` lists: variables with which a calling git points every
 /// git below it at its own repository. A pre-push hook in a linked worktree gets `GIT_DIR`, and
 /// `-C <repo>` does not override it, so a child git would read or write the caller's repo.
-const REPO_ENV: [&str; 15] = [
+pub(crate) const REPO_ENV: [&str; 15] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_CONFIG",
     "GIT_CONFIG_PARAMETERS",
@@ -166,7 +173,14 @@ pub fn probe(repo: &Path, root: &Path, fetch: bool) -> UpdateState {
         .parts()
         .iter()
         .filter(|part| part.installed_from().is_some())
-        .map(|part| (*part, part_state(*part, repo, root, target.as_deref())))
+        .map(|part| {
+            let state = if part.always_offered() {
+                PartState::Unknown("installerad av install.ps1; kör steget för att byta program".into())
+            } else {
+                part_state(*part, repo, root, target.as_deref())
+            };
+            (*part, state)
+        })
         .collect();
     UpdateState { repo: repo_state, parts, system: platform::updates().pending() }
 }
@@ -390,7 +404,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_windows_script_is_valid_powershell() {
-        let text = script(Path::new(r"C:\Mio kopia"), &[Part::Repo, Part::System], false);
+        let text = script(Path::new(r"C:\Mio kopia"), &[Part::Repo, Part::Panel, Part::System], false);
         let path = std::env::temp_dir().join(format!("mio-kontroll-test-{}.ps1", std::process::id()));
         std::fs::write(&path, text.as_bytes()).unwrap();
         let output = std::process::Command::new("powershell.exe")

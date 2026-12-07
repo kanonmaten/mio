@@ -360,10 +360,10 @@ pub struct Winget;
 
 pub static UPDATES: Winget = Winget;
 
-/// The parts of Mio this computer can update: the repo and the system packages. The gateway,
-/// Pianissimo and the model are installed by the Linux scripts, which have no Windows version yet,
-/// so their rows are not shown here rather than offering a button that cannot work.
-const PARTS: [Part; 2] = [Part::Repo, Part::System];
+/// The parts of Mio this computer can update: the repo, the panel and the system packages. The
+/// gateway, Pianissimo and the model are installed by the Linux scripts, which have no Windows
+/// version yet, so their rows are not shown here rather than offering a button that cannot work.
+const PARTS: [Part; 3] = [Part::Repo, Part::Panel, Part::System];
 
 impl Updates for Winget {
     fn pending(&self) -> Result<u32, String> {
@@ -393,7 +393,7 @@ impl Updates for Winget {
 
     /// The PowerShell script the user's terminal runs. Like the Linux one it stops at the first
     /// error, says so, and waits for Enter so the output stays visible.
-    fn script(&self, repo: &Path, steps: &[Part], _keep_autostart: bool) -> String {
+    fn script(&self, repo: &Path, steps: &[Part], keep_autostart: bool) -> String {
         let mut lines = vec![
             "$ErrorActionPreference = 'Stop'".to_owned(),
             "function Step($text) { Write-Host ''; Write-Host \"==> $text\" }".to_owned(),
@@ -404,12 +404,24 @@ impl Updates for Winget {
             lines.push(format!("  Step {}", crate::updates::powershell_quote(part.title())));
             lines.extend(
                 match part {
-                    Part::Repo => vec![
-                        "  $dirty = (git status --porcelain --untracked-files=no)".to_owned(),
-                        "  if ($dirty) { throw 'Mio-repot har ändringar som inte är sparade i git. Inget uppdaterades.' }".to_owned(),
-                        "  git pull --ff-only".to_owned(),
-                        "  if ($LASTEXITCODE -ne 0) { throw 'git pull --ff-only misslyckades.' }".to_owned(),
-                    ],
+                    Part::Repo => {
+                        // A git started from a hook hands its own repository down to every git
+                        // below it, so the pull would otherwise read or write that one.
+                        let mut repo: Vec<String> = crate::updates::REPO_ENV
+                            .iter()
+                            .map(|name| format!("  Remove-Item -LiteralPath Env:{name} -ErrorAction SilentlyContinue"))
+                            .collect();
+                        repo.extend([
+                            "  $dirty = (git status --porcelain --untracked-files=no)".to_owned(),
+                            "  if ($dirty) { throw 'Mio-repot har ändringar som inte är sparade i git. Inget uppdaterades.' }".to_owned(),
+                            "  git pull --ff-only".to_owned(),
+                            "  if ($LASTEXITCODE -ne 0) { throw 'git pull --ff-only misslyckades.' }".to_owned(),
+                        ]);
+                        repo
+                    }
+                    // The panel's own installer, so the binary the window runs is replaced too.
+                    Part::Panel if keep_autostart => vec![r"  & '.\control\install.ps1'".to_owned()],
+                    Part::Panel => vec![r"  & '.\control\install.ps1' -UtanAutostart".to_owned()],
                     Part::System => vec![
                         "  winget upgrade --all --silent --accept-package-agreements --accept-source-agreements".to_owned(),
                         "  if ($LASTEXITCODE -ne 0) { throw 'winget upgrade --all misslyckades.' }".to_owned(),
@@ -419,6 +431,9 @@ impl Updates for Winget {
                     _ => vec![format!("  throw {}", crate::updates::powershell_quote(&format!("{} går inte att uppdatera på Windows än.", part.title())))],
                 },
             );
+        }
+        if steps.contains(&Part::Panel) {
+            lines.push("  Write-Host 'Mio Kontroll är ny: välj Avsluta i ikonens meny och starta den igen.'".to_owned());
         }
         lines.push("  Step 'Klart'".to_owned());
         lines.push("} catch {".to_owned());

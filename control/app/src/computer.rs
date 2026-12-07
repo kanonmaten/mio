@@ -113,7 +113,7 @@ impl Render for ComputerPage {
                     }
                     cx.notify();
                 })))
-            .child(muted("Datorns energihantering låter då bli att söva datorn, så att telefonen alltid når Pianissimo och AI. Skärmen kan fortfarande släckas."))
+            .child(muted("Datorn sövs då inte medan Mio Kontroll kör, så att det som kör på den hinner svara. Skärmen kan fortfarande släckas."))
             .child(section("Start"))
             .child(Switch::new("autostart").label("Starta Mio Kontroll vid inloggning").checked(autostart)
                 .on_change(cx.listener(|_, on: &bool, window, cx| {
