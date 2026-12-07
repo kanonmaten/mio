@@ -25,4 +25,4 @@ zbus = "6.6.0"
 # the OS random source for new service tokens (Linux reads `/dev/urandom`).
 getrandom = "0.3"
 
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Services"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Services"] }

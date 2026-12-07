@@ -27,6 +27,11 @@ pub mod windows;
 #[cfg(not(any(unix, windows)))]
 compile_error!("Mio Kontroll's platform boundary has an implementation for Linux and Windows only.");
 
+// `cfg(unix)` also matches macOS and the BSDs, whose systemd, journal and polkit calls would be
+// wrong in a way that compiles. Say so instead of letting them pick the Linux backend.
+#[cfg(all(unix, not(target_os = "linux")))]
+compile_error!("Mio Kontroll has a Linux implementation, not a general unix one: macOS and the BSDs are not supported.");
+
 /// The state of every unit the overview shows, read in one go.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Services {
@@ -72,6 +77,8 @@ pub trait Updates: Sync {
     fn pending(&self) -> Result<u32, String>;
     /// What the package step does, in one sentence, for the row that shows it.
     fn package_note(&self) -> &'static str;
+    /// How the update steps run, in one sentence, for the page's own description.
+    fn terminal_note(&self) -> &'static str;
     /// The parts this computer's installers can update at all.
     fn parts(&self) -> &'static [Part];
     /// The script the user's terminal runs for `steps`. It stops at the first error and waits for
@@ -206,5 +213,21 @@ pub fn gateway_program() -> Option<&'static str> {
     }
 }
 
+/// What to tell the user when the gateway's program is not on this computer.
+pub fn gateway_missing_hint() -> &'static str {
+    #[cfg(unix)]
+    {
+        "AI-gatewayen är inte installerad. Kör server/install.sh först."
+    }
+    #[cfg(windows)]
+    {
+        "AI-gatewayen har ingen Windows-version än, så panelen kan inte lista modellerna."
+    }
+}
+
 /// Where the nightly backup the app sends to the gateway is kept, for the overview to show.
-pub const BACKUP_DIRECTORY: &str = if cfg!(windows) { r"%ProgramData%\Mio\backups\" } else { "/var/lib/mio-gateway/backups/" };
+///
+/// The copies live where the gateway runs, which is this computer on Linux. Windows has no gateway
+/// of its own yet, so there is no folder to name and the overview leaves the row out rather than
+/// pointing at a path nothing writes.
+pub const BACKUP_DIRECTORY: Option<&str> = if cfg!(windows) { None } else { Some("/var/lib/mio-gateway/backups/") };

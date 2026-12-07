@@ -9,14 +9,14 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::stepper::{Stepper, StepperItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
-    Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    AppContext as _, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _,
 };
 use mio_control_core::command::Command;
 use mio_control_core::setup::{Step, current};
 use mio_control_core::status::Overview;
-use mio_control_core::updates::{Part, built_from, script};
+use mio_control_core::updates::{Part, built_from, parts, script};
 
 use crate::ai::AiPage;
 use crate::model::StatusModel;
@@ -64,10 +64,29 @@ impl SetupPage {
         }, cx);
     }
 
-    fn action(&self, step: Step, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The part a step installs, for deciding whether this computer can run it at all.
+    fn part(step: Step) -> Option<Part> {
+        match step {
+            Step::Gateway => Some(Part::Gateway),
+            Step::Pianissimo => Some(Part::Pianissimo),
+            _ => None,
+        }
+    }
+
+    fn action(&self, step: Step, cx: &mut Context<Self>) -> AnyElement {
+        // Windows has no installer for the gateway or Pianissimo, so the step is told rather than
+        // offering a button whose script would stop at once.
+        if let Some(part) = Self::part(step)
+            && !parts().contains(&part)
+        {
+            let theme = cx.theme().clone();
+            return div().text_sm().text_color(theme.muted_foreground)
+                .child(format!("{} har ingen Windows-installation än, så det går inte att köra steget här.", part.title()))
+                .into_any_element();
+        }
         let id = SharedString::from(format!("run-{}", Step::ALL.iter().position(|each| *each == step).unwrap_or(0)));
         let button = Button::new(id).primary();
-        match step {
+        let element = match step {
             Step::Tools => button.label("Kontrollera igen").icon(IconName::RefreshCw)
                 .loading(self.status.read(cx).refreshing()).disabled(self.status.read(cx).refreshing())
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -100,7 +119,8 @@ impl SetupPage {
                 .detach();
             })),
             Step::Pair => button.label("Visa parningskod").icon(IconName::Eye).on_click(cx.listener(|_, _, _, cx| cx.emit(OpenPairing))),
-        }
+        };
+        element.into_any_element()
     }
 }
 

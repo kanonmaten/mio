@@ -20,22 +20,28 @@ Panelen läser repot den byggdes i (för uppdateringar och verifiering), så fly
 
 ## Windows
 
-Panelen går att bygga och köra på Windows. Allt som skiljer systemen ligger i `core/src/platform/`, med en implementation för Linux och en för Windows, så sidorna ser likadana ut på båda.
+Panelen går att bygga och köra på Windows. Det som rör systemet och skiljer sig mellan systemen ligger i `core/src/platform/`, med en implementation för Linux och en för Windows, så sidorna ser likadana ut på båda. Ikonens backend väljs i `app/src/tray/`.
+
+Windows 11 kör inga `.ps1`-filer förrän du säger till, så kör skriptet så här från repots rot:
 
 ```powershell
-.\control\install.ps1              # bygger och installerar i %LOCALAPPDATA%\Mio Kontroll
-.\control\install.ps1 -UtanAutostart
+powershell -ExecutionPolicy Bypass -File .\control\install.ps1
+powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -UtanAutostart
 ```
 
-Skriptet bygger panelen i release och kopierar `mio-control.exe` till `%LOCALAPPDATA%\Mio Kontroll`. Det kräver inga administratörsrättigheter. Starta den med `mio-control.exe --visa` eller med posten som skapas vid inloggning.
+Skriptet bygger panelen i release, kopierar `mio-control.exe` till `%LOCALAPPDATA%\Mio Kontroll`, lägger en post i Startmenyn och skriver start vid inloggning om du inte valt bort den. Det kräver inga administratörsrättigheter. Starta panelen från Startmenyn, eller med hela sökvägen:
+
+```powershell
+& "$env:LOCALAPPDATA\Mio Kontroll\mio-control.exe" --visa
+```
 
 Det som fungerar: ikonen i meddelandefältet med samma meny och samma prick, att hålla datorn vaken (`SetThreadExecutionState`), start vid inloggning (värdet `Mio Kontroll` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), systemuppdateringar (`winget upgrade`), tjänsternas läge ur Windows tjänstehanterare och loggar ur tjänsternas egna loggfiler i `%ProgramData%\Mio\logs`.
 
 **Det som inte fungerar än:** allt som går genom rothjälparen, alltså att spara inställningar, byta leverantörsnyckel, byta token, styra tjänsterna och visa parningskoden. Panelen säger det rakt ut när du försöker. Skälet står under [Lösenord och rättigheter](#lösenord-och-rättigheter): Windows har ingen motsvarighet till polkit-regeln som svarar utan lösenord var femte sekund. Av samma skäl vägrar portvakten som hindrar ett annat program från att fånga en tjänstetoken. Tills den frågan är avgjord går fjärrkontrollen av datorn bara på Linux.
 
-Gatewayen och Pianissimo har inga Windows-installationer, så deras rader under Uppdateringar och stegen i Kom igång finns inte där. Fliken Verifiering kör `mio-verify verify` som på Linux.
+Gatewayen och Pianissimo har inga Windows-installationer, så deras rader under Uppdateringar finns inte, och deras steg i Kom igång säger det i stället för att erbjuda en knapp. Fliken Verifiering startar samma `mio-verify verify` som på Linux, men grinden är skriven för Linux-datorn (Swift, `uv` och systemd) och går inte igenom här än, så lita inte på den fliken på Windows förrän verifieraren har porterats.
 
-Inget av det här är provat i en riktig skrivbordssession på Windows: panelen, ikonen och alla Windows-implementationerna är bara byggda, testade och klippta.
+Inget av det här är provat i en riktig skrivbordssession på Windows: panelen, ikonen och alla Windows-implementationerna är bara byggda, testade och Clippy-granskade.
 
 ## Sidorna
 
@@ -92,12 +98,18 @@ Gatewayen, Pianissimo och deras inställningar påverkas inte.
 
 ## Utveckla
 
-Samma två kommandon gäller på båda systemen.
-
 ```bash
 cd control && cargo test --locked --workspace && cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo run -p mio-control -- --visa                      # öppna fönstret direkt
 cargo run -p mio-control-core --example status_probe    # statusen utan fönster
+```
+
+I PowerShell finns ingen `&&`, så kör kommandona var för sig:
+
+```powershell
+cd control
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
 
 Gränssnittstesterna kör de riktiga sidorna i ett fönster utan skärm med låtsade hjälpare, och ligger som moduler i ett enda testprogram (`app/tests/app/`), eftersom varje testprogram länkar hela GPUI. Grinden i `tools/` kör stegen `control-lint` och `control-tests`.

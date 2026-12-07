@@ -1,6 +1,10 @@
 # Installs or updates Mio Kontroll on Windows.
-# Run as your normal user from any directory:  .\control\install.ps1
-#   -UtanAutostart   leaves out the login entry; the panel then starts only from the Start menu.
+#
+# Windows 11 blocks .ps1 files by default, so run it like this from the repo:
+#   powershell -ExecutionPolicy Bypass -File .\control\install.ps1
+#   powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -UtanAutostart
+#
+# -UtanAutostart leaves out the login entry; the panel then starts only from the Start menu.
 #
 # Windows has no root helper yet: everything here installs under your own profile, so it needs no
 # administrator rights. See avsnittet om rättigheter i control/README.md.
@@ -30,22 +34,30 @@ foreach ($file in 'Cargo.toml', 'Cargo.lock') {
     if (-not (Test-Path (Join-Path $sourceDir $file))) { Fail "Hittar inte $file bredvid install.ps1." }
 }
 
+# A running panel keeps its old file open, and the build takes minutes, so say it before, not after.
+if (Get-Process -Name 'mio-control' -ErrorAction SilentlyContinue) {
+    Fail 'Mio Kontroll kör. Välj Avsluta i ikonens meny och kör om.'
+}
+
 Step 'Bygger Mio Kontroll (första gången cirka tio minuter)'
 & cargo build --release --locked --manifest-path (Join-Path $sourceDir 'Cargo.toml') --workspace
 if ($LASTEXITCODE -ne 0) { Fail 'Bygget misslyckades.' }
 $built = Join-Path $sourceDir 'target\release\mio-control.exe'
 
-Step 'Installerar programmet'
+Step 'Installerar programmet och en post i Startmenyn'
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-# A running panel keeps its old file open, so updating means closing it first.
-if (Get-Process -Name 'mio-control' -ErrorAction SilentlyContinue) {
-    Fail 'Mio Kontroll kör. Välj Avsluta i ikonens meny och kör om.'
-}
 Copy-Item -LiteralPath $built -Destination $program -Force
 
-# The commit this was installed from; the panel compares it with the repo to show updates.
-$commit = (& git -C $sourceDir rev-parse HEAD 2>$null)
-if ($LASTEXITCODE -eq 0 -and $commit) { Set-Content -LiteralPath (Join-Path $installDir 'commit') -Value $commit -Encoding utf8 }
+# A Start menu entry, so the panel can be started without a terminal. It needs no admin rights:
+# the folder is the user's own.
+$startMenu = [Environment]::GetFolderPath('Programs')
+$shortcutPath = Join-Path $startMenu 'Mio Kontroll.lnk'
+$shell = New-Object -ComObject WScript.Shell
+$shortcut = $shell.CreateShortcut($shortcutPath)
+$shortcut.TargetPath = $program
+$shortcut.WorkingDirectory = $installDir
+$shortcut.Description = 'Mio Kontroll'
+$shortcut.Save()
 
 Step 'Startar vid inloggning'
 if ($UtanAutostart) {
@@ -56,5 +68,5 @@ if ($UtanAutostart) {
 }
 
 Step 'Klart'
-Write-Host "Starta nu: `"$program`" --visa   (eller Mio Kontroll i Startmenyn)."
+Write-Host "Starta nu: & `"$program`" --visa   (eller Mio Kontroll i Startmenyn)."
 Write-Host 'Om panelen redan kör: välj Avsluta i ikonens meny och starta den igen.'

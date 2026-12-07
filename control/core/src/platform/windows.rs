@@ -103,9 +103,9 @@ fn query(name: &str) -> UnitState {
             SERVICE_START_PENDING => UnitState::Starting,
             SERVICE_STOP_PENDING => UnitState::Stopping,
             SERVICE_STOPPED => match status.dwWin32ExitCode {
-                // 0 is a clean stop and 1067 (ERROR_SERVICE_NEVER_STARTED) a service that was
-                // installed but never started; neither is a crash.
-                0 | 1067 => UnitState::Stopped,
+                // 0 is a clean stop and 1077 (ERROR_SERVICE_NEVER_STARTED) a service that was
+                // installed but never started; 1067 (ERROR_PROCESS_ABORTED) is a crash.
+                0 | 1077 => UnitState::Stopped,
                 _ => UnitState::Failed,
             },
             _ => UnitState::Unknown,
@@ -123,13 +123,18 @@ pub fn log_path(unit: LogUnit) -> Option<PathBuf> {
     Some(program_data()?.join("Mio/logs").join(format!("{name}.log")))
 }
 
-/// The number of lines already read, which is this platform's cursor.
-fn cursor_of(index: usize) -> String {
-    format!("line:{index}")
+/// Entries the page shows when it opens, like `journalctl -n 300` on Linux.
+const FIRST_READ: usize = 300;
+/// How much of the file one read takes at most, so a log that grows for months stays cheap.
+const MAX_READ: u64 = 256 * 1024;
+
+/// The byte offset already read, which is this platform's cursor.
+fn cursor_of(offset: u64) -> String {
+    format!("byte:{offset}")
 }
 
-fn after_index(after: Option<&str>) -> usize {
-    after.and_then(|cursor| cursor.strip_prefix("line:")).and_then(|index| index.parse().ok()).unwrap_or(0)
+fn after_offset(after: Option<&str>) -> Option<u64> {
+    after.and_then(|cursor| cursor.strip_prefix("byte:")).and_then(|offset| offset.parse().ok())
 }
 
 /// The level word a service writes in the middle column, as a syslog priority.
@@ -153,17 +158,49 @@ pub fn parse_line(line: &str) -> Option<(u64, u8, String)> {
     Some((crate::format::iso_seconds(time)?, level, message.to_owned()))
 }
 
+/// Entries from a chunk of the log that starts at byte `start`, with each entry's cursor being the
+/// byte offset after it. A tail read that begins mid-line drops that partial line, and a first read
+/// keeps only the newest [`FIRST_READ`] entries.
+pub fn parse_chunk(buffer: &[u8], start: u64, from_cursor: bool, tail: bool) -> (Vec<Entry>, u64) {
+    let mut offset = start;
+    let mut parsed: Vec<(u64, Entry)> = Vec::new();
+    let mut skip_partial = tail && start > 0;
+    for line in buffer.split_inclusive(|byte| *byte == b'\n') {
+        let begins_at = offset;
+        offset += line.len() as u64;
+        if skip_partial {
+            // The first line of a tail began before `start`, so it is only its end.
+            skip_partial = false;
+            continue;
+        }
+        let text = String::from_utf8_lossy(line);
+        if let Some((time, priority, message)) = parse_line(&text) {
+            parsed.push((begins_at, Entry { cursor: cursor_of(offset), time, priority, message }));
+        }
+    }
+    let _ = from_cursor;
+    if tail {
+        let keep = parsed.len().saturating_sub(FIRST_READ);
+        parsed.drain(..keep);
+    }
+    (parsed.into_iter().map(|(_, entry)| entry).collect(), offset)
+}
+
 pub struct LogFiles;
 
 pub static LOGS: LogFiles = LogFiles;
 
 impl Logs for LogFiles {
+    /// Reads from the cursor a previous poll ended at, so follow mode seeks instead of rereading
+    /// the whole file, and the first read takes the newest lines only.
     fn read(&self, unit: LogUnit, after: Option<&str>) -> Result<Read, String> {
+        use std::io::{Read as _, Seek as _, SeekFrom};
+
         let Some(path) = log_path(unit) else {
             return Err("Hittar ingen mapp för loggarna (ProgramData saknas).".to_owned());
         };
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
+        let mut file = match std::fs::File::open(&path) {
+            Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Read {
                     entries: Vec::new(),
@@ -175,16 +212,16 @@ impl Logs for LogFiles {
             }
             Err(_) => return Err(format!("Kunde inte läsa {}.", path.display())),
         };
-        let skip = after_index(after);
-        let entries = text
-            .lines()
-            .enumerate()
-            .skip(skip)
-            .filter_map(|(index, line)| {
-                let (time, priority, message) = parse_line(line)?;
-                Some(Entry { cursor: cursor_of(index + 1), time, priority, message })
-            })
-            .collect();
+        let length = file.metadata().map_err(|_| format!("Kunde inte läsa {}.", path.display()))?.len();
+        let from_cursor = after_offset(after).is_some();
+        let start = match after_offset(after) {
+            Some(offset) => offset.min(length),
+            None => length.saturating_sub(MAX_READ),
+        };
+        file.seek(SeekFrom::Start(start)).map_err(|_| format!("Kunde inte läsa {}.", path.display()))?;
+        let mut buffer = Vec::new();
+        file.take(MAX_READ).read_to_end(&mut buffer).map_err(|_| format!("Kunde inte läsa {}.", path.display()))?;
+        let (entries, _) = parse_chunk(&buffer, start, from_cursor, !from_cursor);
         Ok(Read { entries, hint: None })
     }
 
@@ -244,11 +281,20 @@ pub fn login_command() -> Option<String> {
     Some(format!("\"{}\"", program.display()))
 }
 
-fn open_run_key(access: u32) -> Option<HKEY> {
+/// The Win32 error for "the key does not exist", which is not a failure to remove a value from it.
+const ERROR_FILE_NOT_FOUND: u32 = 2;
+
+/// Opens the Run key, keeping the error so a key that is missing can be told from one that cannot
+/// be opened at all.
+fn open_run_key_checked(access: u32) -> Result<HKEY, u32> {
     let mut key: HKEY = std::ptr::null_mut();
     // SAFETY: the name is a NUL-terminated UTF-16 buffer that outlives the call.
     let opened = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), 0, access, &mut key) };
-    (opened == ERROR_SUCCESS).then_some(key)
+    if opened == ERROR_SUCCESS { Ok(key) } else { Err(opened) }
+}
+
+fn open_run_key(access: u32) -> Option<HKEY> {
+    open_run_key_checked(access).ok()
 }
 
 impl LoginEntry for RunKey {
@@ -287,20 +333,21 @@ impl LoginEntry for RunKey {
                 return Err(fail(()));
             }
         } else {
-            // The key not existing is not an error: there is then nothing to remove.
-            match open_run_key(KEY_WRITE) {
-                None => return Ok(()),
-                Some(key) => {
-                    // SAFETY: the value name outlives the call, and the handle is closed once.
-                    let removed = unsafe { RegDeleteValueW(key, wide(RUN_VALUE).as_ptr()) };
-                    // SAFETY: the handle came from RegOpenKeyExW and is closed once.
-                    unsafe {
-                        RegCloseKey(key);
-                    }
-                    if removed != ERROR_SUCCESS && removed != 2 {
-                        return Err(fail(()));
-                    }
-                }
+            // A key that is not there has nothing to remove; any other failure means the value may
+            // still be in it, so saying "removed" would be a lie.
+            let key = match open_run_key_checked(KEY_WRITE) {
+                Ok(key) => key,
+                Err(ERROR_FILE_NOT_FOUND) => return Ok(()),
+                Err(_) => return Err(fail(())),
+            };
+            // SAFETY: the value name outlives the call, and the handle is closed once.
+            let removed = unsafe { RegDeleteValueW(key, wide(RUN_VALUE).as_ptr()) };
+            // SAFETY: the handle came from RegOpenKeyExW and is closed once.
+            unsafe {
+                RegCloseKey(key);
+            }
+            if removed != ERROR_SUCCESS && removed != ERROR_FILE_NOT_FOUND {
+                return Err(fail(()));
             }
         }
         Ok(())
@@ -334,6 +381,10 @@ impl Updates for Winget {
 
     fn package_note(&self) -> &'static str {
         "Körs med winget upgrade --all i terminalen."
+    }
+
+    fn terminal_note(&self) -> &'static str {
+        "Stegen körs i PowerShell och stannar vid första fel."
     }
 
     fn parts(&self) -> &'static [Part] {

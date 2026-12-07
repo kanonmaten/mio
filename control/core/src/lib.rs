@@ -1,6 +1,8 @@
 //! Mio Kontroll's core: everything that does not need a window, so it is tested on Linux and in CI.
 //!
-//! What differs between Linux and Windows sits behind [`platform`], one trait per capability.
+//! The system-facing work that differs between Linux and Windows sits behind [`platform`], one
+//! trait per capability. The tray picks its own backend in `app/src/tray/`, and what needs no trait
+//! (such as the helper being Linux only) stays beside the code that uses it.
 
 pub mod ai_settings;
 pub mod atomic;

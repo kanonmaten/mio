@@ -36,7 +36,7 @@ fn random_bytes(buffer: &mut [u8]) -> std::io::Result<()> {
 /// 32 bytes from the operating system's own random source.
 #[cfg(windows)]
 fn random_bytes(buffer: &mut [u8]) -> std::io::Result<()> {
-    getrandom::fill(buffer).map_err(std::io::Error::other)
+    getrandom::fill(buffer).map_err(|error| std::io::Error::other(error.to_string()))
 }
 
 /// 32 random bytes from the kernel as 43 characters; drawn again if it looks like a provider key.

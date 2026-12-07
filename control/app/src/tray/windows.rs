@@ -10,10 +10,10 @@ use std::time::Duration;
 use async_channel::{Sender, TryRecvError};
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use mio_control_core::tray_icon::{TrayStatus, render_argb};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
 
-use super::{TrayCommand, TrayHost, TrayState};
+use super::{MenuEntry, TrayCommand, TrayHost, TrayState};
 
 /// Windows' notification area keeps about this much of a tooltip before it stops drawing.
 const TOOLTIP_BYTES: usize = 120;
@@ -59,15 +59,18 @@ pub fn spawn(commands: Sender<TrayCommand>) -> Result<Arc<dyn TrayHost>, String>
 /// The tray icon and the two channels: state in, clicks out.
 fn run(commands: Sender<TrayCommand>, updates: async_channel::Receiver<TrayState>, ready: std::sync::mpsc::Sender<Result<(), String>>) {
     let mut state = TrayState::default();
-    let icon = match TrayIconBuilder::new()
-        .with_tooltip(tooltip(&state))
-        .with_menu(Box::new(menu(&state)))
-        .with_icon(draw(state.status))
-        .build()
-    {
+    let built = draw(state.status).and_then(|icon| {
+        TrayIconBuilder::new()
+            .with_tooltip(tooltip(&state))
+            .with_menu(Box::new(menu(&state)))
+            .with_icon(icon)
+            .build()
+            .map_err(|error| error.to_string())
+    });
+    let icon = match built {
         Ok(icon) => icon,
         Err(error) => {
-            let _ = ready.send(Err(error.to_string()));
+            let _ = ready.send(Err(error));
             return;
         }
     };
@@ -80,6 +83,14 @@ fn run(commands: Sender<TrayCommand>, updates: async_channel::Receiver<TrayState
             }
             Err(TryRecvError::Closed) => return,
             Err(TryRecvError::Empty) => {}
+        }
+        // A left click on the icon itself opens the window, as it does on Linux.
+        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event
+                && commands.send_blocking(TrayCommand::Show).is_err()
+            {
+                return;
+            }
         }
         while let Ok(event) = MenuEvent::receiver().try_recv() {
             if let Some(command) = command_for(event.id.0.as_str())
@@ -110,8 +121,13 @@ fn command_for(id: &str) -> Option<TrayCommand> {
 
 fn apply(icon: &TrayIcon, state: &TrayState) {
     // Each setter can fail if the icon was removed from the notification area behind our back;
-    // there is then nothing useful to do but keep the app running.
-    let _ = icon.set_icon(Some(draw(state.status)));
+    // there is then nothing useful to do but keep the app running with the icon it had.
+    match draw(state.status) {
+        Ok(drawn) => {
+            let _ = icon.set_icon(Some(drawn));
+        }
+        Err(error) => eprintln!("mio-control: systemfältets ikon gick inte att rita: {error}"),
+    }
     let _ = icon.set_tooltip(Some(tooltip(state)));
     icon.set_menu(Some(Box::new(menu(state))));
 }
@@ -126,13 +142,15 @@ fn tooltip(state: &TrayState) -> String {
 
 fn menu(state: &TrayState) -> Menu {
     let menu = Menu::new();
-    for (label, command, enabled) in state.menu() {
-        let id = id_for(command);
-        if label.is_empty() {
-            let _ = menu.append(&PredefinedMenuItem::separator());
-            continue;
+    for entry in state.menu() {
+        match entry {
+            MenuEntry::Item { label, command, enabled } => {
+                let _ = menu.append(&MenuItem::with_id(id_for(command), label, enabled, None));
+            }
+            MenuEntry::Separator => {
+                let _ = menu.append(&PredefinedMenuItem::separator());
+            }
         }
-        let _ = menu.append(&MenuItem::with_id(id, label, enabled, None));
     }
     menu
 }
@@ -152,14 +170,16 @@ fn id_for(command: TrayCommand) -> &'static str {
 
 /// The icon in the state's colour, from the same raster the Linux tray uses (ARGB, as
 /// StatusNotifierItem wants it), turned into the RGBA `tray-icon` wants.
-fn draw(status: Option<TrayStatus>) -> Icon {
+///
+/// `Icon::from_rgba` fails when Windows cannot make the native handle, and a menu with no icon is
+/// worse than saying so: the caller reports it rather than showing an invisible tray.
+fn draw(status: Option<TrayStatus>) -> Result<Icon, String> {
     let argb = render_argb(ICON_SIZE, status);
     let mut rgba = Vec::with_capacity(argb.len());
     for pixel in argb.as_chunks::<4>().0 {
         rgba.extend_from_slice(&[pixel[1], pixel[2], pixel[3], pixel[0]]);
     }
-    // The buffer is exactly ICON_SIZE × ICON_SIZE × 4 bytes, which is the only case that cannot fail.
-    Icon::from_rgba(rgba, ICON_SIZE, ICON_SIZE).unwrap_or_else(|_| Icon::from_rgba(vec![0; 4], 1, 1).expect("a 1×1 icon is valid"))
+    Icon::from_rgba(rgba, ICON_SIZE, ICON_SIZE).map_err(|error| error.to_string())
 }
 
 /// One turn of this thread's Win32 message queue: the icon's clicks arrive as messages to the

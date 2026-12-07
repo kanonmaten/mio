@@ -256,6 +256,10 @@ impl Updates for Arch {
         "Körs med sudo pacman -Syu i terminalen."
     }
 
+    fn terminal_note(&self) -> &'static str {
+        "Stegen körs i terminalen, där sudo frågar efter lösenordet, och stannar vid första fel."
+    }
+
     fn parts(&self) -> &'static [Part] {
         &Part::ALL
     }
@@ -354,5 +358,28 @@ pub static PORT_OWNER: ProcNet = ProcNet;
 impl PortOwner for ProcNet {
     fn port_owned_by(&self, port: u16, account: &str) -> bool {
         crate::socket_owner::port_owned_by(port, account)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_login_entry_is_written_and_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let entry = DesktopEntry::at(temp.path().join("autostart/app.mio.control.desktop"));
+        assert!(!entry.is_enabled());
+        entry.set(true).unwrap();
+        assert!(entry.is_enabled());
+        // `control/install.sh` starts the same program, so the toggle can restore it.
+        let written = std::fs::read_to_string(temp.path().join("autostart/app.mio.control.desktop")).unwrap();
+        assert_eq!(written, AUTOSTART_ENTRY);
+        assert!(written.contains("Exec=/usr/local/bin/mio-control
+"));
+        entry.set(false).unwrap();
+        assert!(!entry.is_enabled());
+        // Removing it twice is not an error.
+        entry.set(false).unwrap();
     }
 }

@@ -44,23 +44,32 @@ impl Default for TrayState {
     }
 }
 
+/// One row of the tray menu: a command, or the line between two groups of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuEntry {
+    Item { label: &'static str, command: TrayCommand, enabled: bool },
+    Separator,
+}
+
 impl TrayState {
-    fn menu(&self) -> Vec<(&'static str, TrayCommand, bool)> {
+    /// The menu this state asks for, which both platforms turn into their own rows.
+    fn menu(&self) -> [MenuEntry; 8] {
         let gateway_runs = self.gateway == UnitState::Running;
         let gateway_stopped = matches!(self.gateway, UnitState::Stopped | UnitState::Failed);
-        vec![
-            ("Öppna Mio Kontroll", TrayCommand::Show, true),
-            ("", TrayCommand::Show, true),
-            ("Starta om gatewayen", TrayCommand::Restart(Unit::Gateway), gateway_runs),
-            ("Starta om Pianissimo", TrayCommand::Restart(Unit::Transcription), true),
+        let item = |label: &'static str, command: TrayCommand, enabled: bool| MenuEntry::Item { label, command, enabled };
+        [
+            item("Öppna Mio Kontroll", TrayCommand::Show, true),
+            MenuEntry::Separator,
+            item("Starta om gatewayen", TrayCommand::Restart(Unit::Gateway), gateway_runs),
+            item("Starta om Pianissimo", TrayCommand::Restart(Unit::Transcription), true),
             if gateway_stopped {
-                ("Starta AI på datorn", TrayCommand::ResumeAi, true)
+                item("Starta AI på datorn", TrayCommand::ResumeAi, true)
             } else {
-                ("Pausa AI på datorn", TrayCommand::PauseAi, gateway_runs)
+                item("Pausa AI på datorn", TrayCommand::PauseAi, gateway_runs)
             },
-            ("Visa parningskod …", TrayCommand::ShowPairing, true),
-            ("", TrayCommand::Quit, true),
-            ("Avsluta", TrayCommand::Quit, true),
+            item("Visa parningskod …", TrayCommand::ShowPairing, true),
+            MenuEntry::Separator,
+            item("Avsluta", TrayCommand::Quit, true),
         ]
     }
 }

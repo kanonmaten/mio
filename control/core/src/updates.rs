@@ -240,6 +240,11 @@ pub fn package_note() -> &'static str {
     platform::updates().package_note()
 }
 
+/// How the update steps run on this computer, for the page's own description.
+pub fn terminal_note() -> &'static str {
+    platform::updates().terminal_note()
+}
+
 /// Opens `script` in the terminal the user picked as their default.
 pub fn launch(script: &str) -> Result<(), String> {
     platform::updates().launch(script)
@@ -378,6 +383,23 @@ mod tests {
         assert_eq!(count_winget_packages(output), 2);
         assert_eq!(count_winget_packages("Det gick inte att hitta några installerade paket som kan uppgraderas.\n"), 0);
         assert_eq!(count_winget_packages(""), 0);
+    }
+
+    /// The Windows script is only ever run by a person, so this asks PowerShell itself whether it
+    /// parses, which is the closest CI on the Windows machine can get without running winget.
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_script_is_valid_powershell() {
+        let text = script(Path::new(r"C:\Mio kopia"), &[Part::Repo, Part::System], false);
+        let path = std::env::temp_dir().join(format!("mio-kontroll-test-{}.ps1", std::process::id()));
+        std::fs::write(&path, text.as_bytes()).unwrap();
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoLogo", "-NoProfile", "-Command", "$null = [scriptblock]::Create((Get-Content -Raw -LiteralPath $env:MIO_TEST_SCRIPT))"])
+            .env("MIO_TEST_SCRIPT", &path)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
 
     #[cfg(unix)]

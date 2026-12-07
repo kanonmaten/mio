@@ -1,9 +1,11 @@
 //! Writing a settings file so that a crash or power loss leaves either the old or the new file,
 //! never half of one. The previous version is kept next to it as `<name>.bak`.
 //!
-//! On Linux a file also keeps its owner, group and mode (the vocabulary file is
-//! `root:mio-transcription 0640`, `gateway.env` is root-only `0600`). Windows has neither, so
-//! there `new_mode` is ignored and the file keeps the ACL it was created with.
+//! On Linux a replaced file keeps its owner, group and mode (the vocabulary file is
+//! `root:mio-transcription 0640`, `gateway.env` is root-only `0600`), and a new file gets
+//! `new_mode`. Windows has neither modes nor `chown`: there `new_mode` is ignored, and a replaced
+//! file keeps its own ACL because it is swapped in with `ReplaceFileW`, which carries the old
+//! file's security descriptor over to the new one.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -21,8 +23,9 @@ pub fn backup_path(path: &Path) -> PathBuf {
 
 /// Replaces `path` with `contents`: temporary file, fsync, rename, fsync of the directory.
 ///
-/// An existing file is first copied to `<name>.bak` with the same owner and mode. A new file gets
-/// `new_mode`.
+/// An existing file is first copied to `<name>.bak` with the same owner and mode, and keeps both.
+/// A new file gets `new_mode`.
+#[cfg(unix)]
 pub fn write_atomic(path: &Path, contents: &[u8], new_mode: u32) -> std::io::Result<()> {
     let existing = std::fs::metadata(path).ok();
     if let Some(metadata) = &existing {
@@ -34,6 +37,19 @@ pub fn write_atomic(path: &Path, contents: &[u8], new_mode: u32) -> std::io::Res
     write_file(&temporary, contents, new_mode, existing.as_ref())?;
     std::fs::rename(&temporary, path)?;
     sync_directory(path)
+}
+
+/// Replaces `path` with `contents` through `ReplaceFileW`, which keeps the replaced file's own
+/// ACL on the new one and writes `<name>.bak` in the same step. That matters because the
+/// temporary file would otherwise inherit the folder's ACL, which is looser than a secret's.
+#[cfg(windows)]
+pub fn write_atomic(path: &Path, contents: &[u8], _new_mode: u32) -> std::io::Result<()> {
+    let temporary = sibling(path, ".tmp");
+    write_file(&temporary, contents)?;
+    if !path.exists() {
+        return std::fs::rename(&temporary, path);
+    }
+    replace_with_backup(path, &temporary, &backup_path(path))
 }
 
 /// A file created with its final mode, so a secret is never readable by others, not even briefly.
@@ -56,26 +72,35 @@ fn write_file(path: &Path, contents: &[u8], new_mode: u32, existing: Option<&std
     file.sync_all()
 }
 
-/// Windows has no modes and no `chown`, so the file is simply replaced in place.
+/// Windows has no modes and no `chown`, so the file is simply written out.
 #[cfg(windows)]
-fn write_file(path: &Path, contents: &[u8], _new_mode: u32, _existing: Option<&std::fs::Metadata>) -> std::io::Result<()> {
+fn write_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(path)?;
     file.write_all(contents)?;
     file.sync_all()
 }
 
-/// `std::fs::rename` replaces an existing file on both platforms, which is what makes the write
-/// atomic. On Linux the directory is also fsynced so the rename itself survives a power loss;
-/// Windows has no directory handle to fsync.
+/// `ReplaceFileW` swaps `replacement` in for `path`, keeps `path`'s security descriptor on the new
+/// file, and moves the old contents to `backup`.
+#[cfg(windows)]
+fn replace_with_backup(path: &Path, replacement: &Path, backup: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+
+    let wide = |value: &Path| value.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    // SAFETY: all three paths are NUL-terminated UTF-16 buffers that outlive the call, and the
+    // last two arguments are documented as reserved nulls.
+    let replaced = unsafe { ReplaceFileW(wide(path).as_ptr(), wide(replacement).as_ptr(), wide(backup).as_ptr(), 0, std::ptr::null(), std::ptr::null()) };
+    if replaced == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// `std::fs::rename` replaces an existing file, which is what makes the write atomic. The
+/// directory is also fsynced so the rename itself survives a power loss; Windows has no directory
+/// handle to fsync and relies on `ReplaceFileW`.
 #[cfg(unix)]
 fn sync_directory(path: &Path) -> std::io::Result<()> {
     let directory = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::File::open(directory)?.sync_all()
-}
-
-#[cfg(windows)]
-fn sync_directory(_path: &Path) -> std::io::Result<()> {
-    Ok(())
 }
 
 /// Whether this process runs as root, from `/proc/self/status` (no libc needed).

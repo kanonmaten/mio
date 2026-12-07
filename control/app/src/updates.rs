@@ -13,7 +13,7 @@ use gpui_kit::{
     Styled as _, Task, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
 use mio_control_core::platform;
-use mio_control_core::updates::{Part, PartState, UpdateState, built_from, package_note, parts, probe, script};
+use mio_control_core::updates::{Part, PartState, UpdateState, built_from, package_note, parts, probe, script, terminal_note};
 
 use crate::parts::page_header;
 
@@ -149,7 +149,7 @@ impl Render for UpdatesPage {
         let everything = self.state.as_ref().map(UpdateState::everything).unwrap_or_default();
         let rows: Vec<_> = parts().iter().map(|part| self.row(*part, cx).into_any_element()).collect();
         v_flex().id("updates").size_full().overflow_y_scrollbar().p_4().gap_4()
-            .child(page_header("Uppdateringar", "Hämtar Mio från GitHub och installerar om det som ändrats. Stegen körs i terminalen, där sudo frågar efter lösenordet, och stannar vid första fel.", cx))
+            .child(page_header("Uppdateringar", &format!("Hämtar Mio från GitHub och installerar om det som ändrats. {}", terminal_note()), cx))
             .child(h_flex().gap_2()
                 .child(Button::new("update-all").primary().label("Uppdatera allt").icon(IconName::RefreshCw)
                     .disabled(self.state.is_none() || blocked.is_some())

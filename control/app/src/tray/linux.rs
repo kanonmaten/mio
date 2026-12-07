@@ -7,7 +7,7 @@ use ksni::blocking::{Handle, TrayMethods as _};
 use mio_control_core::status::UnitState;
 use mio_control_core::tray_icon::render_argb;
 
-use super::{TrayCommand, TrayHost, TrayState};
+use super::{MenuEntry, TrayCommand, TrayHost, TrayState};
 
 struct MioTray {
     state: TrayState,
@@ -56,16 +56,14 @@ impl ksni::Tray for MioTray {
             }
             .into()
         };
-        // An empty label is a separator here, which is what this menu showed before.
-        let mut items = Vec::new();
-        for (label, command, enabled) in self.state.menu() {
-            if label.is_empty() {
-                items.push(ksni::MenuItem::Separator);
-            } else {
-                items.push(item(label, command, enabled));
-            }
-        }
-        items
+        self.state
+            .menu()
+            .into_iter()
+            .map(|entry| match entry {
+                MenuEntry::Item { label, command, enabled } => item(label, command, enabled),
+                MenuEntry::Separator => ksni::MenuItem::Separator,
+            })
+            .collect()
     }
 }
 

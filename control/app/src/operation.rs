@@ -33,8 +33,7 @@ impl Backend {
             helper: Arc::new(|command: &Command, stdin: Option<&[u8]>| run_helper(command, stdin)),
             catalog: Arc::new(|| {
                 // The gateway is installed by `server/install.sh`, which has no Windows version.
-                let gateway = platform::gateway_program()
-                    .ok_or_else(|| "AI-gatewayen är inte installerad. Kör server/install.sh först.".to_owned())?;
+                let gateway = platform::gateway_program().ok_or_else(|| platform::gateway_missing_hint().to_owned())?;
                 let output = std::process::Command::new(gateway)
                     .arg("granskade-modeller")
                     .stdin(std::process::Stdio::null())
