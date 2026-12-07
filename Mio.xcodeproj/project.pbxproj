@@ -87,6 +87,7 @@
 		38D01045939486BD185502FA /* MioLessonFreshnessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6527737C6BF0A133F69F73F /* MioLessonFreshnessTests.swift */; };
 		6ED73B017ECA26545F29DC7B /* MioConnectionDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6461AE686184A3C58543D736 /* MioConnectionDiscovery.swift */; };
 		B73F74418CD0ACA336491565 /* MioConnectionDiscoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F454690D9B3D7668EF7FEEF /* MioConnectionDiscoveryTests.swift */; };
+		C63F7A118CD0ACA336491565 /* MioHealthRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D63F7A11D9B3D7668EF7FEEF /* MioHealthRefreshTests.swift */; };
 		B86B1C7B73C07162CCAE073D /* MioDayContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73B0D0622F74BA3A5FC31614 /* MioDayContext.swift */; };
 		C3CAAB1C7E553AEB6A5AEF8F /* MioNavigationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40CFF9EE23EED3EA9FC31B90 /* MioNavigationCoordinator.swift */; };
 		DE6CAC7E119EEAFC37CBA935 /* MioNavigationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29BF2CD0484E98171C51AF2F /* MioNavigationModels.swift */; };
@@ -261,6 +262,7 @@
 		C6527737C6BF0A133F69F73F /* MioLessonFreshnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MioLessonFreshnessTests.swift; sourceTree = "<group>"; };
 		6461AE686184A3C58543D736 /* MioConnectionDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MioConnectionDiscovery.swift; sourceTree = "<group>"; };
 		8F454690D9B3D7668EF7FEEF /* MioConnectionDiscoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MioConnectionDiscoveryTests.swift; sourceTree = "<group>"; };
+		D63F7A11D9B3D7668EF7FEEF /* MioHealthRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MioHealthRefreshTests.swift; sourceTree = "<group>"; };
 		73B0D0622F74BA3A5FC31614 /* MioDayContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MioDayContext.swift; sourceTree = "<group>"; };
 		40CFF9EE23EED3EA9FC31B90 /* MioNavigationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MioNavigationCoordinator.swift; sourceTree = "<group>"; };
 		29BF2CD0484E98171C51AF2F /* MioNavigationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MioNavigationModels.swift; sourceTree = "<group>"; };
@@ -466,6 +468,7 @@
 				B711330E613F63D9F31509E3 /* MioHandoffTests.swift */,
 				DE5160000000000000000007 /* MioSwiftDataContentTests.swift */,
 				8F454690D9B3D7668EF7FEEF /* MioConnectionDiscoveryTests.swift */,
+				D63F7A11D9B3D7668EF7FEEF /* MioHealthRefreshTests.swift */,
 				C6527737C6BF0A133F69F73F /* MioLessonFreshnessTests.swift */,
 				10BECAB802EC614EBF60D94A /* MioAnswerNoteTests.swift */,
 				ED7F2919C41D8CEEB60B59BB /* MioTaskDiscoveryTests.swift */,
@@ -764,6 +767,7 @@
 				1318C8244EC78B78EB2CF96B /* MioHandoffTests.swift in Sources */,
 				DE5160000000000000000107 /* MioSwiftDataContentTests.swift in Sources */,
 				B73F74418CD0ACA336491565 /* MioConnectionDiscoveryTests.swift in Sources */,
+				C63F7A118CD0ACA336491565 /* MioHealthRefreshTests.swift in Sources */,
 				38D01045939486BD185502FA /* MioLessonFreshnessTests.swift in Sources */,
 				0AF2B0538ABAAFBB1FA854A0 /* MioAnswerNoteTests.swift in Sources */,
 				F7F9E928328890F7F4198F84 /* MioTaskDiscoveryTests.swift in Sources */,

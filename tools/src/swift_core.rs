@@ -85,6 +85,7 @@ pub const TESTS: &[&str] = &[
     "MioTests/MioWeekPlannerTests.swift",
     "MioTests/MioHandoffTests.swift",
     "MioTests/MioConnectionDiscoveryTests.swift",
+    "MioTests/MioHealthRefreshTests.swift",
     "MioTests/MioAnswerNoteTests.swift",
     "MioTests/MioLessonFreshnessTests.swift",
     "MioTests/MioContextTests.swift",

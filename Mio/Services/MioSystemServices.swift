@@ -47,6 +47,9 @@ final class MioSystemServices {
     var statusMessage: String?
 
     @ObservationIgnored private let notificationCenter = UNUserNotificationCenter.current()
+    /// The generation behind `refresh()`: only the newest refresh may write, and a closed sheet's
+    /// refresh stops before its next daemon call.
+    @ObservationIgnored private let healthRefresh = MioHealthRefresh()
     @ObservationIgnored private var notificationDelegate: MioNotificationDelegate?
     @ObservationIgnored private let alarmManager = AlarmManager.shared
     /// Daily planning runs one at a time (review of fas 5). Turning a notification off bumps the
@@ -90,9 +93,18 @@ final class MioSystemServices {
         }
     }
 
+    /// One cancellable refresh for the health line and "Kontrollera allt". Every call below reaches a
+    /// system daemon, so a sheet that closes mid-check stops the chain instead of leaving it running:
+    /// no call starts after the view is gone, and an answer that arrives late is dropped (MIO-63).
     func refresh() async {
-        notificationStatus = await notificationCenter.notificationSettings().authorizationStatus
-        let requests = await notificationCenter.pendingNotificationRequests()
+        let token = healthRefresh.begin()
+        guard let status = await healthRefresh.read(token: token, {
+            await notificationCenter.notificationSettings().authorizationStatus
+        }) else { return }
+        notificationStatus = status
+        guard let requests = await healthRefresh.read(token: token, {
+            await notificationCenter.pendingNotificationRequests()
+        }) else { return }
         reminders = requests.filter { $0.identifier.hasPrefix("mio.") }.map { request in
             let trigger = request.trigger as? UNCalendarNotificationTrigger
             let daily = MioDailyReminder.allCases.first { MioDailyDigest.belongs(request.identifier, to: $0.id) }
@@ -108,14 +120,19 @@ final class MioSystemServices {
             }
             return $0.id < $1.id
         }
-        alarmStatus = alarmManager.authorizationState
-        if alarmStatus == .authorized {
+        // AlarmKit reads this synchronously on its daemon, so the check happens right before it and
+        // the value is dropped when the view has gone meanwhile.
+        guard let state = await healthRefresh.read(token: token, { alarmManager.authorizationState }) else { return }
+        alarmStatus = state
+        if state == .authorized {
             do {
                 // The alarm list is a synchronous daemon read; keep it off the main actor.
                 let current = try await Task.detached(priority: .userInitiated) { try AlarmManager.shared.alarms }.value
+                guard healthRefresh.accepts(token) else { return }
                 alarms = current.sorted { $0.id.uuidString < $1.id.uuidString }
                 rememberAlarmIDs(Set(alarms.map(\.id)))
             } catch {
+                guard healthRefresh.accepts(token) else { return }
                 errorMessage = "Kunde inte läsa Mios alarm. \(MioErrorText.action(for: error))"
             }
         } else {
