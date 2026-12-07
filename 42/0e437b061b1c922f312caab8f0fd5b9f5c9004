@@ -1,0 +1,14 @@
+server/src/main.rs
+  h_a759e5206b5e79 32-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "420e437b061b1c922f312caab8f0fd5b9f5c9004",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}

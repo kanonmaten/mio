@@ -1,0 +1,20 @@
+CHANGELOG.md
+  h_a759e5206b5e79 10
+server/install.ps1
+  h_a759e5206b5e79 156-160,331-334
+server/src/main.rs
+  h_a759e5206b5e79 49-53,114-117,142,158
+server/src/service.rs
+  h_a759e5206b5e79 79-88,93,109-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "018d94f85da8c60e6147642ef49e1ab663291119",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
