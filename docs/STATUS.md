@@ -4,7 +4,7 @@ Senast uppdaterad **2026-12-07**. Version **0.10.0, ej släppt** (hette 0.9.1 ti
 
 ## Windows-porten av gatewayen, 2026-12-07
 
-[MIO-82](https://linear.app/kanonmaten/issue/MIO-82) i `e3113ad` och `39801ea` (gatewayen och Windows-tjänsten), `d6da7a8` (verifieraren och CI-jobbet) och commitarna efter (beslut, ändringslogg, den här posten och svaren på granskningen). Kontrollerna nedan är körda på utvecklardatorn, Windows 11 med Rust 1.100.1 MSVC, CMake 4.5.1 och Visual Studio 2022, utom de rader som själva säger att de inte är gjorda: Linux, telefonen, tjänsten och Tailscale.
+[MIO-82](https://linear.app/kanonmaten/issue/MIO-82) i `b545b28` och `bd0c1ee` (gatewayen och Windows-tjänsten), `84a075b` (verifieraren och CI-jobbet) och commitarna efter (beslut, ändringslogg, den här posten och svaren på granskningen). Kontrollerna nedan är körda på utvecklardatorn, Windows 11 med Rust 1.100.1 MSVC, CMake 4.5.1 och Visual Studio 2022, utom de rader som själva säger att de inte är gjorda: Linux, telefonen, tjänsten och Tailscale.
 
 | Kontroll | Resultat |
 |---|---|
