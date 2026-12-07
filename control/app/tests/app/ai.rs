@@ -11,6 +11,7 @@ use mio_control::computer::ComputerBackend;
 use mio_control::model::StatusModel;
 use mio_control::operation::Backend;
 use mio_control::shell::{Page, Shell};
+use mio_control_core::ai_settings::key_fingerprint;
 use mio_control_core::command::{Command, Unit, UnitAction};
 use mio_control_core::computer::Preferences;
 use mio_control_core::settings::SettingsFile;
@@ -19,18 +20,23 @@ use serde_json::{Value, json};
 
 type Calls = Arc<Mutex<Vec<(Command, Option<Vec<u8>>)>>>;
 
+/// The key the fixture file holds. An approval is bound to it (MIO-78), so the test names the
+/// same one `settings_after_trial` approves with.
+const MISTRAL_KEY: &str = "sk_fixturemistral0123456789abcd";
+
 fn settings() -> Value {
     json!({ "exists": true,
         "values": { "MIO_AI_PROVIDER": "groq", "MIO_AI_MODEL": "qwen/qwen3.8-27b", "MIO_REQUESTS_PER_MINUTE": "10",
             "MIO_TOKENS_PER_MINUTE": "8000", "MIO_TOKENS_PER_DAY": "190000", "MIO_LESSON_INTERVAL_SECONDS": "60", "PORT": "8787" },
-        "secrets": { "GROQ_API_KEY": true, "ANTHROPIC_API_KEY": true, "MISTRAL_API_KEY": true, "MIO_GATEWAY_TOKEN": true } })
+        "secrets": { "GROQ_API_KEY": key_fingerprint("gsk_fixturegroq0123456789"), "ANTHROPIC_API_KEY": key_fingerprint("sk-ant-fixture0123456789"),
+            "MISTRAL_API_KEY": key_fingerprint(MISTRAL_KEY), "MIO_GATEWAY_TOKEN": key_fingerprint("fixture_gateway_token") } })
 }
 
 /// `gateway.env` after a passed Prova of Mistral Small: the helper has added the pair to
 /// `MIO_APPROVED_CANDIDATES`.
 fn settings_after_trial() -> Value {
     let mut settings = settings();
-    settings["values"]["MIO_APPROVED_CANDIDATES"] = json!("mistral=mistral-small-2603");
+    settings["values"]["MIO_APPROVED_CANDIDATES"] = json!(format!("mistral=mistral-small-2603@{}", key_fingerprint(MISTRAL_KEY)));
     settings
 }
 

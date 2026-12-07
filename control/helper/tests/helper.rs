@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 
+use mio_control_core::ai_settings::key_fingerprint;
 use mio_control_core::atomic::backup_path;
 use mio_control_core::command::{Command, Unit, UnitAction};
 use mio_control_core::http::{HttpError, Response};
@@ -14,7 +15,10 @@ use serde_json::{Value, json};
 
 const TOKEN: &str = "fixture_gateway_token_01234567890123456789";
 const KEY: &str = "gsk_fixture0123456789abcdefghij";
-const GATEWAY_ENV: &str = "# Mio gateway. Dela aldrig denna fil.\nGROQ_API_KEY=gsk_fixture0123456789abcdefghij\nMIO_GATEWAY_TOKEN=fixture_gateway_token_01234567890123456789\nMIO_AI_PROVIDER=groq\nMIO_AI_MODEL=qwen/qwen3.8-27b\n# egen kommentar\nMIO_REQUESTS_PER_MINUTE=10\nPORT=8787\n";
+/// The key Prova tests a Mistral candidate with. An approval is bound to it (MIO-78), so the
+/// fixture needs one for the trial to write anything at all.
+const MISTRAL_KEY: &str = "sk_fixturemistral0123456789abcd";
+const GATEWAY_ENV: &str = "# Mio gateway. Dela aldrig denna fil.\nGROQ_API_KEY=gsk_fixture0123456789abcdefghij\nMISTRAL_API_KEY=sk_fixturemistral0123456789abcd\nMIO_GATEWAY_TOKEN=fixture_gateway_token_01234567890123456789\nMIO_AI_PROVIDER=groq\nMIO_AI_MODEL=qwen/qwen3.8-27b\n# egen kommentar\nMIO_REQUESTS_PER_MINUTE=10\nPORT=8787\n";
 const TRANSCRIPTION_CONF: &str = "MIO_TRANSCRIPTION_TOKEN=fixture_transcription_token_0123456789012\nMIO_MODEL_ID=KlangAI/pianissimo-sv\nMIO_MODEL_REVISION=0123456789abcdef0123456789abcdef01234567\n";
 
 /// One program run: the program, its arguments and what it got on stdin.
@@ -112,7 +116,8 @@ fn reading_settings_never_returns_a_secret() {
     assert!(!text.contains(KEY) && !text.contains(TOKEN), "{text}");
     let answer = json(answer);
     assert_eq!(answer["values"]["MIO_AI_MODEL"], json!("qwen/qwen3.8-27b"));
-    assert_eq!(answer["secrets"], json!({ "GROQ_API_KEY": true, "MIO_GATEWAY_TOKEN": true }));
+    // A fingerprint is not the secret: it says which key is in the file without giving it away.
+    assert_eq!(answer["secrets"], json!({ "GROQ_API_KEY": key_fingerprint(KEY), "MISTRAL_API_KEY": key_fingerprint(MISTRAL_KEY), "MIO_GATEWAY_TOKEN": key_fingerprint(TOKEN) }));
     std::fs::remove_file(fixture.root.path().join(SettingsFile::Transcription.path())).unwrap();
     assert_eq!(json(fixture.run(Command::ReadSettings(SettingsFile::Transcription), b"").unwrap()), json!({ "exists": false }));
 }
@@ -304,7 +309,7 @@ fn a_passed_trial_approves_a_candidate_and_nothing_else() {
     // A passed candidate is added once, and the gateway saw the file before it was written.
     fixture.run(trial("mistral", "mistral-small-2603"), b"").unwrap();
     fixture.run(trial("mistral", "mistral-small-2603"), b"").unwrap();
-    assert_eq!(fixture.file(SettingsFile::Gateway.path()), format!("{GATEWAY_ENV}MIO_APPROVED_CANDIDATES=mistral=mistral-small-2603\n"));
+    assert_eq!(fixture.file(SettingsFile::Gateway.path()), format!("{GATEWAY_ENV}MIO_APPROVED_CANDIDATES=mistral=mistral-small-2603@{}\n", key_fingerprint(MISTRAL_KEY)));
     // The panel can never write the approval list as a plain setting.
     assert!(fixture.run(Command::WriteSettings(SettingsFile::Gateway), br#"{"set":{"MIO_APPROVED_CANDIDATES":"nvidia=qwen/qwen3.8-27b"}}"#).is_err());
 }
@@ -320,5 +325,31 @@ fn a_key_replaced_during_a_trial_is_not_written_back() {
     let written = fixture.file(SettingsFile::Gateway.path());
     assert!(written.contains("gsk_replaced0123456789abcdefghij"), "{written}");
     assert!(!written.contains(KEY), "{written}");
-    assert!(written.ends_with("MIO_APPROVED_CANDIDATES=mistral=mistral-small-2603\n"), "{written}");
+    assert!(written.ends_with(&format!("MIO_APPROVED_CANDIDATES=mistral=mistral-small-2603@{}\n", key_fingerprint(MISTRAL_KEY))), "{written}");
+}
+
+#[test]
+fn an_approval_records_the_key_the_trial_used_not_one_swapped_in_meanwhile() {
+    let fixture = Fixture::new();
+    let path = fixture.root.path().join(SettingsFile::Gateway.path());
+    // The Mistral key is replaced while `prova` runs. The trial tested the old one, so the
+    // approval names the old one, and the gateway ignores it for the key the file holds now: a
+    // key nobody tested is never approved (MIO-78).
+    let replaced = GATEWAY_ENV.replace(MISTRAL_KEY, "sk_ny0123456789abcdefghijklmn");
+    *fixture.programs.during_trial.borrow_mut() = Some((path, replaced));
+    fixture.run(Command::TrialModel { provider: "mistral", model: "mistral-small-2603".to_owned() }, b"").unwrap();
+    let written = fixture.file(SettingsFile::Gateway.path());
+    assert!(written.contains("sk_ny0123456789abcdefghijklmn"), "{written}");
+    assert!(written.ends_with(&format!("MIO_APPROVED_CANDIDATES=mistral=mistral-small-2603@\n", key_fingerprint(MISTRAL_KEY))), "{written}");
+}
+
+#[test]
+fn a_trial_without_a_key_approves_nothing() {
+    let fixture = Fixture::new();
+    // No Mistral key in the file: the trial cannot have used one, so nothing is written. An entry
+    // without a matchable fingerprint would only hide that the key is missing.
+    let without_key = GATEWAY_ENV.replace(&format!("MISTRAL_API_KEY={MISTRAL_KEY}\n"), "");
+    std::fs::write(fixture.root.path().join(SettingsFile::Gateway.path()), without_key).unwrap();
+    fixture.run(Command::TrialModel { provider: "mistral", model: "mistral-small-2603".to_owned() }, b"").unwrap();
+    assert!(!fixture.file(SettingsFile::Gateway.path()).contains("MIO_APPROVED_CANDIDATES"));
 }

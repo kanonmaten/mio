@@ -37,8 +37,19 @@ pub const TRIAL_OUTPUT_TOKENS_PER_CALL: u64 = 500;
 pub const TRIAL_REASONING_OUTPUT_TOKENS: u64 = 12_000;
 
 /// `gateway.env`'s list of candidates approved after a passed trial, written only by the panel's
-/// helper: `provider=model` entries separated by commas (`server/src/config.rs`).
+/// helper: `provider=model@fingerprint` entries separated by commas (`server/src/config.rs`).
 pub const APPROVED_CANDIDATES_KEY: &str = "MIO_APPROVED_CANDIDATES";
+
+/// The fingerprint an approval is bound to: the first 16 hex characters of the key's SHA-256,
+/// the same value `server/src/model_profiles.rs` computes. The gateway accepts an approval only
+/// when it matches the key in the file, so replacing a key takes its approvals with it (MIO-78).
+///
+/// Sixteen characters separate any two keys this gateway will see, and they cannot be turned
+/// back into the key. The key itself is never written to a list, a log or the panel.
+pub fn key_fingerprint(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(key.as_bytes()).iter().take(8).map(|byte| format!("{byte:02x}")).collect()
+}
 
 /// The lesson reasoning level in `gateway.env` (MIO-44).
 pub const LESSON_REASONING_KEY: &str = "MIO_LESSON_REASONING";
@@ -189,6 +200,10 @@ pub fn provider_name(provider: &str) -> &str {
 pub struct Catalog {
     pub reviewed: Vec<Pair>,
     pub candidates: Vec<Pair>,
+    /// Candidates `MIO_APPROVED_CANDIDATES` names but whose approval does not hold for the key in
+    /// the file: it was tested with a key that has since been replaced, or written before
+    /// approvals carried a fingerprint. The gateway refuses them too (MIO-78).
+    pub stale: Vec<Pair>,
 }
 
 impl Catalog {
@@ -224,21 +239,45 @@ impl Catalog {
                 })
                 .collect()
         };
-        Some(Self { reviewed: pairs("models")?, candidates: pairs("candidates").unwrap_or_default() })
+        Some(Self { reviewed: pairs("models")?, candidates: pairs("candidates").unwrap_or_default(), stale: Vec::new() })
     }
 
     /// Moves the candidates `file` lists in `MIO_APPROVED_CANDIDATES` (passed a trial; the
     /// gateway then accepts them, `approved_profile` in `server/src/model_profiles.rs`) to the
     /// selectable pairs. Each keeps its `tasks`, so an approved pair that reasons stays lesson-only.
-    /// A candidate that is not listed stays unselectable.
+    /// An approval counts only for the key it was tested with: one made with another key lands in
+    /// `stale`, and a candidate nothing is written about stays unselectable (MIO-78).
     pub fn with_approved(mut self, file: &GatewayFile) -> Self {
-        let approved: Vec<&str> = file.value(APPROVED_CANDIDATES_KEY).unwrap_or_default().split(',').map(str::trim).filter(|entry| !entry.is_empty()).collect();
-        let (passed, waiting): (Vec<Pair>, Vec<Pair>) = std::mem::take(&mut self.candidates)
-            .into_iter()
-            .partition(|pair| approved.iter().any(|entry| *entry == format!("{}={}", pair.provider, pair.model)));
+        let entries: Vec<String> = file.value(APPROVED_CANDIDATES_KEY).unwrap_or_default()
+            .split(',').map(str::trim).filter(|entry| !entry.is_empty()).map(str::to_owned).collect();
+        let (mut passed, mut waiting, mut stale) = (Vec::new(), Vec::new(), Vec::new());
+        for pair in std::mem::take(&mut self.candidates) {
+            let fingerprint = file.fingerprint(&pair.secret_variable).to_owned();
+            let base = format!("{}={}", pair.provider, pair.model);
+            let holds = !fingerprint.is_empty() && entries.iter().any(|entry| *entry == format!("{base}@{fingerprint}"));
+            // An entry for the pair with another (or no) fingerprint is an approval that no longer
+            // applies, which the panel can name and move a task off; anything else is waiting.
+            let named = entries.iter().any(|entry| entry.split_once('@').map_or(entry.as_str(), |(named, _)| named) == base);
+            if holds {
+                passed.push(pair);
+            } else if named {
+                stale.push(pair);
+            } else {
+                waiting.push(pair);
+            }
+        }
         self.candidates = waiting;
+        self.stale = stale;
         self.reviewed.extend(passed.into_iter().map(|pair| Pair { blocked: None, approved: true, ..pair }));
         self
+    }
+
+    /// The pair a task can run on when the one it names is gone: the preferred pair (the default)
+    /// when it may serve `task`, else the first reviewed pair that may.
+    pub fn replacement_for(&self, task: &str, preferred: &(String, String)) -> Option<&Pair> {
+        self.find(&preferred.0, &preferred.1)
+            .filter(|pair| pair.allows(task))
+            .or_else(|| self.reviewed.iter().find(|pair| pair.allows(task)))
     }
 
     pub fn find(&self, provider: &str, model: &str) -> Option<&Pair> {
@@ -349,11 +388,14 @@ pub fn parse_openrouter_models(json: &Value) -> Vec<String> {
     models
 }
 
-/// `gateway.env` as the helper returns it: plain values, and secrets only as set or not.
+/// `gateway.env` as the helper returns it: plain values, and secrets only as their fingerprint.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct GatewayFile {
     pub values: BTreeMap<String, String>,
-    pub secrets: BTreeMap<String, bool>,
+    /// Per secret (`is_secret_key`): `key_fingerprint` of the value when it is set, empty when it
+    /// is not. The value never leaves the helper; the fingerprint is not the key and is what
+    /// binds an approval to it (MIO-78).
+    pub secrets: BTreeMap<String, String>,
 }
 
 impl GatewayFile {
@@ -365,7 +407,7 @@ impl GatewayFile {
         let map = |key: &str| json.get(key).and_then(Value::as_object).cloned().unwrap_or_default();
         Some(Self {
             values: map("values").into_iter().filter_map(|(key, value)| Some((key, value.as_str()?.to_owned()))).collect(),
-            secrets: map("secrets").into_iter().filter_map(|(key, value)| Some((key, value.as_bool()?))).collect(),
+            secrets: map("secrets").into_iter().filter_map(|(key, value)| Some((key, value.as_str()?.to_owned()))).collect(),
         })
     }
 
@@ -373,8 +415,13 @@ impl GatewayFile {
         self.values.get(key).map(String::as_str)
     }
 
+    /// The fingerprint of the secret in `key`, or `""` when it is not set.
+    pub fn fingerprint(&self, key: &str) -> &str {
+        self.secrets.get(key).map(String::as_str).unwrap_or("")
+    }
+
     pub fn has_secret(&self, key: &str) -> bool {
-        self.secrets.get(key).copied().unwrap_or(false)
+        !self.fingerprint(key).is_empty()
     }
 }
 
@@ -490,6 +537,38 @@ impl AiForm {
         }
     }
 
+    /// Moves every task that points at a pair whose approval no longer holds (the key it was tested
+    /// with was replaced, MIO-78) to a pair the gateway still accepts, and says what moved and why.
+    ///
+    /// The gateway refuses to start when a chosen pair has no profile, so leaving the task where it
+    /// was would leave a file that does not start. The default pair moves first: it is what the
+    /// other tasks follow, so pinning them before it moves would pin them to a pair about to go. A
+    /// task with nowhere to move stays put, and `problems` then says what is missing.
+    pub fn move_stale_tasks(&mut self, catalog: &Catalog) -> Vec<String> {
+        // Which tasks had a pair of their own; the rest follow the default, and a default that
+        // moves takes them along without a line each.
+        let own: Vec<String> = self.per_task.keys().cloned().collect();
+        let mut moved = Vec::new();
+        let others = TASKS.iter().map(|(task, _)| *task).filter(|task| *task != DEFAULT_TASK);
+        for task in std::iter::once(DEFAULT_TASK).chain(others) {
+            let current = self.pair_for(task).clone();
+            let Some(stale) = catalog.stale.iter().find(|pair| pair.is(&current.0, &current.1)) else { continue };
+            let Some(replacement) = catalog.replacement_for(task, &self.default_pair) else { continue };
+            let pair = (replacement.provider.clone(), replacement.model.clone());
+            if task == DEFAULT_TASK || own.iter().any(|own| own == task) {
+                let label = TASKS.iter().find(|(name, _)| *name == task).map_or(task, |(_, label)| *label);
+                moved.push(format!(
+                    "{label}: godkännandet av {} gäller inte längre, eftersom nyckeln har bytts ut sedan provet. Uppgiften kör nu {} · {}.",
+                    stale.label(),
+                    provider_name(&pair.0),
+                    pair.1
+                ));
+            }
+            self.set_task(task, pair);
+        }
+        moved
+    }
+
     /// The answer budget chosen for a task, or `None` for the gateway's own.
     pub fn output_tokens(&self, task: &str) -> Option<u64> {
         let key = output_tokens_key(task);
@@ -542,8 +621,13 @@ impl AiForm {
         let mut problems = Vec::new();
         for (task, label) in TASKS {
             let (provider, model) = self.pair_for(task);
+            let stale = catalog.stale.iter().find(|pair| pair.is(provider, model));
             match catalog.find(provider, model) {
                 None if model.is_empty() => problems.push(format!("{label}: välj en modell från {}.", provider_name(provider))),
+                None if stale.is_some() => problems.push(format!(
+                    "{label}: godkännandet av {} gäller inte längre, eftersom nyckeln har bytts ut sedan provet. Kör Prova med den nya nyckeln, eller välj en annan modell.",
+                    stale.map(Pair::label).unwrap_or_default()
+                )),
                 None => problems.push(format!("{label}: {provider} · {model} är inte en granskad modell.")),
                 Some(pair) if !pair.allows(task) => {
                     problems.push(format!("{label}: {} går bara att välja för en annan uppgift.", pair.label()));
@@ -602,6 +686,29 @@ impl AiForm {
 mod tests {
     use super::*;
 
+    /// Made-up keys for the fixtures: an approval is bound to the key it was tested with, so a
+    /// test that wants a valid one needs the fingerprint of a key that does not leave the test.
+    const MISTRAL_TEST_KEY: &str = "prov-nyckel-mistral";
+    const NVIDIA_TEST_KEY: &str = "prov-nyckel-nvidia";
+    const ANTHROPIC_TEST_KEY: &str = "prov-nyckel-anthropic";
+    const GROQ_TEST_KEY: &str = "prov-nyckel-groq";
+    const GATEWAY_TEST_TOKEN: &str = "prov-token-gateway";
+
+    fn set_key(file: &mut GatewayFile, variable: &str, key: &str) {
+        file.secrets.insert(variable.into(), key_fingerprint(key));
+    }
+
+    /// The entry the helper writes for a passed trial on `provider`/`model` with its test key.
+    fn approval(provider: &str, model: &str) -> String {
+        let key = match provider {
+            "nvidia" => NVIDIA_TEST_KEY,
+            "anthropic" => ANTHROPIC_TEST_KEY,
+            "groq" => GROQ_TEST_KEY,
+            _ => MISTRAL_TEST_KEY,
+        };
+        format!("{provider}={model}@{}", key_fingerprint(key))
+    }
+
     fn catalog() -> Catalog {
         Catalog::parse(&json!({ "providers": ["groq", "anthropic"],
             "models": [
@@ -615,7 +722,7 @@ mod tests {
         GatewayFile::parse(&json!({ "exists": true,
             "values": { "MIO_AI_PROVIDER": "groq", "MIO_AI_MODEL": "qwen/qwen3.8-27b", "MIO_REQUESTS_PER_MINUTE": "10",
                 "MIO_TOKENS_PER_MINUTE": "8000", "MIO_TOKENS_PER_DAY": "190000", "MIO_REQUESTS_PER_DAY": "", "MIO_LESSON_INTERVAL_SECONDS": "60", "PORT": "8787" },
-            "secrets": { "GROQ_API_KEY": true, "MIO_GATEWAY_TOKEN": true } }))
+            "secrets": { "GROQ_API_KEY": key_fingerprint(GROQ_TEST_KEY), "MIO_GATEWAY_TOKEN": key_fingerprint(GATEWAY_TEST_TOKEN) } }))
         .unwrap()
     }
 
@@ -638,7 +745,7 @@ mod tests {
         assert_eq!(profiles, json!({ "lesson": { "provider": "anthropic", "model": "claude-haiku-5-5" } }));
         assert_eq!(form.problems(&catalog(), &file()), ["Lektioner: nyckel saknas för Anthropic (ANTHROPIC_API_KEY)."]);
         let mut with_key = file();
-        with_key.secrets.insert("ANTHROPIC_API_KEY".into(), true);
+        set_key(&mut with_key, "ANTHROPIC_API_KEY", ANTHROPIC_TEST_KEY);
         assert!(form.problems(&catalog(), &with_key).is_empty());
         // Choosing the default again removes the profile.
         form.per_task.insert("lesson".into(), ("groq".into(), "qwen/qwen3.8-27b".into()));
@@ -749,7 +856,7 @@ mod tests {
         assert_eq!(large.note().as_deref(), Some("Resonerar (hög) · går bara att välja för Lektioner"));
         assert_eq!(catalog.find("mistral", "mistral-small-x").unwrap().note(), None);
         let mut with_key = file();
-        with_key.secrets.insert("MISTRAL_API_KEY".into(), true);
+        set_key(&mut with_key, "MISTRAL_API_KEY", MISTRAL_TEST_KEY);
         let mut form = AiForm::from_file(&with_key);
         form.per_task.insert("lesson".into(), ("mistral".into(), "mistral-large-x".into()));
         assert!(form.problems(&catalog, &with_key).is_empty());
@@ -800,15 +907,15 @@ mod tests {
     fn file_with_approved(approved: &str) -> GatewayFile {
         let mut file = file();
         file.values.insert(APPROVED_CANDIDATES_KEY.into(), approved.into());
-        file.secrets.insert("MISTRAL_API_KEY".into(), true);
-        file.secrets.insert("NVIDIA_API_KEY".into(), true);
+        set_key(&mut file, "MISTRAL_API_KEY", MISTRAL_TEST_KEY);
+        set_key(&mut file, "NVIDIA_API_KEY", NVIDIA_TEST_KEY);
         file
     }
 
     #[test]
     fn an_approved_candidate_becomes_selectable_for_its_own_tasks() {
         // The helper writes `provider=model` joined by commas; spaces are tolerated as by the gateway.
-        let file = file_with_approved("mistral=mistral-small-x, mistral=mistral-large-x");
+        let file = file_with_approved(&format!("{}, {}", approval("mistral", "mistral-small-x"), approval("mistral", "mistral-large-x")));
         let catalog = catalog_with_candidates().with_approved(&file);
         let models = |task: Option<&str>| catalog.choices(task).iter().map(|pair| pair.model.clone()).collect::<Vec<_>>();
         assert_eq!(models(None), ["qwen/qwen3.8-27b", "mistral-small-x"]);
@@ -849,11 +956,89 @@ mod tests {
         }
         // Without the setting at all (an older gateway.env), nothing moves.
         assert_eq!(catalog_with_candidates().with_approved(&file()), catalog_with_candidates());
+        // An approval made with another key, and one written before approvals carried a
+        // fingerprint, are both refused, and the panel says why (MIO-78).
+        for approved in [format!("mistral=mistral-small-x@{}", key_fingerprint("en-annan-nyckel")), "mistral=mistral-small-x".to_owned()] {
+            let file = file_with_approved(&approved);
+            let catalog = catalog_with_candidates().with_approved(&file);
+            assert_eq!(catalog.find("mistral", "mistral-small-x"), None, "{approved:?}");
+            assert_eq!(catalog.stale.iter().map(|pair| pair.model.as_str()).collect::<Vec<_>>(), ["mistral-small-x"]);
+            let mut form = AiForm::from_file(&file);
+            form.default_pair = ("mistral".into(), "mistral-small-x".into());
+            assert!(form.problems(&catalog, &file)[0].contains("gäller inte längre"), "{approved:?}");
+        }
         // Once approved, the same switch from Groq is accepted.
-        let file = file_with_approved("mistral=mistral-small-x");
+        let file = file_with_approved(&approval("mistral", "mistral-small-x"));
         let mut form = AiForm::from_file(&file);
         form.default_pair = ("mistral".into(), "mistral-small-x".into());
         assert!(form.problems(&catalog_with_candidates().with_approved(&file), &file).is_empty());
+    }
+
+    #[test]
+    fn the_fingerprint_is_the_first_16_hex_of_the_keys_sha256() {
+        // The gateway computes the same value (`key_fingerprint` in `server/src/model_profiles.rs`),
+        // so this fixed vector pins both to one algorithm: an approval written here must match
+        // the one it looks for.
+        assert_eq!(key_fingerprint("prov-nyckel-mistral"), "cbf229b870af3c88");
+        assert_eq!(key_fingerprint(""), "e3b0c44298fc1c14", "the hash of no key at all");
+        assert_eq!(key_fingerprint("prov-nyckel-mistral").len(), 16);
+        assert_eq!(key_fingerprint("prov-nyckel-nvidia"), "90ba49091466a48a");
+    }
+
+    #[test]
+    fn a_replaced_key_takes_the_approval_with_it_and_the_task_moves_off_the_pair() {
+        // Runs Mistral on both pairs, approved with a key that has since been replaced.
+        let old_key = "prov-nyckel-forra";
+        let mut file = file_with_approved(&format!(
+            "mistral=mistral-small-x@{}, mistral=mistral-large-x@{}",
+            key_fingerprint(old_key),
+            key_fingerprint(old_key)
+        ));
+        file.values.insert("MIO_AI_PROVIDER".into(), "mistral".into());
+        file.values.insert("MIO_AI_MODEL".into(), "mistral-small-x".into());
+        file.values.insert("MIO_AI_TASK_PROFILES".into(), r#"{"lesson":{"provider":"mistral","model":"mistral-large-x"}}"#.into());
+        let catalog = catalog_with_candidates().with_approved(&file);
+        assert_eq!(catalog.stale.iter().map(|pair| pair.model.as_str()).collect::<Vec<_>>(), ["mistral-small-x", "mistral-large-x"]);
+        assert_eq!(catalog.find("mistral", "mistral-small-x"), None, "the new key holds no approval");
+
+        let mut form = AiForm::from_file(&file);
+        let moved = form.move_stale_tasks(&catalog);
+        // Frågor and Lektioner get a line each; Vardag followed Frågor and went along silently.
+        assert_eq!(moved.len(), 2, "{moved:?}");
+        assert!(moved[0].starts_with("Frågor: godkännandet av Mistral · mistral-small-x gäller inte längre"));
+        assert!(moved[0].ends_with("Uppgiften kör nu Groq · qwen/qwen3.8-27b."), "{}", moved[0]);
+        assert!(moved[1].starts_with("Lektioner: godkännandet av Mistral · mistral-large-x"), "{}", moved[1]);
+        // Every task now runs the one pair the gateway still accepts, and the file would save that.
+        assert_eq!(form.default_pair, ("groq".into(), "qwen/qwen3.8-27b".into()));
+        assert_eq!(form.pair_for("lesson"), &("groq".into(), "qwen/qwen3.8-27b".into()));
+        assert_eq!(form.pair_for("everyday"), &("groq".into(), "qwen/qwen3.8-27b".into()));
+        assert!(form.problems(&catalog, &file).is_empty());
+        let changes = form.changes(&file);
+        let keys: Vec<&str> = changes.iter().map(|change| change.key.as_str()).collect();
+        assert!(keys.contains(&"MIO_AI_PROVIDER") && keys.contains(&"MIO_AI_MODEL"), "{keys:?}");
+    }
+
+    #[test]
+    fn a_task_with_nowhere_to_move_stays_and_the_problem_says_why() {
+        // The only selectable pair serves Frågor and Vardag; the stale approval is the lesson pair.
+        let catalog = Catalog::parse(&json!({ "models": [
+                { "provider": "groq", "model": "qwen/qwen3.8-27b", "secretVariable": "GROQ_API_KEY", "reasoning": "off", "tasks": ["ask", "everyday"] }],
+            "candidates": [{ "provider": "nvidia", "model": "nemotron-x", "secretVariable": "NVIDIA_API_KEY", "reasoning": "high",
+                "tasks": ["lesson"], "blocked": "Kräver prov." }] }))
+        .unwrap();
+        let mut file = file();
+        set_key(&mut file, "NVIDIA_API_KEY", NVIDIA_TEST_KEY);
+        file.values.insert("MIO_AI_TASK_PROFILES".into(), r#"{"lesson":{"provider":"nvidia","model":"nemotron-x"}}"#.into());
+        file.values.insert(APPROVED_CANDIDATES_KEY.into(), format!("nvidia=nemotron-x@{}", key_fingerprint("forra-nyckeln")));
+        let catalog = catalog.with_approved(&file);
+        let mut form = AiForm::from_file(&file);
+        let moved = form.move_stale_tasks(&catalog);
+        assert!(moved.is_empty(), "nothing may serve lessons: {moved:?}");
+        assert_eq!(form.pair_for("lesson"), &("nvidia".into(), "nemotron-x".into()));
+        assert_eq!(
+            form.problems(&catalog, &file),
+            ["Lektioner: godkännandet av NVIDIA · nemotron-x gäller inte längre, eftersom nyckeln har bytts ut sedan provet. Kör Prova med den nya nyckeln, eller välj en annan modell."]
+        );
     }
 
     #[test]

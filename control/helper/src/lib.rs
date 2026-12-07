@@ -12,12 +12,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use mio_control_core::ai_settings::key_fingerprint;
 use mio_control_core::atomic::write_atomic;
-use mio_control_core::command::{Command, UPDATE_TIMER};
+use mio_control_core::command::{Command, PROVIDER_IDS, UPDATE_TIMER};
 use mio_control_core::env_file::{EnvFile, is_valid_value};
 use mio_control_core::http::{HttpError, Response};
 use mio_control_core::settings::{
-    SettingsFile, VOCABULARY_PATH, check_transcription_value, is_secret_key, vocabulary_is_writable,
+    PROVIDER_SECRET_KEYS, SettingsFile, VOCABULARY_PATH, check_transcription_value, is_secret_key, vocabulary_is_writable,
 };
 use mio_control_core::token::fresh_token;
 use serde_json::{Map, Value, json};
@@ -247,8 +248,9 @@ fn read_settings(system: &System, file: SettingsFile) -> Answer {
     for key in env.keys() {
         let value = env.get(&key).unwrap_or_default();
         if is_secret_key(&key) {
-            // Only whether it is set: the value never leaves the helper.
-            secrets.insert(key, Value::Bool(!value.is_empty()));
+            // Only the fingerprint: the value never leaves the helper, and the panel needs the
+            // fingerprint to tell which key an approval was made with (MIO-78).
+            secrets.insert(key, Value::String(if value.is_empty() { String::new() } else { key_fingerprint(&value) }));
         } else {
             values.insert(key, Value::String(value));
         }
@@ -375,14 +377,31 @@ fn trial_model(system: &System, provider: &str, model: &str) -> Answer {
             // from. The approval is therefore merged into what the file holds now (MIO-75).
             let current = std::fs::read(&path).map_err(|_| not_installed(SettingsFile::Gateway).to_owned())?;
             let mut env = EnvFile::parse(&current);
-            let entry = format!("{provider}={model}");
-            let mut approved: Vec<String> = env.get("MIO_APPROVED_CANDIDATES").unwrap_or_default()
-                .split(',').map(str::trim).filter(|item| !item.is_empty()).map(str::to_owned).collect();
-            if !approved.contains(&entry) {
-                approved.push(entry);
-                env.set("MIO_APPROVED_CANDIDATES", &approved.join(",")).map_err(|error| error.to_string())?;
-                system.check_gateway(&env.to_bytes(), false)?;
-                system.write_env(SettingsFile::Gateway, &env)?;
+            // The approval is bound to the key it was tested with (MIO-78), so replacing the key
+            // takes the approval with it. That is the key in the file the trial read, not the one
+            // the file may hold now: a key swapped in while `prova` ran was never tested, and
+            // approving it would be the hole MIO-78 closes. Without a key nothing is written: the
+            // gateway could never match such an entry, and it would only hide that the key is gone.
+            let variable = PROVIDER_IDS.iter().zip(PROVIDER_SECRET_KEYS).find(|(id, _)| *id == provider).map(|(_, key)| *key);
+            let key = variable.and_then(|variable| EnvFile::parse(&contents).get(variable)).unwrap_or_default();
+            if !key.is_empty() {
+                let entry = format!("{provider}={model}@{}", key_fingerprint(&key));
+                let approved: Vec<String> = env.get("MIO_APPROVED_CANDIDATES").unwrap_or_default()
+                    .split(',').map(str::trim).filter(|item| !item.is_empty()).map(str::to_owned).collect();
+                if !approved.contains(&entry) {
+                    // A passed trial replaces an older approval of the same pair, which was made
+                    // with a key that is gone: one entry per pair, and the file says which key the
+                    // pair may run with.
+                    let base = format!("{provider}={model}");
+                    let mut approved: Vec<String> = approved
+                        .into_iter()
+                        .filter(|item| item.split_once('@').map_or(item.as_str(), |(named, _)| named) != base)
+                        .collect();
+                    approved.push(entry);
+                    env.set("MIO_APPROVED_CANDIDATES", &approved.join(",")).map_err(|error| error.to_string())?;
+                    system.check_gateway(&env.to_bytes(), false)?;
+                    system.write_env(SettingsFile::Gateway, &env)?;
+                }
             }
         }
     }

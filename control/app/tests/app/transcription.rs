@@ -7,6 +7,7 @@ use gpui_kit::{AppContext as _, Bounds, Entity, TestAppContext, WindowBounds, Wi
 use mio_control::model::StatusModel;
 use mio_control::operation::Backend;
 use mio_control::shell::{Page, Shell};
+use mio_control_core::ai_settings::key_fingerprint;
 use mio_control_core::command::{Command, Unit, UnitAction};
 use mio_control_core::settings::SettingsFile;
 use serde_json::{Value, json};
@@ -25,7 +26,7 @@ fn open(cx: &mut TestAppContext, page: Page) -> (gpui_kit::AnyWindowHandle, Enti
                 Ok(match command {
                     Command::ReadSettings(SettingsFile::Transcription) => json!({ "exists": true,
                         "values": { "MIO_MODEL_ID": "KlangAI/pianissimo-sv", "MIO_MODEL_REVISION": "0123456789abcdef0123456789abcdef01234567" },
-                        "secrets": { "MIO_TRANSCRIPTION_TOKEN": true } }).to_string().into_bytes(),
+                        "secrets": { "MIO_TRANSCRIPTION_TOKEN": key_fingerprint("fixture_transcription_token") } }).to_string().into_bytes(),
                     Command::ReadVocabulary => "# Egna ord\nÅsa Lindqvist\n".as_bytes().to_vec(),
                     _ => b"{}".to_vec(),
                 })

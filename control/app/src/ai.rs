@@ -120,6 +120,8 @@ struct Editor {
     key_editing: Option<&'static str>,
     key_input: Entity<InputState>,
     limits_open: bool,
+    /// What `move_stale_tasks` moved and why, shown above the task rows (MIO-78).
+    moved: Vec<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -295,6 +297,9 @@ impl AiPage {
         // offered here at once, without restarting the panel.
         let catalog = catalog.with_approved(&file);
         let mut form = AiForm::from_file(&file);
+        // A task on a pair whose approval was made with a key that has since been replaced moves
+        // to a pair the gateway still accepts, and the page says what moved and why (MIO-78).
+        let moved = form.move_stale_tasks(&catalog);
         // A level the lesson model is not reviewed for (left from another model) goes back to the
         // model's own at once, so the select shows what runs and the preview shows the removal.
         form.fit_lesson_reasoning(&catalog);
@@ -393,7 +398,7 @@ impl AiPage {
         }
 
         let key_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Klistra in nyckeln"));
-        Editor { file, catalog, form, rows, reasoning, limit_inputs, key_editing: None, key_input, limits_open: false, _subscriptions: subscriptions }
+        Editor { file, catalog, form, rows, reasoning, limit_inputs, key_editing: None, key_input, limits_open: false, moved, _subscriptions: subscriptions }
     }
 
     /// The lesson model's reasoning level under the lesson row: a select when more than one level
@@ -645,6 +650,22 @@ impl AiPage {
             .children(provider_rows)
             .child(section("Modell per uppgift"))
             .child(muted("Välj leverantör och sedan modell. Gråa modeller kräver ett godkänt prov eller är inte granskade än.".into()))
+            .when(!editor.moved.is_empty(), |list| {
+                list.child(
+                    v_flex()
+                        .id("moved-approvals")
+                        .test_support()
+                        .gap_1()
+                        .p_3()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(theme.warning)
+                        .text_sm()
+                        .child(h_flex().gap_2().child(Icon::new(IconName::TriangleAlert).text_color(theme.warning)).child("Ett godkännande gällde en nyckel som bytts ut"))
+                        .children(editor.moved.iter().map(|line| div().child(line.clone())))
+                        .child(muted("Spara för att gatewayen ska starta med de nya valen. Provet gäller bara den nyckel det gjordes med.".into())),
+                )
+            })
             .children(editor.rows.iter().map(|row| {
                 let label = TASKS.iter().find(|(name, _)| *name == row.task).map_or("", |(_, label)| *label);
                 let task_row = h_flex()
