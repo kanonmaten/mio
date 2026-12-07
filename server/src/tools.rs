@@ -1,14 +1,16 @@
-//! Small helpers for `install.sh` and `mio-pair`, so the PC needs no other runtime. Secrets
-//! arrive on standard input and leave on standard output or into a root-only file: never
-//! through arguments, the environment or logs.
+//! Small helpers for `install.sh`, `install.ps1`, `mio-pair` and `mio-pair.ps1`, so the PC needs
+//! no other runtime. Secrets arrive on standard input and leave on standard output or into the
+//! settings file: never through arguments, the environment or logs. That file is 0600 on Linux and
+//! protected by the state directory's access control list on Windows (see [`crate::private_files`]).
 
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
 use crate::config::{is_gateway_token, load_config, looks_like_provider_key};
 use crate::generation::{Transport, trial_call};
+use crate::private_files;
 use crate::tasks::Mode;
 use crate::model_profiles::{CANDIDATE_MODELS, PROVIDERS, REVIEWED_MODELS, Reviewed, price, provider, reasoning_levels};
 use crate::task_profiles::{TASK_IDS, resolve_task_profile, task_configuration_identifiers};
@@ -67,7 +69,7 @@ pub fn mistral_gateway_env(key: &str, existing: Option<&[u8]>, port: &str, fresh
             if is_gateway_token(&token) { contents } else { rotate_key(&contents, fresh_token, "MIO_GATEWAY_TOKEN") }
         }
         _ => [
-            "# Mio gateway. Skapad av install.sh. Dela aldrig denna fil.".to_owned(),
+            "# Mio gateway. Skapad av Mios installationsskript. Dela aldrig denna fil.".to_owned(),
             format!("MISTRAL_API_KEY={key}"), format!("MIO_GATEWAY_TOKEN={fresh_token}"),
             "MIO_AI_PROVIDER=mistral".to_owned(), format!("MIO_AI_MODEL={MISTRAL_DEFAULT_MODEL}"),
             // Raw JSON, as Mio Kontroll writes it; only lessons may reason.
@@ -110,7 +112,7 @@ fn rotate_key(existing: &[u8], value: &str, name: &str) -> Vec<u8> {
 
 fn fresh_env(key: &str, model: &str, port: &str, token: &str) -> String {
     [
-        "# Mio gateway. Skapad av install.sh. Dela aldrig denna fil.".to_owned(),
+        "# Mio gateway. Skapad av Mios installationsskript. Dela aldrig denna fil.".to_owned(),
         format!("GROQ_API_KEY={key}"), format!("MIO_GATEWAY_TOKEN={token}"),
         "MIO_AI_PROVIDER=groq".to_owned(), format!("MIO_AI_MODEL={model}"),
         // Groq free tier for this model: 30 RPM, 8,000 TPM, 200,000 tokens/day. The gateway sizes each
@@ -145,6 +147,36 @@ pub fn pairing_text(payload: &str) -> Option<String> {
         text.push_str(&format!("Transkriptionsadress: {url}\nTranskriptionstoken: {token}\n"));
     }
     Some(text)
+}
+
+/// The pairing code as a QR code in the terminal, the way `qrencode -t ansiutf8 -m 2` draws it,
+/// so `mio-pair.ps1` shows the same code on Windows without installing qrencode. Two spaces per
+/// module on a black or white background, and a quiet zone of two modules around it.
+pub fn pairing_qr(payload: &str) -> Result<String, String> {
+    let unreadable = || "Ogiltig parningskod.".to_owned();
+    let payload = payload.trim_end_matches(['\r', '\n']);
+    if payload.is_empty() || payload.len() > 2_000 {
+        return Err(unreadable());
+    }
+    let code = qrcode::QrCode::new(payload.as_bytes()).map_err(|_| unreadable())?;
+    let modules = code.to_colors();
+    let side = code.width();
+    let module = |value: qrcode::Color| match value {
+        qrcode::Color::Dark => "\u{1b}[40m  ",
+        qrcode::Color::Light => "\u{1b}[47m  ",
+    };
+    let mut drawn = String::new();
+    for row in 0..side + 4 {
+        for column in 0..side + 4 {
+            // Two modules of quiet zone on every side, then the code itself.
+            let inside = (2..side + 2).contains(&row) && (2..side + 2).contains(&column);
+            let color = if inside { modules[(row - 2) * side + column - 2] } else { qrcode::Color::Light };
+            drawn.push_str(module(color));
+        }
+        // Reset the colours at the end of every line, so a copy of the block keeps its own edges.
+        drawn.push_str("\u{1b}[0m\n");
+    }
+    Ok(drawn)
 }
 
 /// The variables of an environment file, read the way systemd's `EnvironmentFile=` reads them:
@@ -293,7 +325,9 @@ fn fresh_token() -> Result<String, String> {
 }
 
 fn write_config(path: &str, provider: &str, model: &str, port: &str) -> Result<(), String> {
-    let key = standard_input()?;
+    // A pipe may end the key with a line break (PowerShell adds one); install.sh's own trim would
+    // have removed it, and the key never holds whitespace.
+    let key = standard_input()?.trim().to_owned();
     let fresh = fresh_token()?;
     debug_assert!(is_gateway_token(&fresh));
     let existing = std::fs::read(path).ok();
@@ -304,7 +338,7 @@ fn write_config(path: &str, provider: &str, model: &str, port: &str) -> Result<(
     };
     let temporary = format!("{path}.tmp");
     let failed = |_| "Kunde inte skriva konfigurationen.".to_owned();
-    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&temporary).map_err(failed)?;
+    let mut file = private_files::replace_private(Path::new(&temporary)).map_err(failed)?;
     file.write_all(&contents).map_err(failed)?;
     drop(file);
     std::fs::rename(&temporary, path).map_err(failed)
@@ -345,6 +379,8 @@ pub fn run(arguments: &[String]) -> Option<Result<(), String>> {
         }),
         ["pairing-text"] => standard_input().and_then(|payload| pairing_text(&payload)
             .ok_or_else(|| "Ogiltig parningskod.".to_owned()).and_then(print)),
+        // The QR code gets no qrencode on the PC (mio-pair.ps1 on Windows).
+        ["pairing-qr"] => standard_input().and_then(|payload| pairing_qr(&payload).and_then(print)),
         _ => return None,
     })
 }

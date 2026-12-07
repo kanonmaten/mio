@@ -15,6 +15,19 @@ use tokio::net::{TcpListener, TcpStream};
 pub const TOKEN: &str = "fixture_gateway_token_01234567890123456789";
 pub const MODEL: &str = "qwen/qwen3.8-27b";
 
+/// A file only the service account can read: 0600 under systemd. Windows has no mode bits and
+/// takes the protection from the ACL `server/install.ps1` sets on the state directory, which a
+/// scratch directory in a test does not have, so there is nothing to assert there.
+pub fn assert_private(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600, "{}", path.display());
+    }
+    #[cfg(windows)]
+    let _ = path;
+}
+
 /// What the scripted provider does with one call.
 #[derive(Clone)]
 pub enum Upstream {
@@ -161,6 +174,7 @@ pub fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
     move |name| pairs.iter().rev().find(|(known, _)| known == name).map(|(_, value)| value.clone())
 }
 
+#[derive(Debug)]
 pub struct Reply {
     pub status: u16,
     pub headers: Vec<(String, String)>,
@@ -205,14 +219,14 @@ pub fn authorized() -> Vec<(&'static str, String)> {
     vec![("Authorization", format!("Bearer {TOKEN}")), ("Content-Type", "application/json".to_owned())]
 }
 
-fn parse(raw: &[u8]) -> Reply {
-    let split = raw.windows(4).position(|window| window == b"\r\n\r\n").expect("a complete response head");
+fn parse(raw: &[u8]) -> Option<Reply> {
+    let split = raw.windows(4).position(|window| window == b"\r\n\r\n")?;
     let head = String::from_utf8_lossy(&raw[..split]).into_owned();
     let mut lines = head.split("\r\n");
     let status = lines.next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
     let headers = lines.filter_map(|line| line.split_once(':'))
         .map(|(name, value)| (name.to_lowercase(), value.trim().to_owned())).collect();
-    Reply { status, headers, body: String::from_utf8_lossy(&raw[split + 4..]).into_owned() }
+    Some(Reply { status, headers, body: String::from_utf8_lossy(&raw[split + 4..]).into_owned() })
 }
 
 impl Server {
@@ -221,6 +235,21 @@ impl Server {
     }
 
     pub async fn request(&self, method: &str, path: &str, headers: &[(&str, String)], body: Option<&[u8]>) -> Reply {
+        let raw = self.reply_or_reset(method, path, headers, body).await.expect("a reply");
+        parse(&raw).expect("a complete response head")
+    }
+
+    /// Like `request`, but `None` when the connection ended without an answer. A server that
+    /// refuses an upload before reading its body leaves the rest of the body unread, and Windows
+    /// resets such a connection instead of closing it: the client's stack aborts the request
+    /// (`WSAECONNABORTED` 10053 here), and the reset can discard an answer the kernel still holds.
+    /// Unix closes with FIN and the answer arrives. A caller that runs on Windows has to accept
+    /// both outcomes.
+    pub async fn try_request(&self, method: &str, path: &str, headers: &[(&str, String)], body: Option<&[u8]>) -> Option<Reply> {
+        self.reply_or_reset(method, path, headers, body).await.and_then(|raw| parse(&raw))
+    }
+
+    async fn reply_or_reset(&self, method: &str, path: &str, headers: &[(&str, String)], body: Option<&[u8]>) -> Option<Vec<u8>> {
         let mut stream = self.connect().await;
         let mut head = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n");
         for (name, value) in headers {
@@ -230,10 +259,14 @@ impl Server {
             head.push_str(&format!("Content-Length: {}\r\n", body.len()));
         }
         head.push_str("\r\n");
-        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.write_all(head.as_bytes()).await.ok()?;
         // The server may answer and close before a large body has been written.
         let _ = stream.write_all(body.unwrap_or_default()).await;
-        read_reply(&mut stream).await
+        let mut raw = Vec::new();
+        // Bytes that already reached this buffer stay there; a reset only kills what the kernel
+        // still held unread.
+        let _ = stream.read_to_end(&mut raw).await;
+        (!raw.is_empty()).then_some(raw)
     }
 
     pub async fn get(&self, path: &str, headers: &[(&str, String)]) -> Reply {
@@ -261,7 +294,7 @@ impl Server {
 pub async fn read_reply(stream: &mut TcpStream) -> Reply {
     let mut raw = Vec::new();
     let _ = stream.read_to_end(&mut raw).await;
-    parse(&raw)
+    parse(&raw).expect("a complete response head")
 }
 
 /// `base` with the top-level fields of `patch` replaced or added.

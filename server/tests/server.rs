@@ -1,10 +1,9 @@
 mod common;
 
-use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use common::{CountingStore, Link, MODEL, Provider, Server, TOKEN, Upstream, config, env, serve, start, with};
+use common::{CountingStore, Link, MODEL, Provider, Server, TOKEN, Upstream, assert_private, config, env, serve, start, with};
 use mio_gateway::analysis::validate_ask_payload;
 use mio_gateway::config::{Config, load_config};
 use mio_gateway::server::Gateway;
@@ -361,7 +360,7 @@ async fn counters_survive_a_gateway_restart_so_a_restart_cannot_reset_the_daily_
     keys.sort();
     assert_eq!(keys, ["day", "dayCount", "dayTokens", "minute", "minuteCount"]);
     assert_eq!(saved["dayTokens"], 900);
-    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_private(&path);
     assert!(!text.contains("procent"));
     let second = Provider::fixed(usage_completion(900));
     let restarted = start(gateway(&second, NOON + 120_000)).await;

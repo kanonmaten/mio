@@ -1,6 +1,20 @@
 # Bygg- och teststatus
 
-Senast uppdaterad **2026-12-06**. Version **0.10.0, ej släppt** (hette 0.9.1 till 2026-11-21) (0.9.0 är revisionen `8f90ddc`, ej taggad). Den här filen innehåller bara vad som faktiskt är kontrollerat. Äldre poster finns i Git-historiken (`git log -- docs/STATUS.md`). [Ändringsloggen](../CHANGELOG.md) beskriver vad koden gör; [helhetstestet](TESTPLAN_HELHET.md) beskriver acceptansproven.
+Senast uppdaterad **2026-12-07**. Version **0.10.0, ej släppt** (hette 0.9.1 till 2026-11-21) (0.9.0 är revisionen `8f90ddc`, ej taggad). Den här filen innehåller bara vad som faktiskt är kontrollerat. Äldre poster finns i Git-historiken (`git log -- docs/STATUS.md`). [Ändringsloggen](../CHANGELOG.md) beskriver vad koden gör; [helhetstestet](TESTPLAN_HELHET.md) beskriver acceptansproven.
+
+## Windows-porten av gatewayen, 2026-12-07
+
+[MIO-82](https://linear.app/kanonmaten/issue/MIO-82) i `b545b28` och `bd0c1ee` (gatewayen och Windows-tjänsten), `84a075b` (verifieraren och CI-jobbet) och commitarna efter (beslut, ändringslogg, den här posten och svaren på granskningen). Kontrollerna nedan är körda på utvecklardatorn, Windows 11 med Rust 1.100.1 MSVC, CMake 4.5.1 och Visual Studio 2022, utom de rader som själva säger att de inte är gjorda: Linux, telefonen, tjänsten och Tailscale.
+
+| Kontroll | Resultat |
+|---|---|
+| Gatewayen på Windows | `cargo test --locked` i `server/`: 176 tester godkända, bland dem paritetstesterna mot den inspelade Node-servern, så svaren och bytena till modellen är desamma som förut. `cargo clippy --locked --all-targets -- -D warnings` utan fynd. |
+| Verifieraren på Windows | `cargo test --locked` i `tools/`: 12 tester godkända. `cargo clippy --locked --all-targets -- -D warnings` utan fynd. |
+| Arbetsflödena | zizmor 1.33.1 `--offline` utan fynd (fyra filer, inga undantag nya) och actionlint 1.7.12 utan fynd, alltså även `verify-windows.yml`. |
+| PowerShell-skripten | Windows PowerShell 5.1 parsar båda utan fel. `Set-ConfigLine` provad med skarp fil: LF, ingen BOM, en rad per namn, övriga rader kvar. `Test-ProviderKey` provad i sju fall (godkänd Mistral- och Groq-nyckel, `gsk_` som Mistral, `sk-`, för kort, för lång, Groq utan `gsk_`), och den ger samma besked som `install.sh`. |
+| QR-koden | Den ritade koden lästes tillbaka av zxing-cpp till exakt samma parningskod, alltså inte bara ritad utan avkodbar. |
+| Linux | Inte kört härifrån. `cfg(unix)`-grenarna är desamma som före ändringen, och paritetstesterna körs på båda plattformarna; Linux-jobbet i CI är den kontroll som avgör. |
+| Telefonen, tjänsten och Tailscale | **Inget provat.** Tjänsten är inte installerad (kräver en PowerShell som administratör), `/health` efter en riktig tjänstestart är inte läst, `tailscale serve` är inte körd och telefonen är inte parad mot en Windows-installation. |
 
 ## Beroenden, granskning och UI-tester, 2026-12-05–06
 

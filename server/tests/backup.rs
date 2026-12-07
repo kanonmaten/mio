@@ -3,12 +3,11 @@
 
 mod common;
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use common::{Provider, Server, Upstream, authorized, start};
+use common::{Provider, Server, Upstream, assert_private, authorized, start};
 use mio_gateway::backup::{BackupError, BackupStore, KEPT, MAX_BACKUP_BYTES, is_backup_id, is_valid_export};
 use mio_gateway::server::Gateway;
 use serde_json::{Value, json};
@@ -51,10 +50,10 @@ fn a_copy_is_encrypted_on_disk_and_decrypts_to_the_same_bytes() {
     assert_eq!((entry.created_at.as_str(), entry.bytes, kept), ("2026-11-20T12:00:00Z", plain.len() as u64, 1));
     let key = directory.join("backup.key");
     assert_eq!(std::fs::read(&key).unwrap().len(), 32);
-    assert_eq!(std::fs::metadata(&key).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_private(&key);
     let file = directory.join("backups").join(format!("{}.mio-backup", entry.id));
     let stored = std::fs::read(&file).unwrap();
-    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_private(&file);
     assert_eq!(stored.len(), plain.len() + 48);
     assert!(!stored.windows(5).any(|window| window == b"hemli"), "the export never lies on disk in clear text");
     assert_eq!(store.read(&entry.id).unwrap(), plain);
@@ -243,8 +242,20 @@ async fn an_export_just_under_the_limit_is_stored_and_one_over_is_refused() {
     let stored = put(&server, &body).await;
     assert_eq!(stored.status, 201, "{}", stored.body);
     body.insert(prefix.len(), b'a');
-    let refused = put(&server, &body).await;
-    assert_eq!(refused.status, 413);
+    // The declared length is now over the limit, so the gateway refuses before reading the body and
+    // 32 MiB of it stays unread. Unix closes that connection with FIN and this client reads the
+    // 413; Windows resets a connection closed with unread request data instead, and whether the
+    // 413 was copied out of the kernel before the reset arrives is a matter of timing, so either
+    // outcome is accepted there. Both are the same refusal, and the copy count below is what proves
+    // nothing was stored either way.
+    let refused = server.try_request("PUT", "/v2/backup", &authorized(), Some(&body)).await;
+    #[cfg(unix)]
+    assert_eq!(refused.expect("the 413 reaches a Unix client").status, 413);
+    #[cfg(windows)]
+    if let Some(reply) = &refused {
+        assert_eq!(reply.status, 413, "Windows delivers the 413 or resets the connection: {reply:?}");
+    }
+    assert_eq!(server.status_v2().await["backup"]["count"], 1, "the oversized export was not stored");
 }
 
 #[tokio::test]

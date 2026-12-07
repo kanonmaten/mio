@@ -7,8 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde_json::{Map, Value, json};
@@ -16,6 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Usage;
 use crate::js::{MAX_SAFE_INTEGER, safe_integer};
 use crate::model_profiles::price;
+use crate::private_files;
 use crate::state_store::StoreError;
 use crate::task_profiles::TASK_IDS;
 use crate::time::civil_from_days;
@@ -197,7 +197,9 @@ impl UsageStore for MemoryUsageStore {
     }
 }
 
-/// `/var/lib/mio-gateway/usage.json`, 0600, replaced atomically.
+/// `/var/lib/mio-gateway/usage.json` under systemd, `%ProgramData%\mio-gateway\usage.json` on
+/// Windows; private as far as the platform allows (see [`crate::private_files`]) and replaced
+/// atomically.
 pub struct FileUsageStore {
     path: PathBuf,
 }
@@ -221,8 +223,7 @@ impl UsageStore for FileUsageStore {
     fn save(&self, ledger: &Ledger) -> Result<(), StoreError> {
         let mut temporary = self.path.clone().into_os_string();
         temporary.push(".tmp");
-        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600)
-            .open(&temporary).map_err(|_| StoreError)?;
+        let mut file = private_files::replace_private(Path::new(&temporary)).map_err(|_| StoreError)?;
         file.write_all(ledger.to_json().to_string().as_bytes()).map_err(|_| StoreError)?;
         drop(file);
         std::fs::rename(&temporary, &self.path).map_err(|_| StoreError)

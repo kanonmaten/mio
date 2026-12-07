@@ -8,7 +8,7 @@ use regex::Regex;
 
 use crate::cli::{Parsed, Spec};
 use crate::swift_core::{SOURCES, portable_capture_source, portable_cloud_source};
-use crate::util::{python_strip, resolve, root, swift_executable_name, which};
+use crate::util::{exit_code, python_strip, resolve, root, swift_executable_name, which};
 
 static RELEVANT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -167,10 +167,7 @@ pub fn combined_output(mut command: Command) -> Result<(String, i32), String> {
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut reader, &mut bytes).map_err(|error| error.to_string())?;
     let status = child.wait().map_err(|error| error.to_string())?;
-    let code = status.code().unwrap_or_else(|| {
-        use std::os::unix::process::ExitStatusExt;
-        -status.signal().unwrap_or(1)
-    });
+    let code = exit_code(status);
     Ok((String::from_utf8_lossy(&bytes).into_owned(), code))
 }
 

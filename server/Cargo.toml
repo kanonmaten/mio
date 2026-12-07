@@ -21,6 +21,8 @@ hyper = { version = "1.12.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 # Bundled time zone data: the same answer on the PC and in CI, independent of /usr/share/zoneinfo.
 jiff = { version = "1.0.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# The pairing QR code, drawn by the gateway itself: Windows has no qrencode (MIO-82).
+qrcode = { version = "0.15.0", default-features = false }
 # No proxy support, no HTTP/2, no compression: one fixed HTTPS endpoint.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
@@ -38,3 +40,8 @@ tokio = { version = "1.54.1", features = ["test-util"] }
 
 [profile.release]
 strip = true
+
+[target."cfg(windows)".dependencies]
+# The service control manager layer (MIO-82). systemd starts the gateway on Linux; on Windows the
+# SCM does, and this is the only part of the gateway that exists on one platform alone.
+windows-service = "0.8.1"

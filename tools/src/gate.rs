@@ -1,9 +1,8 @@
-//! One directory-independent Linux entry point; no deployment or real model requests.
+//! One directory-independent entry point for the steps the PC can run; no deployment or real
+//! model requests.
 
-use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -13,7 +12,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::cli::{Parsed, Spec};
-use crate::util::{resolve, root, splitlines, swift_executable_name, utc_now_iso, which};
+use crate::util::{exit_code, resolve, root, splitlines, swift_executable_name, utc_now_iso, which};
 
 const SPEC: Spec = Spec {
     command: "verify",
@@ -41,6 +40,19 @@ fn hex(digest: impl AsRef<[u8]>) -> String {
     digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// A path for a name from `git ls-files -z`, which hands out bytes. Unix takes them as they are;
+/// Windows paths are UTF-16, so the name is read as the UTF-8 text git wrote.
+#[cfg(unix)]
+fn path_from_git(name: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(std::ffi::OsStr::from_bytes(name))
+}
+
+#[cfg(windows)]
+fn path_from_git(name: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(name).into_owned())
+}
+
 /// Git provenance plus SHA-256 over every tracked and untracked, not ignored file.
 pub fn provenance(root: &Path) -> Result<Map<String, Value>, String> {
     let commit = output_text(Command::new("git").args(["rev-parse", "HEAD"]).current_dir(root))?;
@@ -66,13 +78,13 @@ pub fn provenance(root: &Path) -> Result<Map<String, Value>, String> {
     let mut digest = Sha256::new();
     let mut code_digest = Sha256::new();
     for name in names {
-        let path = root.join(OsString::from_vec(name.to_vec()));
+        let path = root.join(path_from_git(name));
         digest.update(name);
         digest.update(b"\0");
         let content = match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 let target = std::fs::read_link(&path).map_err(|error| error.to_string())?;
-                [b"symlink\0".as_slice(), target.as_os_str().as_bytes()].concat()
+                [b"symlink\0".as_slice(), target.as_os_str().as_encoded_bytes()].concat()
             }
             _ if path.is_file() => std::fs::read(&path).map_err(|error| error.to_string())?,
             _ => b"deleted".to_vec(),
@@ -145,10 +157,7 @@ fn run_step(command: &mut Command, log: &Path) -> Result<i32, String> {
             loop {
                 match child.try_wait() {
                     Ok(Some(status)) => {
-                        return Ok(status.code().unwrap_or_else(|| {
-                            use std::os::unix::process::ExitStatusExt;
-                            -status.signal().unwrap_or(1)
-                        }));
+                        return Ok(exit_code(status));
                     }
                     Ok(None) if Instant::now() >= deadline => {
                         let _ = child.kill();

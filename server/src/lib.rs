@@ -10,6 +10,7 @@ pub mod facts;
 pub mod generation;
 pub mod js;
 pub mod model_profiles;
+pub mod private_files;
 pub mod prompts;
 pub mod server;
 pub mod state_store;

@@ -1,6 +1,7 @@
 use mio_gateway::config::load_config;
 use mio_gateway::tools::{
-    check_configuration, environment_file, gateway_env, pairing_payload, pairing_text, reviewed_models, tailscale_host,
+    check_configuration, environment_file, gateway_env, pairing_payload, pairing_qr, pairing_text, reviewed_models,
+    tailscale_host,
 };
 use serde_json::{Value, json};
 
@@ -78,6 +79,71 @@ fn the_pairing_code_carries_both_services_or_only_ai_and_never_a_provider_key() 
     assert_eq!(pairing_text(&both).unwrap(), format!("AI-adress: https://dator.tailnet.ts.net:8443\nAI-token: {TOKEN}\n\
         Transkriptionsadress: https://dator.tailnet.ts.net\nTranskriptionstoken: transcription_token_0123456789012345678901\n"));
     assert_eq!(pairing_text(&only_ai.to_string()).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn the_pairing_qr_is_a_square_code_on_white_with_a_quiet_zone_of_two_modules() {
+    let payload = pairing_payload(&format!("MIO_GATEWAY_TOKEN={TOKEN}\n"), "dator.tailnet.ts.net").unwrap();
+    let drawn = pairing_qr(&payload).unwrap();
+    let lines: Vec<&str> = drawn.lines().collect();
+    // Two spaces per module on a coloured background, and a reset at the end of every line.
+    let modules = |line: &str| line.matches("\u{1b}[4").count();
+    assert!(lines.len() >= 25 && lines.len() % 2 == 1, "a square QR code with an odd width: {}", lines.len());
+    assert_eq!(modules(lines[0]), lines.len(), "as many modules per line as there are lines");
+    assert!(lines.iter().all(|line| line.ends_with("\u{1b}[0m") && modules(line) == lines.len()));
+    for line in lines.iter() {
+        let quiet = "\u{1b}[47m  \u{1b}[47m  ";
+        let modules_only = line.strip_suffix("\u{1b}[0m").unwrap();
+        assert!(modules_only.starts_with(quiet) && modules_only.ends_with(quiet), "a light quiet zone at both ends");
+    }
+    let light_line = "\u{1b}[47m  ".repeat(lines.len()) + "\u{1b}[0m";
+    assert_eq!((lines[0], lines[1], lines[lines.len() - 1], lines[lines.len() - 2]), (&light_line[..], &light_line[..], &light_line[..], &light_line[..]));
+    // The same code every time, also when the payload arrives from a pipe with a line break.
+    assert_eq!(pairing_qr(&format!("{payload}\r\n")).unwrap(), drawn);
+    for empty in ["", "\n", &"a".repeat(2_001)] {
+        assert_eq!(pairing_qr(empty), Err("Ogiltig parningskod.".to_owned()));
+    }
+}
+
+/// The exact code for a fixed payload, one character per module with `#` dark and `.` light and no
+/// quiet zone. zxing-cpp read this drawing back to `mio` (2026-12-07), so the test pins a code a
+/// decoder accepted rather than the drawing's own invariants: a changed payload, level or mask
+/// fails here.
+#[test]
+fn a_fixed_payload_draws_the_modules_a_decoder_read() {
+    let expected = [
+        "#######...#...#######",
+        "#.....#..#....#.....#",
+        "#.###.#.#.#.#.#.###.#",
+        "#.###.#.##.##.#.###.#",
+        "#.###.#.#.#.#.#.###.#",
+        "#.....#.#..#..#.....#",
+        "#######.#.#.#.#######",
+        "........##...........",
+        "#.#####..###..#####..",
+        "######.#.#.####.....#",
+        "##..######..#.##.###.",
+        "#..#.#.#..#####..###.",
+        "#.#...#.#.#.#..#...##",
+        "........#...#..#.#..#",
+        "#######..#.#.#..##.#.",
+        "#.....#.###....##.###",
+        "#.###.#.##.#.#..#.#..",
+        "#.###.#.#.#####..#...",
+        "#.###.#.##..#.##.....",
+        "#.....#..######..#...",
+        "#######.##..#..#..##.",
+    ];
+    let drawn = pairing_qr("mio").unwrap();
+    let rows: Vec<String> = drawn.lines().map(|line| line.split('\u{1b}')
+        .filter_map(|part| match part {
+            "[40m  " => Some('#'),
+            "[47m  " => Some('.'),
+            _ => None,
+        }).collect()).collect();
+    // The two modules of quiet zone on every side fall away, and the rest is the code itself.
+    let modules: Vec<String> = rows[2..rows.len() - 2].iter().map(|row| row[2..row.len() - 2].to_owned()).collect();
+    assert_eq!(modules, expected.iter().map(|row| (*row).to_owned()).collect::<Vec<String>>());
 }
 
 #[test]
