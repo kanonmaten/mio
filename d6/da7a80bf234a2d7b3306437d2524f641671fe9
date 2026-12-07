@@ -1,0 +1,20 @@
+.github/workflows/verify-windows.yml
+  h_a759e5206b5e79 1-58
+tools/src/concurrency.rs
+  h_a759e5206b5e79 11,170
+tools/src/gate.rs
+  h_a759e5206b5e79 1-2,15,43-55,81,87,160
+tools/src/util.rs
+  h_a759e5206b5e79 36-37,39-52,139-158,167-175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d6da7a80bf234a2d7b3306437d2524f641671fe9",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
