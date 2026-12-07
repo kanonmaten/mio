@@ -139,9 +139,11 @@ step "systemd-tjänst och nattlig modelluppdatering"
 # den igen. Finns den inte är det en ny installation och tajmern slås på som förut. Läget läses
 # innan enheterna skrivs över, och inget tillstånd sparas: katalogen under /var/lib ägs av
 # tjänstekontot, så en fil där kunde peka vart som helst och skulle dessutom göra en avbruten
-# körning omöjlig att skilja från ditt val. En första installation som avbröts innan tajmern
-# startades lämnar en avstängd tajmer; då gäller samma regel, och raden nedan säger hur du slår på
-# den.
+# körning omöjlig att skilja från ditt val. Starten görs före aktiveringen, så en första
+# installation som avbryts mitt emellan lämnar en inaktiv tajmer: nästa försöks av-gren stoppar
+# den, alltså gäller samma regel som för ett avbrott tidigare, och raden nedan säger hur du slår
+# på den. En tajmer som kör utan att vara aktiverad, till exempel efter mätningen i README,
+# stoppas i av-grenen med --now.
 update_timer_disabled=0
 if systemctl cat mio-pianissimo-update.timer >/dev/null 2>&1 \
     && ! systemctl is-enabled --quiet mio-pianissimo-update.timer; then
@@ -155,9 +157,12 @@ sudo systemctl daemon-reload
 sudo systemctl enable mio-transcription.service
 sudo systemctl restart mio-transcription.service
 if [ "$update_timer_disabled" -eq 0 ]; then
-    sudo systemctl enable mio-pianissimo-update.timer
     sudo systemctl start mio-pianissimo-update.timer
+    sudo systemctl enable mio-pianissimo-update.timer
 else
+    # --now also stops a timer that runs without being enabled, so the message below is true
+    # for both states.
+    sudo systemctl disable --now mio-pianissimo-update.timer
     echo "Den nattliga modelluppdateringen är avstängd och förblir avstängd. Slå på den med: sudo systemctl enable --now mio-pianissimo-update.timer"
 fi
 
