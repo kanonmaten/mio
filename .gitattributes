@@ -1,10 +1,5 @@
-* text=auto
-
-*.swift text eol=lf
-*.md text eol=lf
-*.yml text eol=lf
-*.yaml text eol=lf
-*.plist text eol=lf
-*.pbxproj text eol=lf
-*.xcworkspacedata text eol=lf
-*.xcscheme text eol=lf
+# LF i varje utcheckning, oavsett plattform (MIO-80). Repot skrivs på Linux och checkas ut på
+# Windows. Skript, systemd-enheter, .githooks och .desktop-filer blev okörbara med CRLF: skalet
+# läste "#!/bin/sh\r" som tolk. Regeln gäller hela repot, så en utcheckning får samma bytes här
+# som i CI.
+* text=auto eol=lf
