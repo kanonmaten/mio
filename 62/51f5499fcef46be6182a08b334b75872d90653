@@ -1,0 +1,28 @@
+CHANGELOG.md
+  h_a759e5206b5e79 9-10
+docs/DECISIONS.md
+  h_a759e5206b5e79 5-18
+transcription-server/README.md
+  h_a759e5206b5e79 7,41-56
+transcription-server/install.ps1
+  h_a759e5206b5e79 1-265
+transcription-server/mio_transcription/backend.py
+  h_a759e5206b5e79 8,76
+transcription-server/mio_transcription/vocabulary.py
+  h_a759e5206b5e79 18-23
+transcription-server/run-service.ps1
+  h_a759e5206b5e79 1-40
+transcription-server/tests/test_phone_vocabulary.py
+  h_a759e5206b5e79 107-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6251f5499fcef46be6182a08b334b75872d90653",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
