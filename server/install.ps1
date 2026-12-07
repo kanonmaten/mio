@@ -112,6 +112,14 @@ $binary = Join-Path $sourceDir 'target\release\mio-gateway.exe'
 Step "Kod i $appDir och tillstånd i $stateDir"
 New-Item -ItemType Directory -Force -Path $appDir | Out-Null
 New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+# Windows keeps a running program's image file open, so an update must stop the service before the
+# binary is replaced; it is started again further down, once the configuration is in place.
+$running = Get-Service -Name $service -ErrorAction SilentlyContinue
+if ($running -and $running.Status -ne 'Stopped') {
+    Stop-Service -Name $service -Force
+    $running.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+    Write-Host "Stoppade $service medan filerna byts ut."
+}
 Copy-Item -LiteralPath $binary -Destination (Join-Path $appDir 'mio-gateway.exe') -Force
 Copy-Item -LiteralPath (Join-Path $sourceDir 'README.md') -Destination $appDir -Force
 $exePath = Join-Path $appDir 'mio-gateway.exe'

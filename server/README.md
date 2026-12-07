@@ -65,7 +65,7 @@ Datorn behöver Windows 11, [Rust](https://rustup.rs) 1.88 eller senare, CMake p
 
    Windows PowerShell vägrar som standard köra skriptfiler. Säger den `running scripts is disabled on this system` kör du i stället `powershell -ExecutionPolicy Bypass -File .\server\install.ps1`.
 
-   Skriptet bygger gatewayen, lägger koden i `C:\Program Files\Mio\mio-gateway`, skapar tjänsten `mio-gateway`, sätter rättigheterna på tillståndsmappen, frågar efter Mistral-nyckeln (den syns inte när du klistrar in), startar tjänsten, kontrollerar `/health` och kör `tailscale serve --bg --https=8443 http://127.0.0.1:8787`. Sist provas Mistral-paren med ett påhittat anrop var, som på Linux; går ett prov inte igenom stannar skriptet och AI är av tills ett prov går igenom.
+   Skriptet bygger gatewayen, stoppar tjänsten medan filerna byts ut, lägger koden i `C:\Program Files\Mio\mio-gateway`, skapar tjänsten `mio-gateway`, sätter rättigheterna på tillståndsmappen, frågar efter Mistral-nyckeln (den syns inte när du klistrar in), startar tjänsten och kontrollerar `/health`. Sedan provas Mistral-paren med ett påhittat anrop var, som på Linux; går ett prov inte igenom stannar skriptet och AI är av tills ett prov går igenom. Sist körs `tailscale serve --bg --https=8443 http://127.0.0.1:8787`, alltså efter proven.
 2. Para telefonen i samma fönster:
 
    ```powershell
@@ -89,7 +89,7 @@ Kör `./server/install.ps1` igen för att uppdatera; nycklar, vald leverantör, 
 | Sökväg | Innehåll |
 |---|---|
 | `C:\Program Files\Mio\mio-gateway\mio-gateway.exe` | Gatewayen (ett program) |
-| `%ProgramData%\mio-gateway\gateway.env` | Leverantörsnycklar, gatewaytoken, modeller, gränser och de tre sökvägarna nedan; bara tjänstekontot och administratörer kan läsa den |
+| `%ProgramData%\mio-gateway\gateway.env` | Leverantörsnycklar, gatewaytoken, modeller, gränser och de tre sökvägarna nedan; bara SYSTEM, Administratörer och tjänstens konto kan läsa den |
 | `%ProgramData%\mio-gateway\counters.json` | Minut- och dygnsräknare (bara heltal) |
 | `%ProgramData%\mio-gateway\usage.json` | Månadens token per uppgift och modell för kreditmätaren |
 | `%ProgramData%\mio-gateway\backup.key` | Nyckeln till säkerhetskopiorna: 32 slumpade byte, skapas vid första kopian och byts aldrig ut |

@@ -206,7 +206,8 @@ impl BackupStore {
             file.write_all(tag.as_slice())?;
             file.sync_all()?;
             std::fs::rename(&temporary, &final_path)?;
-            // The rename itself survives a power cut only once the directory is on disk.
+            // The rename itself survives a power cut only once the directory is on disk, where the
+            // platform can flush it at all (see private_files::sync_directory).
             private_files::sync_directory(&backups)
         })();
         if written.is_err() {

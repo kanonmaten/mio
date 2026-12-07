@@ -1,6 +1,7 @@
 //! Small helpers for `install.sh`, `install.ps1`, `mio-pair` and `mio-pair.ps1`, so the PC needs
-//! no other runtime. Secrets arrive on standard input and leave on standard output or into a file
-//! only the service account can read: never through arguments, the environment or logs.
+//! no other runtime. Secrets arrive on standard input and leave on standard output or into the
+//! settings file: never through arguments, the environment or logs. That file is 0600 on Linux and
+//! protected by the state directory's access control list on Windows (see [`crate::private_files`]).
 
 use std::io::Write;
 use std::path::Path;

@@ -48,8 +48,8 @@ if ($tailnetHost -notmatch '^[a-z0-9-]+(\.[a-z0-9-]+)+$') {
 }
 if (-not (Test-Path -LiteralPath $config)) { Fail 'AI-gatewayen är inte installerad. Kör server/install.ps1 först.' }
 
-# The secrets travel only through this pipe: never argv, the environment, a file or the screen
-# (unless -Text).
+# The secrets travel only through this pipe: never in argv, the environment or a file. The QR code
+# below shows them as pixels, and -Text additionally prints them as readable text.
 $payload = ((Get-Content -Raw -LiteralPath $config) | & $exe pairing-payload $tailnetHost)
 if (-not $payload) { Fail 'Hittar ingen gatewaytoken. Kör server/install.ps1 först.' }
 

@@ -241,8 +241,9 @@ impl Server {
 
     /// Like `request`, but `None` when the connection ended without an answer. A server that
     /// refuses an upload before reading its body leaves the rest of the body unread, and Windows
-    /// resets such a connection instead of closing it, which discards the answer the client has
-    /// not read yet (WSAECONNABORTED 10053). Unix closes with FIN and the answer still arrives.
+    /// resets such a connection instead of closing it: the client's stack aborts the request
+    /// (`WSAECONNABORTED` 10053 here) and drops whatever the kernel still held unread. Unix closes
+    /// with FIN and the answer arrives.
     pub async fn try_request(&self, method: &str, path: &str, headers: &[(&str, String)], body: Option<&[u8]>) -> Option<Reply> {
         self.reply_or_reset(method, path, headers, body).await.and_then(|raw| parse(&raw))
     }
@@ -261,7 +262,8 @@ impl Server {
         // The server may answer and close before a large body has been written.
         let _ = stream.write_all(body.unwrap_or_default()).await;
         let mut raw = Vec::new();
-        // A reset after the answer arrived still leaves the answer in `raw`.
+        // Bytes that already reached this buffer stay there; a reset only kills what the kernel
+        // still held unread.
         let _ = stream.read_to_end(&mut raw).await;
         (!raw.is_empty()).then_some(raw)
     }

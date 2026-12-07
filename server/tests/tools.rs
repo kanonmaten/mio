@@ -105,6 +105,47 @@ fn the_pairing_qr_is_a_square_code_on_white_with_a_quiet_zone_of_two_modules() {
     }
 }
 
+/// The exact code for a fixed payload, one character per module with `#` dark and `.` light and no
+/// quiet zone. zxing-cpp read this drawing back to `mio` (2026-12-07), so the test pins a code a
+/// decoder accepted rather than the drawing's own invariants: a changed payload, level or mask
+/// fails here.
+#[test]
+fn a_fixed_payload_draws_the_modules_a_decoder_read() {
+    let expected = [
+        "#######...#...#######",
+        "#.....#..#....#.....#",
+        "#.###.#.#.#.#.#.###.#",
+        "#.###.#.##.##.#.###.#",
+        "#.###.#.#.#.#.#.###.#",
+        "#.....#.#..#..#.....#",
+        "#######.#.#.#.#######",
+        "........##...........",
+        "#.#####..###..#####..",
+        "######.#.#.####.....#",
+        "##..######..#.##.###.",
+        "#..#.#.#..#####..###.",
+        "#.#...#.#.#.#..#...##",
+        "........#...#..#.#..#",
+        "#######..#.#.#..##.#.",
+        "#.....#.###....##.###",
+        "#.###.#.##.#.#..#.#..",
+        "#.###.#.#.#####..#...",
+        "#.###.#.##..#.##.....",
+        "#.....#..######..#...",
+        "#######.##..#..#..##.",
+    ];
+    let drawn = pairing_qr("mio").unwrap();
+    let rows: Vec<String> = drawn.lines().map(|line| line.split('\u{1b}')
+        .filter_map(|part| match part {
+            "[40m  " => Some('#'),
+            "[47m  " => Some('.'),
+            _ => None,
+        }).collect()).collect();
+    // The two modules of quiet zone on every side fall away, and the rest is the code itself.
+    let modules: Vec<String> = rows[2..rows.len() - 2].iter().map(|row| row[2..row.len() - 2].to_owned()).collect();
+    assert_eq!(modules, expected.iter().map(|row| (*row).to_owned()).collect::<Vec<String>>());
+}
+
 #[test]
 fn the_tailscale_name_loses_its_trailing_dot_and_a_missing_name_is_empty() {
     assert_eq!(tailscale_host(&json!({ "Self": { "DNSName": "dator.tailnet.ts.net." } }).to_string()), "dator.tailnet.ts.net");

@@ -18,7 +18,9 @@ pub fn swift_executable_name() -> String {
     std::env::var("SWIFT_EXECUTABLE").unwrap_or_else(|_| "swiftc".to_owned())
 }
 
-/// `shutil.which`: a name with a slash is checked as a path, otherwise `PATH` is searched.
+/// `shutil.which`: a name with a slash is checked as a path, otherwise `PATH` is searched. Windows
+/// names its programs with an extension (`cargo.exe`), so there `name` is also tried with each
+/// extension in `PATHEXT`, the way a shell resolves it.
 pub fn which(name: &str) -> Option<PathBuf> {
     if name.is_empty() {
         return None;
@@ -28,9 +30,25 @@ pub fn which(name: &str) -> Option<PathBuf> {
         return is_executable(path).then(|| path.to_path_buf());
     }
     let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths)
-        .map(|directory| directory.join(name))
-        .find(|candidate| is_executable(candidate))
+    candidates(name)
+        .iter()
+        .find_map(|candidate| {
+            std::env::split_paths(&paths).map(|directory| directory.join(candidate)).find(|path| is_executable(path))
+        })
+}
+
+/// The names to look for: the one given, and on Windows the same with `PATHEXT`'s extensions.
+#[cfg(unix)]
+fn candidates(name: &str) -> Vec<String> {
+    vec![name.to_owned()]
+}
+
+#[cfg(windows)]
+fn candidates(name: &str) -> Vec<String> {
+    let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_owned());
+    let mut names = vec![name.to_owned()];
+    names.extend(extensions.split(';').filter(|extension| !extension.is_empty()).map(|extension| format!("{name}{extension}")));
+    names
 }
 
 /// Whether the shell would run this file. Unix has an execute bit; Windows has none, and decides

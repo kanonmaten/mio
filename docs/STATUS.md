@@ -4,11 +4,11 @@ Senast uppdaterad **2026-12-07**. Version **0.10.0, ej släppt** (hette 0.9.1 ti
 
 ## Windows-porten av gatewayen, 2026-12-07
 
-[MIO-82](https://linear.app/kanonmaten/issue/MIO-82) i `e3113ad` och `39801ea` (gatewayen och Windows-tjänsten), `d6da7a8` (verifieraren och CI-jobbet) och commiten efter (beslut, ändringslogg och den här posten). Allt nedan är kört på utvecklardatorn, Windows 11 med Rust 1.100.1 MSVC, CMake 4.5.1 och Visual Studio 2022.
+[MIO-82](https://linear.app/kanonmaten/issue/MIO-82) i `e3113ad` och `39801ea` (gatewayen och Windows-tjänsten), `d6da7a8` (verifieraren och CI-jobbet) och commitarna efter (beslut, ändringslogg, den här posten och svaren på granskningen). Kontrollerna nedan är körda på utvecklardatorn, Windows 11 med Rust 1.100.1 MSVC, CMake 4.5.1 och Visual Studio 2022, utom de rader som själva säger att de inte är gjorda: Linux, telefonen, tjänsten och Tailscale.
 
 | Kontroll | Resultat |
 |---|---|
-| Gatewayen på Windows | `cargo test --locked` i `server/`: 175 tester godkända, bland dem paritetstesterna mot den inspelade Node-servern, så svaren och bytena till modellen är desamma som förut. `cargo clippy --locked --all-targets -- -D warnings` utan fynd. |
+| Gatewayen på Windows | `cargo test --locked` i `server/`: 176 tester godkända, bland dem paritetstesterna mot den inspelade Node-servern, så svaren och bytena till modellen är desamma som förut. `cargo clippy --locked --all-targets -- -D warnings` utan fynd. |
 | Verifieraren på Windows | `cargo test --locked` i `tools/`: 12 tester godkända. `cargo clippy --locked --all-targets -- -D warnings` utan fynd. |
 | Arbetsflödena | zizmor 1.33.1 `--offline` utan fynd (fyra filer, inga undantag nya) och actionlint 1.7.12 utan fynd, alltså även `verify-windows.yml`. |
 | PowerShell-skripten | Windows PowerShell 5.1 parsar båda utan fel. `Set-ConfigLine` provad med skarp fil: LF, ingen BOM, en rad per namn, övriga rader kvar. `Test-ProviderKey` provad i sju fall (godkänd Mistral- och Groq-nyckel, `gsk_` som Mistral, `sk-`, för kort, för lång, Groq utan `gsk_`), och den ger samma besked som `install.sh`. |

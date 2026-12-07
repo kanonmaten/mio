@@ -197,8 +197,9 @@ impl UsageStore for MemoryUsageStore {
     }
 }
 
-/// `/var/lib/mio-gateway/usage.json` under systemd, `%ProgramData%\mio-gateway` on Windows;
-/// private as far as the platform allows (see [`crate::private_files`]) and replaced atomically.
+/// `/var/lib/mio-gateway/usage.json` under systemd, `%ProgramData%\mio-gateway\usage.json` on
+/// Windows; private as far as the platform allows (see [`crate::private_files`]) and replaced
+/// atomically.
 pub struct FileUsageStore {
     path: PathBuf,
 }

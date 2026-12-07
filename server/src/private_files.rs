@@ -54,8 +54,11 @@ pub fn create_directory(path: &Path) -> io::Result<()> {
 }
 
 /// Flushes the directory entry of a file that was just renamed into place, so the rename survives
-/// a power cut. A directory can only be opened as a file on Unix; on Windows the rename is part of
-/// the file system's own journal, so there is nothing to wait for and the function does nothing.
+/// a power cut. Unix opens the directory and syncs it; Windows cannot open a directory as a file,
+/// so there is nothing to wait for there. NTFS keeps the rename consistent through its journal, but
+/// that is a weaker promise: a power cut right after the call can still lose the newest counters or
+/// backup on Windows. Everything this protects is replaced anyway — the counters on the next
+/// reservation, the backup on the next night.
 #[cfg(unix)]
 pub fn sync_directory(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()

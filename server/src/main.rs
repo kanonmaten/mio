@@ -1,3 +1,5 @@
+use std::ffi::OsString;
+use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -43,7 +45,14 @@ impl Failure {
 /// Where a run reads its settings: the process environment in a console run, or the installer's
 /// environment file when the Windows service started the gateway. Both are the same list of
 /// `MIO_`-variables as the systemd unit's `EnvironmentFile=`.
-type Settings<'a> = &'a dyn Fn(&str) -> Option<String>;
+///
+/// `text` answers the values that are text (provider, model, port) and `path` the three file system
+/// paths. They are apart because a Linux environment may hold a path as bytes that are not UTF-8:
+/// `var_os` keeps such a path, which the first version of this split lost.
+struct Settings<'a> {
+    text: &'a dyn Fn(&str) -> Option<String>,
+    path: &'a dyn Fn(&str) -> Option<OsString>,
+}
 
 /// What ends a run: SIGINT and SIGTERM under systemd, Ctrl+C in a Windows console, and the stop or
 /// shutdown the service control manager sends when Windows runs the gateway as a service. The
@@ -100,12 +109,12 @@ impl Stop {
     }
 }
 
-fn serve(settings: Settings, stop: impl FnOnce() -> std::io::Result<Stop>) -> Result<(), Failure> {
-    let config = load_config(settings).map_err(|_| Failure::Configuration)?;
+fn serve(settings: &Settings, stop: impl FnOnce() -> std::io::Result<Stop>) -> Result<(), Failure> {
+    let config = load_config(settings.text).map_err(|_| Failure::Configuration)?;
     let port = config.port;
     let mut gateway = Gateway::new(config, Arc::new(HttpsTransport::new().map_err(|_| Failure::Start)?))
         .map_err(|_| Failure::Configuration)?;
-    let setting = |name: &str| settings(name).filter(|value| !value.is_empty());
+    let setting = |name: &str| (settings.path)(name).filter(|value| !value.is_empty());
     // MIO_STATE_FILE keeps the daily counters across restarts (set by the systemd unit, and by
     // install.ps1's environment file on Windows).
     if let Some(path) = setting("MIO_STATE_FILE") {
@@ -125,7 +134,9 @@ fn serve(settings: Settings, stop: impl FnOnce() -> std::io::Result<Stop>) -> Re
         // HTTPS terminates at the local reverse proxy. Never expose this HTTP listener publicly.
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|_| Failure::Start)?;
         let stop = stop().map_err(|_| Failure::Start)?;
-        println!("Mio-servern kör på loopback bakom din HTTPS-proxy.");
+        // A service has no stdout, and `println!` panics when the write fails, so the greeting is
+        // only best effort: it is there for a console run and must not stop a service.
+        let _ = writeln!(std::io::stdout(), "Mio-servern kör på loopback bakom din HTTPS-proxy.");
         // Stopping drops every open request; the counters were saved when each was reserved.
         tokio::select! {
             () = gateway.serve(listener) => {}
@@ -138,7 +149,7 @@ fn serve(settings: Settings, stop: impl FnOnce() -> std::io::Result<Stop>) -> Re
 /// A run from a console: settings from the environment, Ctrl+C or a signal to stop. The same on
 /// every platform, and exactly what ran before MIO-82.
 fn serve_from_environment() -> Result<(), Failure> {
-    serve(&|name| std::env::var(name).ok(), Stop::new)
+    serve(&Settings { text: &|name| std::env::var(name).ok(), path: &|name| std::env::var_os(name) }, Stop::new)
 }
 
 fn report(outcome: Result<(), String>) -> ExitCode {

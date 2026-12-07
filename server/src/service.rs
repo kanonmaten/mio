@@ -18,8 +18,13 @@ use windows_service::service::{ServiceControl, ServiceControlAccept, ServiceExit
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::service_dispatcher;
 use windows_service::define_windows_service;
+use windows_service::Error;
 
-use crate::{Failure, Stop};
+use crate::{Failure, Settings, Stop};
+
+/// `ERROR_FAILED_SERVICE_CONTROLLER_CONNECT`, the dispatcher's answer to a process the SCM did not
+/// start, which is how a console run is told apart from a service run.
+const ERROR_FAILED_SERVICE_CONTROLLER_CONNECT: i32 = 1063;
 
 // The entry point the SCM calls. Its macro ends in the handler's own value, which must be `()`, so
 // the handler reports through `OUTCOME` instead of returning.
@@ -38,8 +43,11 @@ static OUTCOME: Mutex<Option<std::result::Result<(), String>>> = Mutex::new(None
 pub fn run_if_service() -> Option<std::result::Result<(), String>> {
     match service_dispatcher::start(SERVICE_NAME, ffi_service_main) {
         Ok(()) => Some(OUTCOME.lock().ok().and_then(|outcome| outcome.clone()).unwrap_or(Ok(()))),
-        // ERROR_FAILED_SERVICE_CONTROLLER_CONNECT: nothing dispatched us, so this is a console run.
-        Err(_) => None,
+        // ERROR_FAILED_SERVICE_CONTROLLER_CONNECT (1063) is what the dispatcher answers when
+        // nothing dispatched this process: a console run. Any other error means the SCM itself
+        // failed, and serving as a console then would hide it.
+        Err(Error::Winapi(error)) if error.raw_os_error() == Some(ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) => None,
+        Err(_) => Some(Err("Tjänsten kunde inte starta: Windows svarade inte på anropet.".to_owned())),
     }
 }
 
@@ -73,7 +81,11 @@ fn serve_reporting_to_scm() -> std::result::Result<(), Failure> {
     status.set_service_status(status_of(ServiceState::Running, ServiceExitCode::NO_ERROR,
         ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN)).map_err(|_| Failure::Start)?;
     let outcome = match settings() {
-        Ok(variables) => crate::serve(&|name| variables.get(name).cloned(), || Ok(Stop::service(Arc::clone(&stop)))),
+        Ok(variables) => {
+            let lookup = Settings { text: &|name| variables.get(name).cloned(),
+                path: &|name| variables.get(name).map(OsString::from) };
+            crate::serve(&lookup, || Ok(Stop::service(Arc::clone(&stop))))
+        }
         Err(failure) => Err(failure),
     };
     let exit_code = outcome.as_ref().err().map_or(0, |failure| failure.service_exit_code());
