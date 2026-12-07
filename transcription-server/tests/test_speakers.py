@@ -8,12 +8,12 @@ import pytest
 from mio_transcription.speakers import (
     SortformerDiarizer,
     SpeakerLabeler,
-    weights_only_off,
     SpeakerSessions,
     assign_speakers,
     segments_from_probabilities,
     strip_speakers,
     valid_segments,
+    weights_only_off,
 )
 
 
@@ -166,9 +166,8 @@ def test_weights_only_off_covers_only_the_pinned_diarization_load(monkeypatch):
     assert os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] == "0"
     # Leaving through an exception still restores the variable.
     monkeypatch.delenv("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", raising=False)
-    with pytest.raises(RuntimeError):
-        with weights_only_off():
-            raise RuntimeError("load failed")
+    with pytest.raises(RuntimeError), weights_only_off():
+        raise RuntimeError("load failed")
     assert "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD" not in os.environ
 
 
