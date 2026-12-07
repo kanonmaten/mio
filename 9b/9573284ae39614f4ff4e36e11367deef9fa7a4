@@ -1,0 +1,26 @@
+.github/workflows/verify-windows.yml
+  h_a759e5206b5e79 58-63
+CHANGELOG.md
+  h_a759e5206b5e79 9
+tools/src/gate.rs
+  h_a759e5206b5e79 306-309,311
+tools/src/project.rs
+  h_a759e5206b5e79 179-183
+tools/src/swift_core.rs
+  h_a759e5206b5e79 24,284-285,331,342-349,359-369,458-462
+tools/src/util.rs
+  h_a759e5206b5e79 79-81,83-85
+tools/tests/verification_tools.rs
+  h_a759e5206b5e79 126-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9b9573284ae39614f4ff4e36e11367deef9fa7a4",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
