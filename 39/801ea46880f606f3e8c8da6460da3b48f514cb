@@ -1,0 +1,20 @@
+server/README.md
+  h_a759e5206b5e79 3,54-117
+server/env.example
+  h_a759e5206b5e79 22-25
+server/install.ps1
+  h_a759e5206b5e79 1-332
+server/mio-pair.ps1
+  h_a759e5206b5e79 1-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "39801ea46880f606f3e8c8da6460da3b48f514cb",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
