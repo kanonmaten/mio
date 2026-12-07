@@ -1,7 +1,6 @@
 //! Small helpers that reproduce the Python standard-library behaviour the gate relied on.
 
 use std::ffi::OsStr;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -34,10 +33,23 @@ pub fn which(name: &str) -> Option<PathBuf> {
         .find(|candidate| is_executable(candidate))
 }
 
+/// Whether the shell would run this file. Unix has an execute bit; Windows has none, and decides
+/// by extension (the tools looked up here — swiftc, uv, cargo — are .exe there).
 fn is_executable(path: &Path) -> bool {
-    path.metadata()
-        .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
+    let Ok(metadata) = path.metadata() else { return false };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(windows)]
+    {
+        let extension = path.extension().and_then(OsStr::to_str).map(str::to_ascii_lowercase);
+        matches!(extension.as_deref(), Some("exe" | "com" | "cmd" | "bat"))
+    }
 }
 
 /// Python's `str.splitlines()`: it also breaks on \v, \f, \x1c–\x1e, U+0085, U+2028 and U+2029,
@@ -124,6 +136,26 @@ pub fn run_checked(command: &mut Command) -> Result<(), String> {
     check_status(command, status)
 }
 
+/// A finished command's exit code. A command killed by a signal has no code, and Python's
+/// convention — which the gate's messages and results follow — is to report the negative signal
+/// number. Windows has no signal number, so there a killed command counts as 1.
+pub fn exit_code(status: ExitStatus) -> i32 {
+    match status.code() {
+        Some(code) => code,
+        None => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                -status.signal().unwrap_or(1)
+            }
+            #[cfg(windows)]
+            {
+                1
+            }
+        }
+    }
+}
+
 pub fn check_status(command: &Command, status: ExitStatus) -> Result<(), String> {
     if status.success() {
         return Ok(());
@@ -132,8 +164,15 @@ pub fn check_status(command: &Command, status: ExitStatus) -> Result<(), String>
     Err(match status.code() {
         Some(code) => format!("Command '{repr}' returned non-zero exit status {code}."),
         None => {
-            use std::os::unix::process::ExitStatusExt;
-            format!("Command '{repr}' died with signal {}.", status.signal().unwrap_or(0))
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                format!("Command '{repr}' died with signal {}.", status.signal().unwrap_or(0))
+            }
+            #[cfg(windows)]
+            {
+                format!("Command '{repr}' died without an exit code.")
+            }
         }
     })
 }

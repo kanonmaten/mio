@@ -1,0 +1,58 @@
+name: Verifiera gatewayen på Windows
+
+# MIO-82: the gateway (server/, with the verifier in tools/) runs on Windows too, as a service the
+# service control manager starts. The Linux job cannot see the Windows-only code — the SCM layer in
+# server/src/service.rs and the private-file helpers' Windows halves — so the same two commands run
+# here, on a Windows runner, for both workspaces. The job names in "Verifiera Mio på Linux" are
+# quoted by CI logs and docs/STATUS.md and are not touched by this file.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # The event name keeps push and manual runs from cancelling each other, as on Linux.
+  group: mio-windows-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (gateway och verifierare)
+    runs-on: windows-latest
+    # First run compiles aws-lc-rs' C code and the whole dependency tree for this platform.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Installera Rust 1.100.1 med clippy
+        # The same pinned toolchain as the Linux job, so a regression here is not a toolchain
+        # difference. The runner image already has the MSVC linker, CMake and the Windows SDK that
+        # aws-lc-rs and the service control manager code need. Bash, because the step stops at the
+        # first failing command there, as it does on Linux; the four lint and test steps below are
+        # one command each, where pwsh's exit code is the step's.
+        shell: bash
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component clippy
+          rustup default 1.100.1
+          cargo --version
+      - name: Återanvänd Rust-byggena
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            tools -> target
+            server -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Lint för verifieraren
+        run: cargo clippy --locked --manifest-path tools/Cargo.toml --all-targets -- -D warnings
+      - name: Tester för verifieraren
+        run: cargo test --locked --manifest-path tools/Cargo.toml
+      - name: Lint för gatewayen
+        run: cargo clippy --locked --manifest-path server/Cargo.toml --all-targets -- -D warnings
+      - name: Tester för gatewayen
+        run: cargo test --locked --manifest-path server/Cargo.toml
