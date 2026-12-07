@@ -135,14 +135,41 @@ PY
 fi
 
 step "systemd-tjänst och nattlig modelluppdatering"
+# En tajmer som du stängt av medvetet ska en ominstallation inte slå på igen. Avsikten skrivs till
+# $state_dir/update-timer innan en enda enhet rörs, så en avbruten körning kan återupptas: nästa
+# körning läser den i stället för att gissa utifrån en tajmer som finns men inte är aktiverad.
+# Filen tas bort när timern är satt och finns alltså bara medan en körning pågår; en senare
+# ominstallation läser timerns aktuella läge, så en tajmer du stänger av efteråt förblir avstängd.
+timer_choice="$state_dir/update-timer"
+update_timer_disabled=0
+if sudo test -f "$timer_choice"; then
+    if [ "$(sudo cat "$timer_choice")" = "disabled" ]; then
+        update_timer_disabled=1
+    fi
+elif systemctl cat mio-pianissimo-update.timer >/dev/null 2>&1 \
+    && ! systemctl is-enabled --quiet mio-pianissimo-update.timer; then
+    update_timer_disabled=1
+fi
+if [ "$update_timer_disabled" -eq 0 ]; then
+    echo "enabled" | sudo tee "$timer_choice" >/dev/null
+else
+    echo "disabled" | sudo tee "$timer_choice" >/dev/null
+fi
 for name in mio-transcription.service mio-pianissimo-update.service mio-pianissimo-update.timer; do
     sudo install -m 644 "$source_dir/systemd/$name" "/etc/systemd/system/$name"
 done
 sudo systemd-analyze verify "$unit" /etc/systemd/system/mio-pianissimo-update.service
 sudo systemctl daemon-reload
-sudo systemctl enable mio-transcription.service mio-pianissimo-update.timer
+sudo systemctl enable mio-transcription.service
 sudo systemctl restart mio-transcription.service
-sudo systemctl start mio-pianissimo-update.timer
+if [ "$update_timer_disabled" -eq 0 ]; then
+    sudo systemctl enable mio-pianissimo-update.timer
+    sudo systemctl start mio-pianissimo-update.timer
+else
+    sudo systemctl disable --now mio-pianissimo-update.timer
+    echo "Den nattliga modelluppdateringen var avstängd och förblir avstängd. Slå på den med: sudo systemctl enable --now mio-pianissimo-update.timer"
+fi
+sudo rm -f "$timer_choice"
 
 step "Väntar på att modellen laddas (högst 5 min)"
 "$app_dir/check.sh" --wait

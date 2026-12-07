@@ -108,6 +108,8 @@ Om du använder Mio just när bytet sker blir det en kort lucka i texten.
 | Stänga av automatisk uppdatering | `sudo systemctl disable --now mio-pianissimo-update.timer` |
 | Uppdatera Mios serverkod (efter `git pull`) | `cd ~/mio && git pull && transcription-server/install.sh` |
 
+Stänger du av tajmern slår `install.sh` inte på den igen vid en ominstallation, utan säger hur du gör det. Avbryts en installation mitt i återupptar nästa försök samma val i stället för att gissa.
+
 **Talarmodellen** (`nvidia/diar_streaming_sortformer_4spk-v2`) är låst till den commit som `install.sh` valde och uppdateras inte på natten. Nattuppdateringen rör bara Pianissimos cache. Byta till senaste: ta bort raden `MIO_DIARIZATION_REVISION=` ur `/etc/mio-transcription.conf` (`sudo nano /etc/mio-transcription.conf`) och kör `install.sh` igen.
 
 **Byta token:** `sudo rm /etc/mio-transcription.conf` och kör `install.sh` igen. Det skapar en ny token (och tar senaste modellen). Para sedan om telefonen med `mio-pair`.

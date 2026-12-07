@@ -11,6 +11,31 @@ Vid första riktiga installationen av Pianissimo på `cachyos-pc` 2026-12-06 slo
 | `weights_only_off()` i `speakers.py` sätter variabeln bara kring talarmodellens `restore_from` | Den enda inläsning som behöver den, och talarmodellen är låst till den commit `install.sh` valde: ingen uppdatering rör den. Provat på datorn 2026-12-06: med variabeln satt laddas checkpointen i samma venv (torch 2.14.0+cu130, NeMo 3.0.0) och `n_spk` blir 4; utan faller den på `UnpicklingError` | Att sätta variabeln i enheten: den gäller då hela processen, även taligenkänningens checkpoint, som nattkörningen hämtar från modellens egen gren utan granskning. En kapad revision där skulle läsas utan skydd och kunna komma åt ljud i minnet och egna ord (CodeRabbits anmärkning på #58). Att monkeypatcha `torch.load` eller bygga egen NeMo har samma problem, men osynligare |
 
 `weights_only=False` betyder att en checkpoint kan köra kod när den läses, så regeln är att bara den fastnålade talarmodellen läses så. Variabeln finns bara under den inläsningen; att den inte finns i miljön är den normala konfigurationen och inte ett fel. Går talarmodellen ändå inte att läsa skrivs en rad i journalen och märkningen stängs av, medan texten kommer fram som vanligt.
+## Kvanttåligt TLS med aws-lc-rs, 2026-12-06
+
+rustls 0.23.48 markerar `ring` som föråldrad eftersom providern saknar de kvanttåliga nyckelutbytesgrupperna ([MIO-54](https://linear.app/kanonmaten/issue/MIO-54)). Gatewayen länkar nu `aws-lc-rs`.
+
+| Val | Varför | Bortvalt |
+|---|---|---|
+| `aws-lc-rs` som enda TLS-provider, installerad en gång för hela processen i `server/src/transport.rs` | Det är den av rustls två provider som erbjuder X25519MLKEM768, alltså hybriden X25519 och ML-KEM-768, så anropen till leverantörerna får kvanttåligt nyckelutbyte där servern stöder det | `ring`: dagens läge, men inga kvanttåliga grupper och därför deprecated i rustls 0.23.48. OpenSSL-providern: drar in systemets libssl som gatewayen då måste följa med i |
+| `cmake` i apt-raden för `verify`-jobbet | `aws-lc-sys` bygger sin C-kod med cmake; utan den faller `gateway-lint` i `swift:6.4.3-noble` | Att hoppa över cmake och lita på förgenererade bindningar: aws-lc-sys skeppar bindningarna, men bygget kör cmake ändå |
+| Ett prov som kräver X25519MLKEM768 i `aws_lc_rs::default_provider()` | Ett återfall till `ring` skulle annars tyst tappa den hybrida handskakningen; provet fäller det i stället för att det märks först hos en leverantör | Att bara lita på att `Cargo.toml` står kvar: feature-flaggor byts lätt av misstag |
+
+Kostnaden är ett tyngre bygge (C-koden kompileras en gång per maskin) och att CI-containern får cmake. Ingen beteendeändring för appen.
+
+Ej verifierat mot leverantör: ingen riktig modelltrafik har körts med den nya providern, så handskakningen mot Mistral, Groq, Anthropic, OpenAI, OpenRouter och Gemini är oprövad. Provet ovan visar bara att providern erbjuder gruppen.
+
+## Dependabot grupperar säkerhetsuppdateringar, 2026-12-06
+
+Användarens beslut ([MIO-68](https://linear.app/kanonmaten/issue/MIO-68)): säkerhetsuppdateringar grupperas per ekosystem i stället för att komma som en PR per paket.
+
+| Val | Varför | Bortvalt |
+|---|---|---|
+| `security: { applies-to: security-updates }` på varje ekosystem i `.github/dependabot.yml` | GitHub grupperar bara versionsuppdateringar automatiskt; 30 larm blev 30 pull requests 2026-12-05. Grupperingen gäller per ekosystem **och katalog**: ett larm som rör flera kataloger ger en pull request per katalog, utom när katalogerna delar post. Därför läser `/tools` och `/server` en gemensam `directories`-post, medan `/control` står för sig eftersom `gpui-kit` undantas där | Att batcha bumparna för hand: fungerar, men kräver att någon kommer ihåg det och ger en större PR att felsöka |
+| Gruppen har ingen `update-types` | Ett säkerhetslarm kan kräva en majorversion, och då ska det ändå åtgärdas | Att bara gruppera patch och minor, som för versionsuppdateringarna |
+| En grupperad beroende-PR räknas som ett issue i `CLAUDE.md` | Annars krockar "en PR per issue" med grupperna | En PR per paket, som förut |
+
+Bot-PR:arna mergas ändå inte av sig själva: CodeRabbit hoppar över PR:ar från bottar, så de får aldrig den godkända granskning som branch-skyddet kräver. De återskapas därför som egna PR:ar — en per grupp i stället för en per paket.
 
 ## Fyra verktyg som bara kräver konfiguration, 2026-12-05
 
