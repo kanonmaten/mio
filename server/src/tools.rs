@@ -344,6 +344,26 @@ fn write_config(path: &str, provider: &str, model: &str, port: &str) -> Result<(
     std::fs::rename(&temporary, path).map_err(failed)
 }
 
+/// `mio-gateway godkannande <provider> <model>`: the line `MIO_APPROVED_CANDIDATES` should hold
+/// for a pair whose trial passed, bound to the key the file holds (MIO-78).
+///
+/// The installers call this after `prova` instead of building `provider=model` themselves, so the
+/// fingerprint comes from the one function the gateway matches with, and neither the shell script
+/// nor PowerShell has to compute a hash. A pair whose key is missing is refused: an entry nothing
+/// can match would only hide that the key is gone.
+pub fn approval_entry(text: &str, provider_id: &str, model: &str) -> Result<String, String> {
+    let variable = provider(provider_id).map(|entry| entry.secret_variable)
+        .ok_or_else(|| format!("Okänd leverantör: {provider_id}."))?;
+    if crate::model_profiles::candidate_profile(provider_id, model).is_none() {
+        return Err("Paret är ingen kandidat, så det behöver inget godkännande.".to_owned());
+    }
+    let key = environment_file(text).get(variable).cloned().unwrap_or_default();
+    if key.trim().is_empty() {
+        return Err(format!("Nyckel saknas: {variable}."));
+    }
+    Ok(format!("{provider_id}={model}@{}", crate::model_profiles::key_fingerprint(&key)))
+}
+
 /// Runs a helper command. Returns `None` when `arguments` name no helper.
 pub fn run(arguments: &[String]) -> Option<Result<(), String>> {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
@@ -377,6 +397,10 @@ pub fn run(arguments: &[String]) -> Option<Result<(), String>> {
                 Err(message) => Err(message),
             }
         }),
+        // The approval the installers write after a passed trial, bound to the key in the file.
+        ["godkannande", provider_id, model] => standard_input()
+            .and_then(|text| approval_entry(&text, provider_id, model)).and_then(|entry| print(entry + "
+")),
         ["pairing-text"] => standard_input().and_then(|payload| pairing_text(&payload)
             .ok_or_else(|| "Ogiltig parningskod.".to_owned()).and_then(print)),
         // The QR code gets no qrencode on the PC (mio-pair.ps1 on Windows).

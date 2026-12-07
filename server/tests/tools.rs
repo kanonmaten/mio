@@ -1,7 +1,8 @@
 use mio_gateway::config::load_config;
+use mio_gateway::model_profiles::key_fingerprint;
 use mio_gateway::tools::{
-    check_configuration, environment_file, gateway_env, pairing_payload, pairing_qr, pairing_text, reviewed_models,
-    tailscale_host,
+    approval_entry, check_configuration, environment_file, gateway_env, pairing_payload, pairing_qr, pairing_text,
+    reviewed_models, tailscale_host,
 };
 use serde_json::{Value, json};
 
@@ -230,4 +231,24 @@ fn the_reviewed_models_list_the_pairs_the_gateway_accepts() {
     let candidates = listed["candidates"].as_array().unwrap();
     assert_eq!(candidates.len(), 17);
     assert!(candidates.iter().all(|candidate| candidate["blocked"].as_str().is_some_and(|reason| reason.contains("prov"))));
+}
+
+#[test]
+fn the_installers_get_the_approval_line_from_the_gateway() {
+    // `mio-gateway godkannande mistral <modell>` is what install.sh and install.ps1 write after a
+    // passed trial: the pair with the fingerprint of the key the file holds (MIO-78), so neither
+    // script computes a hash and a replaced key takes the approval with it.
+    let file = format!("MISTRAL_API_KEY=fixture-key\nMIO_GATEWAY_TOKEN={TOKEN}\n");
+    let entry = approval_entry(&file, "mistral", "mistral-large-4-0").unwrap();
+    assert_eq!(entry, format!("mistral=mistral-large-4-0@{}", key_fingerprint("fixture-key")));
+    // Another key gives another line, and the old one no longer matches.
+    let other = format!("MISTRAL_API_KEY=another-key\nMIO_GATEWAY_TOKEN={TOKEN}\n");
+    assert_ne!(approval_entry(&other, "mistral", "mistral-large-4-0").unwrap(), entry);
+    // A key that is not in the file, and a pair that is reviewed rather than a candidate, are
+    // refused instead of writing an entry no approval can match.
+    assert!(approval_entry("MIO_GATEWAY_TOKEN=x\n", "mistral", "mistral-large-4-0").unwrap_err().contains("Nyckel saknas"));
+    // A reviewed pair needs no approval, so it is not written as one.
+    let groq = "GROQ_API_KEY=fixture-key\n";
+    assert!(approval_entry(groq, "groq", "qwen/qwen3.8-27b").unwrap_err().contains("ingen kandidat"));
+    assert!(approval_entry(&file, "okand", "x").unwrap_err().contains("Okänd leverantör"));
 }

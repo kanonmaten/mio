@@ -17,7 +17,7 @@ Installera [Pianissimo](../transcription-server/README.md) först. Hela ordninge
 
    Skriptet installerar `rust`, `qrencode`, `tailscale` och `curl` med pacman om de saknas och bygger gatewayen med `cargo` (första gången några minuter). Det skapar tjänstekontot `mio-gateway`, frågar efter Mistral-nyckeln (den syns inte när du klistrar in), startar systemd-tjänsten och kör `tailscale serve --bg --https=8443 http://127.0.0.1:8787`.
 
-   Sist kör skriptet `mio-gateway prova` för båda Mistral-paren: ett påhittat svenskt anrop per uppgift för Small 4 och ett lektionsanrop för Large 4. Det är riktig trafik med din nyckel och kostar någon cent. Går båda igenom skrivs paren in som godkända och gatewayen startas om. Går ett prov inte igenom stannar skriptet med felkoden, och AI är av tills ett prov går igenom: kör `./server/install.sh --ny-mistral-nyckel` om nyckeln var fel, annars `./server/install.sh --prova-mistral` senare eller **Prova** i Mio Kontroll.
+   Sist kör skriptet `mio-gateway prova` för båda Mistral-paren: ett påhittat svenskt anrop per uppgift för Small 4 och ett lektionsanrop för Large 4. Det är riktig trafik med din nyckel och kostar någon cent. Går båda igenom skrivs paren in som godkända, bundna till nyckelns fingeravtryck, och gatewayen startas om. Går ett prov inte igenom stannar skriptet med felkoden, och AI är av tills ett prov går igenom: kör `./server/install.sh --ny-mistral-nyckel` om nyckeln var fel, annars `./server/install.sh --prova-mistral` senare eller **Prova** i Mio Kontroll.
 3. Para telefonen:
 
    ```bash
@@ -200,7 +200,8 @@ Kontrollpanelen ([`control/`](../control/README.md)) använder tre kommandon i s
 | Kommando | Gör |
 |---|---|
 | `mio-gateway kontrollera-konfiguration` | Läser en `gateway.env` på stdin på samma sätt som systemd och tjänsten och svarar med JSON: om filen går att starta med, och leverantör, modell och eventuellt felkod per uppgift. Svaret innehåller aldrig nyckel eller token. Avslutar med fel om gatewayen skulle vägra starta eller om en uppgift saknar granskad modell eller nyckel |
-| `mio-gateway prova <leverantör> <modell>` | Riktig trafik, bara när du trycker Prova i panelen: ett påhittat svenskt anrop per uppgift med nyckeln i `gateway.env` på stdin, och JSON med resultatet och token per uppgift. Ett par som alltid resonerar (Large 4) provas bara på `lesson`. En kandidat som klarar sina prov blir valbar (`MIO_APPROVED_CANDIDATES`, skrivs av panelens hjälpare eller `install.sh`) |
+| `mio-gateway prova <leverantör> <modell>` | Riktig trafik, bara när du trycker Prova i panelen: ett påhittat svenskt anrop per uppgift med nyckeln i `gateway.env` på stdin, och JSON med resultatet och token per uppgift. Ett par som alltid resonerar (Large 4) provas bara på `lesson`. En kandidat som klarar sina prov blir valbar (`MIO_APPROVED_CANDIDATES`, skrivs av panelens hjälpare eller av installationsskripten) |
+| `mio-gateway godkannande <leverantör> <modell>` | Raden som ska stå i `MIO_APPROVED_CANDIDATES` för ett par som just klarat provet, med nyckelns fingeravtryck: `leverantör=modell@<16 hex>`. Installationsskripten skriver den i stället för att räkna en hash själva, och ett par som inte är en kandidat eller saknar nyckel vägras. Skickar inget till en leverantör |
 | `mio-gateway granskade-modeller` | Leverantörerna och de granskade paren av leverantör och modell som JSON, med variabeln för varje nyckel och källorna för granskningen. Varje par har också `reasoning` (`"off"` eller nivån), `tasks` (de uppgifter paret får väljas för) och `prices` (USD per miljon token med datum, eller `null`) |
 
 ## API

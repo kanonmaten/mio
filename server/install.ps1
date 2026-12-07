@@ -295,8 +295,13 @@ if ($runTrial) {
             # Large 4 always reasons and is tried on the lesson task only.
             $result = (Get-Content -Raw -LiteralPath $config) | & $exePath prova mistral $pairModel
             if ($LASTEXITCODE -eq 0) {
+                # The approval carries the fingerprint of the key it was tested with (MIO-78), so a
+                # replaced key takes the approval with it. The gateway makes the line; PowerShell
+                # never hashes anything.
+                $entry = (Get-Content -Raw -LiteralPath $config) | & $exePath godkannande mistral $pairModel
+                if ($LASTEXITCODE -ne 0 -or -not $entry) { Fail "Kunde inte läsa godkännandet för mistral $pairModel." }
                 Write-Host "Godkänt: mistral $pairModel"
-                $approved += "mistral=$pairModel"
+                $approved += ([string]$entry).Trim()
             } else {
                 Write-Host ($result -join "`n")
                 Fail "Provet av mistral $pairModel gick inte igenom, så Mistral godkändes inte och AI är av. Felkoden står ovan. Fel nyckel: kör ./install.ps1 -NyMistralNyckel. Annars: kör ./install.ps1 -ProvaMistral senare, eller tryck Prova i Mio Kontroll."
@@ -307,7 +312,13 @@ if ($runTrial) {
         $written = (@(Get-Content -LiteralPath $config | Where-Object { $_ -match '^MIO_APPROVED_CANDIDATES=' }) | Select-Object -Last 1)
         $entries = @()
         if ($written) { $entries = @(($written -replace '^MIO_APPROVED_CANDIDATES=', '') -split ',' | Where-Object { $_ }) }
-        foreach ($pair in $approved) { if ($entries -notcontains $pair) { $entries += $pair } }
+        # An older approval of the same pair was made with another key, so a passed trial replaces
+        # it: one entry per pair (MIO-78).
+        foreach ($pair in $approved) {
+            $base = $pair -replace '@.*$', ''
+            $entries = @($entries | Where-Object { ($_ -replace '@.*$', '') -ne $base })
+            $entries += $pair
+        }
         Set-ConfigLine $config 'MIO_APPROVED_CANDIDATES' ($entries -join ',')
         # Restart so the new approvals are read; stopping first, since Stop-Service on a running
         # service is fine but a start while it still runs is not.
