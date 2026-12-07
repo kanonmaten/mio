@@ -1,0 +1,26 @@
+tools/src/concurrency.rs
+  h_a759e5206b5e79 11,118-119,133-135,172
+tools/src/gate.rs
+  h_a759e5206b5e79 1-5,18-21,74,80,131-169,173-175,178-185,188-193,206,267,269-274,278-279,283,285-287,292-321,323-338,346-354,362-365,369-377,400
+tools/src/project.rs
+  h_a759e5206b5e79 12,163-183,561-569,590-598,608,612-617,638-639
+tools/src/swift_core.rs
+  h_a759e5206b5e79 12-14,18-25,127-129,195-197,272-273,276-290,298-391,401,413-431,433-447
+tools/src/util.rs
+  h_a759e5206b5e79 8-34,48-50,55-56,60,64-112,114,120-170,262,267-268,281,289-299,327-352
+tools/swift/windows-platform.swift
+  h_a759e5206b5e79 1-28
+tools/tests/verification_tools.rs
+  h_a759e5206b5e79 27,29,107-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cb16c0ddcc10c2aeea5ea08f4619c47ed839c82d",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
