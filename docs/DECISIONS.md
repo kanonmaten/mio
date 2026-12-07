@@ -10,7 +10,7 @@ Vid första riktiga installationen av Pianissimo på `cachyos-pc` 2026-12-06 slo
 |---|---|---|
 | `weights_only_off()` i `speakers.py` sätter variabeln bara kring talarmodellens `restore_from` | Den enda inläsning som behöver den, och talarmodellen är låst till den commit `install.sh` valde: ingen uppdatering rör den. Provat på datorn 2026-12-06: med variabeln satt laddas checkpointen i samma venv (torch 2.14.0+cu130, NeMo 3.0.0) och `n_spk` blir 4; utan faller den på `UnpicklingError` | Att sätta variabeln i enheten: den gäller då hela processen, även taligenkänningens checkpoint, som nattkörningen hämtar från modellens egen gren utan granskning. En kapad revision där skulle läsas utan skydd och kunna komma åt ljud i minnet och egna ord (CodeRabbits anmärkning på #58). Att monkeypatcha `torch.load` eller bygga egen NeMo har samma problem, men osynligare |
 
-`weights_only=False` betyder att en checkpoint kan köra kod när den läses, så regeln är att bara den fastnålade talarmodellen läses så. En enhet som saknar variabeln får talarmärkningen avstängd, inte ett fel: texten kommer ändå.
+`weights_only=False` betyder att en checkpoint kan köra kod när den läses, så regeln är att bara den fastnålade talarmodellen läses så. Variabeln finns bara under den inläsningen; att den inte finns i miljön är den normala konfigurationen och inte ett fel. Går talarmodellen ändå inte att läsa skrivs en rad i journalen och märkningen stängs av, medan texten kommer fram som vanligt.
 
 ## Fyra verktyg som bara kräver konfiguration, 2026-12-05
 
