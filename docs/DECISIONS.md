@@ -15,9 +15,9 @@ Användarens önskemål 2026-12-06 ([MIO-69](https://linear.app/kanonmaten/issue
 
 Ingen riktig modelltrafik har gått till Bedrock, och inget par är valbart förrän användaren godkänt ett syntetiskt prov i Mio Kontroll. Det som återstår att prova är om `response_format` med `strict`-fri schemaform accepteras, om `max_tokens` eller `max_completion_tokens` gäller, och om `reasoning_effort` styr gpt-oss.
 
-En äldre gateway-binär validerar varje godkänt par mot sin katalog vid start och vägrar starta om något par saknas där. En återgång till en binär före MIO-69 måste därför ta bort Bedrock-godkännandena ur `gateway.env` **och** flytta varje uppgift som pekar på Bedrock (`MIO_AI_PROVIDER`/`MIO_AI_MODEL` och `MIO_AI_TASK_PROFILES`) till ett par den äldre binären känner igen, eller återställa en tidigare fungerande konfiguration, innan den startas; annars står alla uppgifter stilla, också de som aldrig använde Bedrock. Lämnas en uppgift kvar på Bedrock startar den äldre binären men uppgiften fungerar inte.
+En äldre gateway-binär validerar varje godkänt par mot sin katalog vid start och vägrar starta om något par saknas där. En återgång till en binär före MIO-69 måste därför ta bort Bedrock-godkännandena ur `gateway.env` **och** flytta varje uppgift som pekar på Bedrock (`MIO_AI_PROVIDER`/`MIO_AI_MODEL` och `MIO_AI_TASK_PROFILES`) till ett par den äldre binären känner igen, eller återställa en tidigare fungerande konfiguration, innan den startas; annars står alla uppgifter stilla, också de som aldrig använde Bedrock. Lämnas en uppgift kvar på Bedrock startar den äldre binären men uppgiften fungerar inte. Samma sak gäller resonemangsnivån: står `MIO_LESSON_REASONING` kvar på en nivå som bara det gamla Bedrock-paret hade, som `high`, och lektionen flyttas till en modell som bara tar `medium`, fungerar inte lektionen — nivån ska tas bort eller ändras med paret.
 
-Inga priser är granskade för Bedrock, så månadsspärren i Mio Kontroll räknar dessa par som 0 kronor ([MIO-77](https://linear.app/kanonmaten/issue/MIO-77)).
+Kostnadsmätaren i Mio Kontroll visar en uppskattning och stoppar inga anrop. Inga priser är granskade för Bedrock, så dessa par räknas som 0 kronor där ([MIO-77](https://linear.app/kanonmaten/issue/MIO-77)).
 
 ## Ingen sparad timerinställning i `install.sh`, 2026-12-06
 
