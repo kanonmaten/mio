@@ -1,0 +1,42 @@
+CHANGELOG.md
+  h_a759e5206b5e79 9
+docs/DECISIONS.md
+  h_a759e5206b5e79 29,44-45
+docs/STATUS.md
+  h_a759e5206b5e79 7,11
+server/README.md
+  h_a759e5206b5e79 68,92
+server/install.ps1
+  h_a759e5206b5e79 115-122
+server/mio-pair.ps1
+  h_a759e5206b5e79 51-52
+server/src/backup.rs
+  h_a759e5206b5e79 209-210
+server/src/main.rs
+  h_a759e5206b5e79 1-2,48-55,112-113,117,137-139,152
+server/src/private_files.rs
+  h_a759e5206b5e79 57-61
+server/src/service.rs
+  h_a759e5206b5e79 21,23-27,46-50,84-88
+server/src/tools.rs
+  h_a759e5206b5e79 2-4
+server/src/usage.rs
+  h_a759e5206b5e79 200-202
+server/tests/common/mod.rs
+  h_a759e5206b5e79 244-246,265-266
+server/tests/tools.rs
+  h_a759e5206b5e79 108-148
+tools/src/util.rs
+  h_a759e5206b5e79 21-23,33-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f5b5b695a1103853e044e28145581b8c79463519",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
