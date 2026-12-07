@@ -292,3 +292,38 @@ enum MioErrorText {
         return text
     }
 }
+
+/// One health refresh at a time, and only the newest may change what the views show. The settings
+/// line, "Kontrollera allt" and its "Kontrollera igen" all ask, and the system daemons behind them
+/// (notifications, alarms) answer synchronously or late: a refresh whose view is gone must neither
+/// start another daemon call nor write when one finally answers. Closing the sheet mid-check stops
+/// the check instead of leaving it running behind a dismissed view (MIO-63).
+@MainActor
+final class MioHealthRefresh {
+    private var generation = 0
+
+    /// Starts a refresh. Every refresh that started earlier no longer writes anything.
+    func begin() -> Int {
+        generation &+= 1
+        return generation
+    }
+
+    /// Whether the refresh that started with `token` is still the one someone is waiting for.
+    func accepts(_ token: Int) -> Bool {
+        token == generation
+    }
+
+    /// The view closed, or a newer refresh replaced this one: whatever is in flight writes nothing.
+    func cancel() {
+        generation &+= 1
+    }
+
+    /// The step every health read goes through: a cancelled or superseded refresh never starts the
+    /// next daemon call, and an answer that arrives afterwards is dropped instead of stored.
+    func read<Value>(token: Int, _ read: @MainActor () async -> Value) async -> Value? {
+        guard !Task.isCancelled, accepts(token) else { return nil }
+        let value = await read()
+        guard !Task.isCancelled, accepts(token) else { return nil }
+        return value
+    }
+}

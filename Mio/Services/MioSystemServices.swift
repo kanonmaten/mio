@@ -47,6 +47,9 @@ final class MioSystemServices {
     var statusMessage: String?
 
     @ObservationIgnored private let notificationCenter = UNUserNotificationCenter.current()
+    /// The generation behind `refresh()`: only the newest refresh may write, and a closed sheet's
+    /// refresh stops before its next daemon call.
+    @ObservationIgnored private let healthRefresh = MioHealthRefresh()
     @ObservationIgnored private var notificationDelegate: MioNotificationDelegate?
     @ObservationIgnored private let alarmManager = AlarmManager.shared
     /// Daily planning runs one at a time (review of fas 5). Turning a notification off bumps the
@@ -90,10 +93,21 @@ final class MioSystemServices {
         }
     }
 
+    /// One cancellable refresh for the health line and "Kontrollera allt". Every call below reaches a
+    /// system daemon, so a sheet that closes mid-check stops the chain instead of leaving it running:
+    /// no call starts after the view is gone, and an answer that arrives late is dropped. The reads are
+    /// published together at the end, so an interrupted refresh leaves the earlier answer whole instead
+    /// of half of a new one (MIO-63).
     func refresh() async {
-        notificationStatus = await notificationCenter.notificationSettings().authorizationStatus
-        let requests = await notificationCenter.pendingNotificationRequests()
-        reminders = requests.filter { $0.identifier.hasPrefix("mio.") }.map { request in
+        guard !Task.isCancelled else { return }
+        let token = healthRefresh.begin()
+        guard let status = await healthRefresh.read(token: token, {
+            await notificationCenter.notificationSettings().authorizationStatus
+        }) else { return }
+        guard let requests = await healthRefresh.read(token: token, {
+            await notificationCenter.pendingNotificationRequests()
+        }) else { return }
+        let pending = requests.filter { $0.identifier.hasPrefix("mio.") }.map { request in
             let trigger = request.trigger as? UNCalendarNotificationTrigger
             let daily = MioDailyReminder.allCases.first { MioDailyDigest.belongs(request.identifier, to: $0.id) }
             return MioPendingReminder(
@@ -108,25 +122,44 @@ final class MioSystemServices {
             }
             return $0.id < $1.id
         }
-        alarmStatus = alarmManager.authorizationState
-        if alarmStatus == .authorized {
+        // AlarmKit reads its authorization synchronously on the daemon, so it is one more read in the
+        // chain and not a write: the sheet may close while the alarm list is being fetched below.
+        guard let state = await healthRefresh.read(token: token, { alarmManager.authorizationState }) else { return }
+        var current: [Alarm] = []
+        var failure: String?
+        if state == .authorized {
             do {
                 // The alarm list is a synchronous daemon read; keep it off the main actor.
-                let current = try await Task.detached(priority: .userInitiated) { try AlarmManager.shared.alarms }.value
-                alarms = current.sorted { $0.id.uuidString < $1.id.uuidString }
-                rememberAlarmIDs(Set(alarms.map(\.id)))
+                current = try await Task.detached(priority: .userInitiated) { try AlarmManager.shared.alarms }.value
+                current.sort { $0.id.uuidString < $1.id.uuidString }
             } catch {
-                errorMessage = "Kunde inte läsa Mios alarm. \(MioErrorText.action(for: error))"
+                failure = "Kunde inte läsa Mios alarm. \(MioErrorText.action(for: error))"
             }
+        }
+        // The one write: either every field is the newer answer and the view is still there, or nothing
+        // changes, so a view never shows one field from this refresh and another from the previous one.
+        guard !Task.isCancelled, healthRefresh.accepts(token) else { return }
+        notificationStatus = status
+        reminders = pending
+        alarmStatus = state
+        if let failure {
+            // The previous alarm list stays: a failed read keeps what the last good one showed.
+            errorMessage = failure
         } else {
-            alarms = []
+            alarms = current
+            if state == .authorized {
+                rememberAlarmIDs(Set(current.map(\.id)))
+            }
         }
     }
 
-    /// Run only while a management view is visible; cancellation stops observation.
+    /// Run only while a management view is visible; cancellation stops observation. The update is
+    /// newer than anything a refresh already read, so a refresh still waiting on the daemon gives way
+    /// instead of overwriting the status with the value it read before this.
     func observeAlarmUpdates() async {
         for await updated in alarmManager.alarmUpdates {
             guard !Task.isCancelled else { return }
+            healthRefresh.cancel()
             alarms = updated.sorted { $0.id.uuidString < $1.id.uuidString }
             alarmStatus = alarmManager.authorizationState
         }

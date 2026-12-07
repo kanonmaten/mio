@@ -186,8 +186,11 @@ struct MioCheckAllView: View {
         checking = true
         defer { checking = false }
         await services.refresh()
-        guard MioCloudSettings.isPaired else { return }
+        // The sheet's task is cancelled when it closes; the probe below is a real request to the PC,
+        // so it must not start after that even when the check did not finish (MIO-63).
+        guard !Task.isCancelled, MioCloudSettings.isPaired else { return }
         try? await model.testTranscriptionConnection()
+        guard !Task.isCancelled else { return }
         if let connection = try? MioCloudSettings.connection(),
            let status = try? await discovery.inspect(connection: connection, forceRefresh: true) {
             backup.schedule(status: status)
