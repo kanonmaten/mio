@@ -29,7 +29,9 @@ impl Failure {
         }
     }
 
-    /// 1 when the settings are wrong, 2 when the listener or the runtime failed.
+    /// 1 when the settings are wrong, 2 when the listener or the runtime failed. Only the Windows
+    /// service reports an exit code; a console run prints the sentence instead.
+    #[cfg(windows)]
     fn service_exit_code(self) -> u32 {
         match self {
             Self::Configuration => 1,
