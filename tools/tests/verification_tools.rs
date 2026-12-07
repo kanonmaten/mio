@@ -24,9 +24,9 @@ fn ordinary_sdk_deprecation_and_clean_output_do_not_fail_concurrency() {
     assert!(concurrency_warnings("Build succeeded\n").is_empty());
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 #[test]
-fn native_mode_cannot_claim_ios_checks_on_linux() {
+fn native_mode_cannot_claim_ios_checks_off_macos() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_mio-verify"))
         .args(["concurrency", "--native"])
         .output()
@@ -102,6 +102,76 @@ fn ipa_workflow_requires_parallel_ipa_and_test_jobs() {
     for expected in ["byggnummer från körningens nummer", "IPA- och testjobb på xcode-27", "native strict-concurrencydiagnostik"] {
         assert!(issues.iter().any(|issue| issue == expected), "{expected} missing from {issues:?}");
     }
+}
+
+#[test]
+fn windows_workflow_keeps_the_verifier_the_gateway_and_our_checks() {
+    let mut workflow = json!({"jobs": {"windows": {
+        "runs-on": "windows-latest",
+        "steps": [
+            {"run": "cargo clippy --locked --manifest-path tools/Cargo.toml --all-targets -- -D warnings"},
+            {"run": "cargo test --locked --manifest-path tools/Cargo.toml"},
+            {"run": "cargo clippy --locked --manifest-path server/Cargo.toml --all-targets -- -D warnings"},
+            {"run": "cargo test --locked --manifest-path server/Cargo.toml"},
+            {"run": "./tools/target/debug/mio-verify.exe project"},
+            {"run": "./tools/target/debug/mio-verify.exe verify --skip-swift"},
+        ],
+    }}});
+    assert!(workflow_contract_issues("verify-windows.yml", &workflow).is_empty());
+
+    workflow["jobs"]["windows"]["runs-on"] = json!("ubuntu-24.04");
+    workflow["jobs"]["windows"]["steps"] = json!([{"run": "echo skipped"}]);
+    let issues = workflow_contract_issues("verify-windows.yml", &workflow);
+    assert_eq!(issues.len(), 5);
+    for expected in [
+        "Windows-köraren",
+        "verifierarens lint och tester",
+        "gatewayens lint och tester",
+        "strukturkontrollen på Windows",
+        "grinden på Windows",
+    ] {
+        assert!(issues.iter().any(|issue| issue == expected), "{expected} missing from {issues:?}");
+    }
+
+    // Two steps that only together mention the verifier and `project` must not satisfy it.
+    workflow["jobs"]["windows"]["runs-on"] = json!("windows-latest");
+    workflow["jobs"]["windows"]["steps"] = json!([
+        {"run": "cargo clippy --locked --manifest-path tools/Cargo.toml"},
+        {"run": "cargo test --locked --manifest-path tools/Cargo.toml"},
+        {"run": "cargo clippy --locked --manifest-path server/Cargo.toml"},
+        {"run": "cargo test --locked --manifest-path server/Cargo.toml"},
+        {"run": "echo mio-verify"},
+        {"run": "echo project"},
+    ]);
+    assert_eq!(
+        workflow_contract_issues("verify-windows.yml", &workflow),
+        ["strukturkontrollen på Windows", "grinden på Windows"]
+    );
+
+    // The gateway's two commands must not stand in for the verifier's.
+    workflow["jobs"]["windows"]["steps"] = json!([
+        {"run": "cargo clippy --locked --manifest-path server/Cargo.toml"},
+        {"run": "cargo test --locked --manifest-path server/Cargo.toml"},
+        {"run": "./tools/target/debug/mio-verify.exe project"},
+        {"run": "./tools/target/debug/mio-verify.exe verify --skip-swift"},
+    ]);
+    assert_eq!(
+        workflow_contract_issues("verify-windows.yml", &workflow),
+        ["verifierarens lint och tester"]
+    );
+
+    // And one workspace's test must not stand in for its lint.
+    workflow["jobs"]["windows"]["steps"] = json!([
+        {"run": "cargo test --locked --manifest-path tools/Cargo.toml"},
+        {"run": "cargo clippy --locked --manifest-path server/Cargo.toml"},
+        {"run": "cargo test --locked --manifest-path server/Cargo.toml"},
+        {"run": "./tools/target/debug/mio-verify.exe project"},
+        {"run": "./tools/target/debug/mio-verify.exe verify --skip-swift"},
+    ]);
+    assert_eq!(
+        workflow_contract_issues("verify-windows.yml", &workflow),
+        ["verifierarens lint och tester"]
+    );
 }
 
 #[test]

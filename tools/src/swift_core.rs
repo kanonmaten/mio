@@ -9,12 +9,20 @@
 //! The source rewrites below must stay byte-for-byte what the earlier Python harness
 //! produced; the substituted Swift lives in `tools/swift/`.
 
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 
-use crate::util::{root, run_checked, swift_executable_name, which};
+use crate::util::{
+    EXE_SUFFIX, check_status, library_path, library_path_variable, root, run_checked,
+    shared_library, swift_executable_name, which,
+};
+
+/// The suite normally takes a minute after it compiles; a test that hangs must not hold the gate
+/// for ever, and a suite that stopped is a failed run rather than a pass or a skip.
+const SUITE_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub const SOURCES: &[&str] = &[
     "Mio/Models/MioNavigationModels.swift",
@@ -116,6 +124,9 @@ pub const TESTS: &[&str] = &[
 
 const CLOUD_BOUNDARY: &str = include_str!("../swift/cloud-boundary.swift");
 const CAPTURE_BOUNDARY: &str = include_str!("../swift/capture-boundary.swift");
+/// What corelibs Foundation lacks on Windows (`utsname`, `uname`); the app sources stay unchanged.
+#[cfg(windows)]
+const WINDOWS_PLATFORM: &str = include_str!("../swift/windows-platform.swift");
 
 fn read(root: &Path, relative: &str) -> Result<String, String> {
     std::fs::read_to_string(root.join(relative)).map_err(|error| format!("{relative}: {error}"))
@@ -181,6 +192,9 @@ pub fn portable_cloud_source(root: &Path) -> Result<String, String> {
     source = source.replace("        configuration.waitsForConnectivity = false\n", "");
     source.push('\n');
     source.push_str(CLOUD_BOUNDARY);
+    // Only the Windows harness needs the platform shim; the Linux output stays byte-identical.
+    #[cfg(windows)]
+    source.push_str(WINDOWS_PLATFORM);
     Ok(source)
 }
 
@@ -255,12 +269,20 @@ pub fn run(arguments: &[String]) -> u8 {
         eprintln!("Swift compiler unavailable; set SWIFT_EXECUTABLE to a compatible swiftc. No tests ran.");
         return 2;
     };
-    if !cfg!(target_os = "linux") {
-        eprintln!("This harness uses Linux FoundationNetworking; run native XCTest through Xcode on Apple hosts.");
+    if !cfg!(any(target_os = "linux", target_os = "windows")) {
+        eprintln!("This harness uses Linux or Windows FoundationNetworking; run native XCTest through Xcode on Apple hosts. No tests ran.");
         return 2;
     }
-    match verify(&swiftc) {
-        Ok(()) => 0,
+    let Some(xctest) = XcTest::find(&swiftc) else {
+        eprintln!(
+            "XCTest for Swift on Windows was not found next to the toolchain (Platforms/*/Windows.platform/Developer/Library/XCTest-*). No portable Swift tests ran."
+        );
+        return 2;
+    };
+    match verify(&swiftc, &xctest) {
+        Ok(Outcome::Passed) => 0,
+        // A suite that stopped is a failure, not a check this host cannot run.
+        Ok(Outcome::Unfinished) => 1,
         Err(error) => {
             eprintln!("Portable Swift core verification failed: {error}");
             1
@@ -268,7 +290,132 @@ pub fn run(arguments: &[String]) -> u8 {
     }
 }
 
-fn verify(swiftc: &Path) -> Result<(), String> {
+/// A suite that ran and passed, or one that was still running when the deadline struck.
+enum Outcome {
+    Passed,
+    Unfinished,
+}
+
+/// Where XCTest lives. Apple's XCTest comes with the SDK; Swift for Windows ships it in the
+/// platform directory outside the default search path, so the module, the library and the runtime
+/// DLLs must all be named, and the DLLs must be on `PATH` when the tests run.
+struct XcTest {
+    include: Option<PathBuf>,
+    libraries: Option<PathBuf>,
+    runtime: Vec<PathBuf>,
+}
+
+impl XcTest {
+    /// Swift for Windows keeps XCTest and the `Testing` DLL it needs beside the toolchain.
+    #[cfg(windows)]
+    fn find(swiftc: &Path) -> Option<XcTest> {
+        // The installer sets SDKROOT to …/Windows.platform/Developer/SDKs/Windows.sdk; the compiler
+        // path is the fallback, and either one points at the platform's `Developer/Library`.
+        let library = std::env::var_os("SDKROOT")
+            .map(PathBuf::from)
+            .and_then(|sdk| platform_library(&sdk))
+            .or_else(|| platform_library(swiftc))?;
+        let include = versioned(&library, "XCTest-")?.join("usr/lib/swift/windows");
+        let libraries = architecture_directory(&include)?;
+        // The suite needs XCTest's DLLs and the `Testing` DLL they load; with either one missing it
+        // would fail in the loader, so say the check cannot run instead.
+        let mut runtime = Vec::with_capacity(2);
+        for prefix in ["XCTest-", "Testing-"] {
+            let directory = versioned(&library, prefix)?.join(runtime_directory());
+            if !directory.is_dir() {
+                return None;
+            }
+            runtime.push(directory);
+        }
+        Some(XcTest { include: Some(include), libraries: Some(libraries), runtime })
+    }
+
+    /// Everywhere else the compiler's own search paths already hold XCTest.
+    #[cfg(not(windows))]
+    fn find(_swiftc: &Path) -> Option<XcTest> {
+        Some(XcTest { include: None, libraries: None, runtime: Vec::new() })
+    }
+}
+
+/// `…/Windows.platform/Developer/Library`, from the SDK in `SDKROOT` or from the compiler's own
+/// installation (`Toolchains/<version>/usr/bin/swiftc`).
+#[cfg(windows)]
+fn platform_library(path: &Path) -> Option<PathBuf> {
+    if let Some(developer) = path
+        .ancestors()
+        .find(|ancestor| ancestor.file_name().is_some_and(|name| name == "Developer"))
+    {
+        return Some(developer.join("Library"));
+    }
+    let install = path.ancestors().find(|ancestor| ancestor.join("Platforms").is_dir())?;
+    // Several Swift versions can be installed side by side; the platform files must belong to the
+    // compiler that compiles the tests, or the module and the library disagree.
+    if let Some(version) = toolchain_version(path) {
+        let matching = install.join("Platforms").join(version).join("Windows.platform/Developer/Library");
+        if matching.is_dir() {
+            return Some(matching);
+        }
+    }
+    let platforms = std::fs::read_dir(install.join("Platforms")).ok()?;
+    let mut found: Vec<PathBuf> = platforms
+        .filter_map(|entry| entry.ok().map(|entry| entry.path().join("Windows.platform/Developer/Library")))
+        .filter(|library| library.is_dir())
+        .collect();
+    found.sort();
+    found.pop()
+}
+
+/// `…/Toolchains/6.4.3+Asserts/usr/bin/swiftc.exe` → `6.4.3`.
+#[cfg(windows)]
+fn toolchain_version(swiftc: &Path) -> Option<String> {
+    let name = swiftc
+        .ancestors()
+        .filter_map(Path::file_name)
+        .map(|name| name.to_string_lossy().into_owned())
+        .find(|name| name.starts_with(|first: char| first.is_ascii_digit()) && name.contains('.'))?;
+    Some(name.split('+').next().unwrap_or(&name).to_owned())
+}
+
+/// The one directory named `<prefix><version>`, such as `XCTest-6.4.3`.
+#[cfg(windows)]
+fn versioned(directory: &Path, prefix: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(directory).ok()?;
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(prefix)) && path.is_dir()
+        })
+        .collect();
+    found.sort();
+    found.pop()
+}
+
+/// The architecture inside the platform library that holds this build's `XCTest.lib`
+/// (`x86_64`, `aarch64`, `i686`). Another architecture's library would not link, and standing in
+/// for a missing one would report a compiler failure instead of a check this host cannot run.
+#[cfg(windows)]
+fn architecture_directory(directory: &Path) -> Option<PathBuf> {
+    let architecture = match std::env::consts::ARCH {
+        "aarch64" => "aarch64",
+        "x86" => "i686",
+        _ => "x86_64",
+    };
+    let matching = directory.join(architecture);
+    matching.join("XCTest.lib").is_file().then_some(matching)
+}
+
+/// The DLL directory for this build, beside the platform library: `bin64` on x86_64, `bin64a` on
+/// ARM64 and `bin32` on x86.
+#[cfg(windows)]
+fn runtime_directory() -> &'static str {
+    match std::env::consts::ARCH {
+        "aarch64" => "usr/bin64a",
+        "x86" => "usr/bin32",
+        _ => "usr/bin64",
+    }
+}
+
+fn verify(swiftc: &Path, xctest: &XcTest) -> Result<Outcome, String> {
     let root = root();
     run_checked(Command::new(swiftc).arg("--version"))?;
     let temporary = tempfile::Builder::new()
@@ -278,7 +425,7 @@ fn verify(swiftc: &Path) -> Result<(), String> {
     let build = temporary.path();
     let (cloud, copied_tests, runner) = write_sources(&root, build)?;
     let module_cache = build.join("module-cache");
-    let library = build.join("libMio.so");
+    let library = build.join(shared_library("Mio"));
     run_checked(
         Command::new(swiftc)
             .args(["-swift-version", "5", "-module-cache-path"])
@@ -290,26 +437,44 @@ fn verify(swiftc: &Path) -> Result<(), String> {
             .args(SOURCES.iter().map(|path| root.join(path)))
             .arg(&cloud),
     )?;
-    let executable = build.join("core-tests");
-    run_checked(
-        Command::new(swiftc)
-            .args(["-swift-version", "5", "-module-cache-path"])
-            .arg(&module_cache)
-            .arg("-I")
-            .arg(build)
-            .arg("-L")
-            .arg(build)
-            .arg("-lMio")
-            .args(&copied_tests)
-            .arg(&runner)
-            .arg("-o")
-            .arg(&executable),
-    )?;
-    let library_path = format!(
-        "{}:{}",
-        build.display(),
-        std::env::var("LD_LIBRARY_PATH").unwrap_or_default()
-    );
+    let executable = build.join(format!("core-tests{EXE_SUFFIX}"));
+    let mut link = Command::new(swiftc);
+    link.args(["-swift-version", "5", "-module-cache-path"])
+        .arg(&module_cache)
+        .arg("-I")
+        .arg(build)
+        .arg("-L")
+        .arg(build)
+        .arg("-lMio");
+    if let Some(include) = &xctest.include {
+        link.arg("-I").arg(include);
+    }
+    if let Some(libraries) = &xctest.libraries {
+        link.arg("-L").arg(libraries);
+    }
+    run_checked(link.args(&copied_tests).arg(&runner).arg("-o").arg(&executable))?;
+    let mut directories = vec![build.to_path_buf()];
+    directories.extend(xctest.runtime.iter().cloned());
+    let path = library_path(&directories)?;
     println!("Portable core + capture lifecycle XCTest; native microphone/converter/network/UI boundaries excluded.");
-    run_checked(Command::new(&executable).env("LD_LIBRARY_PATH", library_path))
+    let mut suite = Command::new(&executable);
+    suite.env(library_path_variable(), path).stdin(Stdio::null());
+    let mut child = suite.spawn().map_err(|error| error.to_string())?;
+    let deadline = Instant::now() + SUITE_TIMEOUT;
+    loop {
+        match child.try_wait().map_err(|error| error.to_string())? {
+            Some(status) => return check_status(&suite, status).map(|()| Outcome::Passed),
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                // The suite started and stopped, so this is a failed check: FAIL, not SKIPPED.
+                eprintln!(
+                    "The portable suite did not finish within {} s; the run counts as failed. Run it again by hand to see where it stops.",
+                    SUITE_TIMEOUT.as_secs()
+                );
+                return Ok(Outcome::Unfinished);
+            }
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
 }

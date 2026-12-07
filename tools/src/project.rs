@@ -9,7 +9,7 @@ use plist::Value as Plist;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::util::{has_trailing_whitespace, root, splitlines};
+use crate::util::{bash, has_trailing_whitespace, root, splitlines};
 
 /// Passed and failed check descriptions, printed the same way as before the port.
 #[derive(Default)]
@@ -86,6 +86,12 @@ fn run_commands(steps: Option<&Value>) -> Result<String, ()> {
     Ok(commands.join("\n"))
 }
 
+/// Whether one step runs `command` on `manifest` — both on the same line, so a step for another
+/// workspace cannot satisfy the contract.
+fn runs(commands: &str, command: &str, manifest: &str) -> bool {
+    commands.lines().any(|line| line.contains(command) && line.contains(manifest))
+}
+
 /// Return missing safety-critical fields for Mio's two required workflows.
 pub fn workflow_contract_issues(name: &str, workflow: &Value) -> Vec<String> {
     let Some(jobs) = workflow.get("jobs").and_then(Value::as_object).filter(|_| workflow.is_object()) else {
@@ -158,6 +164,42 @@ pub fn workflow_contract_issues(name: &str, workflow: &Value) -> Vec<String> {
                     "den gemensamma verifieraren med sparad loggplats",
                 ),
                 (uploads, "uppladdning av verifieringsbevis"),
+            ]
+        }
+        "verify-windows.yml" => {
+            // Windows is the developer's platform (MIO-81, MIO-82): the verifier and the gateway must
+            // build and be tested there, and the structure check and the gate must run there too, so
+            // a check that only passes on Linux is caught before merge.
+            let empty = serde_json::Map::new();
+            let job = jobs.get("windows").and_then(Value::as_object).unwrap_or(&empty);
+            let commands = match run_commands(job.get("steps")) {
+                Ok(commands) => commands,
+                Err(()) => return vec!["jobbets steps måste vara en lista".to_owned()],
+            };
+            vec![
+                (job.get("runs-on").and_then(Value::as_str) == Some("windows-latest"), "Windows-köraren"),
+                (
+                    // One step, one command per workspace: the gateway's lines must not stand in for
+                    // the verifier's, so every command is matched on its own line.
+                    runs(&commands, "cargo clippy", "tools/Cargo.toml") && runs(&commands, "cargo test", "tools/Cargo.toml"),
+                    "verifierarens lint och tester",
+                ),
+                (
+                    runs(&commands, "cargo clippy", "server/Cargo.toml") && runs(&commands, "cargo test", "server/Cargo.toml"),
+                    "gatewayens lint och tester",
+                ),
+                (
+                    commands
+                        .lines()
+                        .any(|line| line.contains("mio-verify") && line.contains(" project")),
+                    "strukturkontrollen på Windows",
+                ),
+                (
+                    commands
+                        .lines()
+                        .any(|line| line.contains("mio-verify") && line.contains(" verify")),
+                    "grinden på Windows",
+                ),
             ]
         }
         _ => return Vec::new(),
@@ -537,7 +579,15 @@ fn structure(root: &Path, report: &mut Report) -> Result<(), Fatal> {
             report.check(parent.join(target).exists(), format!("Länk {} → {target}", relative(root, &path)));
         }
     }
-    for name in ["build-unsigned-ipa.yml", "verify-linux.yml"] {
+    // The workflow scripts are shell scripts; without a shell the checks cannot run, and a check
+    // that did not run is an error rather than a quiet pass.
+    let shell = bash();
+    if shell.is_none() {
+        report.errors.push(
+            "Bash saknas i PATH, så arbetsflödenas skalskript inte kunde kontrolleras".to_owned(),
+        );
+    }
+    for name in ["build-unsigned-ipa.yml", "verify-linux.yml", "verify-windows.yml"] {
         let text = read_text(&root.join(".github/workflows").join(name))?;
         let workflow = match load_yaml(&text) {
             Ok(workflow) => workflow,
@@ -563,8 +613,19 @@ fn structure(root: &Path, report: &mut Report) -> Result<(), Fatal> {
                     Some(other) => other.to_string(),
                     None => "namnlöst steg".to_owned(),
                 };
-                let valid = run.as_str().is_some_and(bash_syntax_ok);
-                report.check(valid, format!("Bash-syntax: {name}: {step_name}"));
+                // A step that runs another shell is not a bash script; saying so beats a check that
+                // looks like it passed.
+                let interpreter = step.get("shell").and_then(Value::as_str).unwrap_or("bash");
+                if !matches!(interpreter, "bash" | "sh") {
+                    report.errors.push(format!(
+                        "Bash-syntax: {name}: {step_name} körs i {interpreter}, som kontrollen inte kan läsa"
+                    ));
+                    continue;
+                }
+                if let Some(shell) = &shell {
+                    let valid = run.as_str().is_some_and(|script| bash_syntax_ok(shell, script));
+                    report.check(valid, format!("Bash-syntax: {name}: {step_name}"));
+                }
             }
         }
     }
@@ -574,12 +635,16 @@ fn structure(root: &Path, report: &mut Report) -> Result<(), Fatal> {
         pattern(r#"(?m)^gpui-kit = \{ version = "=\d+\.\d+\.\d+" \}"#).is_match(&control),
         "control/Cargo.toml: gpui-kit låst till en exakt version",
     );
-    let diff = Command::new("git")
+    match Command::new("git")
         .args(["diff", "--check"])
         .current_dir(root)
         .stdin(Stdio::null())
-        .output()?;
-    report.check(diff.status.success(), "git diff --check");
+        .output()
+    {
+        Ok(diff) => report.check(diff.status.success(), "git diff --check"),
+        // Name the tool: a missing git must not look like a whitespace failure.
+        Err(error) => report.errors.push(format!("git diff --check kunde inte köras: {error}")),
+    }
     let skip = ["node_modules", ".wrangler", "dist", "target", ".venv", "__pycache__", ".pytest_cache", ".git"];
     let root_has_git = root.components().any(|part| part.as_os_str() == ".git");
     for folder in ["Mio", "MioTests", "MioUITests", "MioWidgets", "server", "transcription-server", "tools", "control", "docs"] {
@@ -600,8 +665,8 @@ fn structure(root: &Path, report: &mut Report) -> Result<(), Fatal> {
     Ok(())
 }
 
-fn bash_syntax_ok(script: &str) -> bool {
-    let child = Command::new("bash")
+fn bash_syntax_ok(bash: &Path, script: &str) -> bool {
+    let child = Command::new(bash)
         .arg("-n")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
