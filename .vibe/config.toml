@@ -1,4 +1,4 @@
-# Vibe reads the same rules as Claude Code and CodeRabbit: AGENTS.md at the root is a
+# Vibe reads the same rules as Claude Code: AGENTS.md at the root is a
 # symlink to CLAUDE.md, and the skills Claude Code found in .claude/skills are loaded from
 # there instead of being copied into .vibe/skills.
 #

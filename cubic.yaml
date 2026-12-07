@@ -1,0 +1,76 @@
+# yaml-language-server: $schema=https://cubic.dev/schema/cubic-repository-config.schema.json
+# Cubic för Mio (MIO-85, 2026-12-07), i stället för CodeRabbit (MIO-21 och MIO-73, samma avsikt).
+# Cubic läser repots egna instruktioner, men reglerna upprepas här där en allmän granskare annars
+# missar dem. Filen gäller framför instrumentpanelen, men en ogiltig nyckel gör att panelens
+# inställningar används i stället, så håll dig till nycklarna som dokumenteras.
+# https://docs.cubic.dev/configure/cubic-yaml
+version: 1
+
+reviews:
+  enabled: true
+  # Signal före smak: verifieraren och testsviterna är stilgrinden, cubic är andra ögonen på
+  # beteende, integritet och reglerna i CLAUDE.md.
+  sensitivity: medium
+  # Granska varje push som kommer till en öppen PR, som CodeRabbit gjorde.
+  incremental_commits: true
+  check_drafts: false
+  # En tråd som rättelsen svarar på stängs själv. Annars väntar en auto-merge på att någon klickar
+  # "Lös upp", och det finns bara en person här.
+  resolve_threads_when_addressed: true
+  # Avstängd tills några riktiga PR:ar visat vilka cubic skulle godkänt (skuggläge i panelen).
+  # Granskningen är rådgivande; statuskontrollen och CI är grinden (MIO-85).
+  auto_approve: disabled
+
+  custom_instructions: |
+    Skriv kort och konkret på svenska. Användaren är inte utvecklare: säg vad som går fel för den
+    som använder Mio och föreslå en rättelse.
+
+    Mio är en privat SwiftUI-app för iOS som en person underhåller och installerar med SideStore,
+    en Rust-gateway och en Python-tjänst på datorn, och en GPUI-panel för samma dator. Appen når
+    datorn över Tailscale. All text användaren ser är svensk; kod och kommentarer är engelska.
+    Granska beteende, integritet och avsteg från reglerna nedan. Lämna formatering, namngivning och
+    smak åt verifieraren, som är repots grind.
+
+  custom_rules:
+    - name: Inget ljud på disk
+      description: >-
+        Inspelat ljud får bara ligga i minnet och aldrig skrivas till disk, högst 60 sekunder.
+        Transkriptet och tidsstämplarna är oföränderliga: rättelser och talarnamn är ett
+        visningslager ovanpå originalet, inte en ändring av det.
+    - name: Ingen fallback för transkriberingen
+      description: >-
+        Transkriberingen går bara till Pianissimo på datorns GPU över Tailscale. Ingen Apple-,
+        CPU- eller molnfallback får läggas till, och en ordlista som inte går att läsa får aldrig
+        stoppa transkriberingen.
+    - name: Bara granskade leverantörs- och modellpar
+      description: >-
+        Bara de par som står i server/src/model_profiles.rs får köras, och ett nytt par blir
+        valbart först efter ett godkänt prov i Mio Kontroll. Temperatur är 0 utom för de granskade
+        undantagen: då lämnas parametern bort och /v2/status säger det, utan tyst fallback.
+        Resonemangstext slängs och får aldrig loggas, sparas eller visas. Nycklar och tokens får
+        aldrig hamna i en logg eller ett felmeddelande. Ett vägrat eller misslyckat svar skickas
+        aldrig om oförändrat i en loop.
+    - name: Gränssnittet är svenskt och följer DESIGN.md
+      description: >-
+        Inbyggd navigation, semantiska färger, Dynamic Type, grafit och en blå tint (aldrig
+        violett). Lång text som transkript och anteckningar ligger på vanliga ytor, inte på glas.
+        Alla inställningar ligger i det enda inställningsarket.
+    - name: Panelens nycklar och hemligheter
+      description: >-
+        Mio Kontroll får bara skriva de nycklar som står i SettingsFile i
+        control/core/src/settings.rs. Hemligheter går via helperns stdin, aldrig som argument eller
+        i en logg.
+    - name: Ändringsloggen
+      description: >-
+        Varje ändring användaren märker får en punkt i CHANGELOG.md under "0.10.0 (pågår)": på
+        svenska, med datum, vad hen behöver göra (till exempel "Kräver ./server/install.sh") och om
+        den är provad. Ren intern städning, tester och dokumentation behöver ingen punkt.
+    - name: Status bara med underlag
+      description: >-
+        docs/STATUS.md får bara innehålla kontroller som faktiskt körts, med commit och resultat.
+        Påpeka påståenden utan sådant underlag.
+    - name: Arkivet och verifierarens meddelanden
+      description: >-
+        docs/arkiv/ ändras aldrig. Verifierarens svenska meddelanden, CI-jobbens namn och
+        workflow-namnen citeras i CI-loggar och docs/STATUS.md: föreslå aldrig att ändra befintliga
+        meddelanden eller namn, bara nya.
