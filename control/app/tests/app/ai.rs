@@ -126,7 +126,9 @@ fn open_full(cx: &mut TestAppContext, gateway: Option<GatewayStatus>, values: &[
     let (handle, shell) = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(Default::default(), size(px(900.), px(2000.))))),
+                // Tall enough that the whole panel, with the limits open, stays in view: the save
+                // button sits below every limit row, one per provider.
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(Default::default(), size(px(900.), px(2400.))))),
                 ..Default::default()
             },
             cx,

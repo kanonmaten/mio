@@ -20,13 +20,10 @@ Vid första riktiga installationen av Pianissimo på `cachyos-pc` 2026-12-06 slo
 
 | Val | Varför | Bortvalt |
 |---|---|---|
-| `Environment=TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1` i `transcription-server/systemd/mio-transcription.service` | Den väg NeMo själv pekar ut, synlig i enheten tillsammans med resten av tjänstens miljö. Provat på datorn 2026-12-06: med variabeln laddas checkpointen i samma venv (torch 2.14.0+cu130, NeMo 3.0.0) och `n_spk` blir 4; utan faller den på `UnpicklingError` | Att sätta variabeln i Python före `restore_from` (dold global sidoeffekt långt från orsaken), att monkeypatcha `torch.load` (samma sak, men osynligare), att bygga NeMo själva och att konvertera checkpointen (ingen dokumenterad konverterare) |
-| Flaggan gäller hela processen, även ASR-checkpointen | Båda filerna hämtas av `install.sh` från de Hugging Face-revisioner den pinnar, aldrig från indata, och tjänsten kör med `ProtectSystem=strict`, `NoNewPrivileges`, `PrivateTmp` och `MemorySwapMax=0` | Att bara läsa talarmodellen utan `weights_only` (kräver egna anrop genom NeMo:s lastare) |
-
-`weights_only=False` betyder att en checkpoint kan köra kod när den läses, så regeln är att bara filer som `install.sh` själv hämtat från en fastnålad revision får läsas. En enhet som saknar variabeln får talarmärkningen avstängd, inte ett fel: texten kommer ändå.
 | `weights_only_off()` i `speakers.py` sätter variabeln bara kring talarmodellens `restore_from` | Den enda inläsning som behöver den, och talarmodellen är låst till den commit `install.sh` valde: ingen uppdatering rör den. Provat på datorn 2026-12-06: med variabeln satt laddas checkpointen i samma venv (torch 2.14.0+cu130, NeMo 3.0.0) och `n_spk` blir 4; utan faller den på `UnpicklingError` | Att sätta variabeln i enheten: den gäller då hela processen, även taligenkänningens checkpoint, som nattkörningen hämtar från modellens egen gren utan granskning. En kapad revision där skulle läsas utan skydd och kunna komma åt ljud i minnet och egna ord (CodeRabbits anmärkning på #58). Att monkeypatcha `torch.load` eller bygga egen NeMo har samma problem, men osynligare |
 
 `weights_only=False` betyder att en checkpoint kan köra kod när den läses, så regeln är att bara den fastnålade talarmodellen läses så. Variabeln finns bara under den inläsningen; att den inte finns i miljön är den normala konfigurationen och inte ett fel. Går talarmodellen ändå inte att läsa skrivs en rad i journalen och märkningen stängs av, medan texten kommer fram som vanligt.
+
 ## Kvanttåligt TLS med aws-lc-rs, 2026-12-06
 
 rustls 0.23.48 markerar `ring` som föråldrad eftersom providern saknar de kvanttåliga nyckelutbytesgrupperna ([MIO-54](https://linear.app/kanonmaten/issue/MIO-54)). Gatewayen länkar nu `aws-lc-rs`.

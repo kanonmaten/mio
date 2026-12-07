@@ -50,8 +50,9 @@ impl UnitAction {
     }
 }
 
-/// The gateway's providers (`PROVIDERS` in `server/src/model_profiles.rs`).
-pub const PROVIDER_IDS: [&str; 7] = ["groq", "anthropic", "mistral", "nvidia", "openai", "openrouter", "gemini"];
+/// The gateway's providers (`PROVIDERS` in `server/src/model_profiles.rs`), in its order. The panel
+/// zips this list with `PROVIDER_SECRET_KEYS`, so the two must stay the same length and order.
+pub const PROVIDER_IDS: [&str; 8] = ["groq", "anthropic", "mistral", "nvidia", "openai", "openrouter", "gemini", "bedrock"];
 
 /// A model name the gateway could accept: what `provider_profile` checks before its catalog.
 pub fn is_model_name(model: &str) -> bool {
@@ -245,5 +246,17 @@ mod tests {
         for command in every_command() {
             assert_eq!(command.takes_stdin(), command.group() == "write" && !matches!(command, Command::RotateToken(_)));
         }
+    }
+
+    /// A new provider in the gateway must also be listed here, or the panel cannot offer it or save
+    /// its key (`PROVIDER_IDS` is zipped with `PROVIDER_SECRET_KEYS` in `control/app/src/ai.rs`).
+    #[test]
+    fn provider_ids_match_the_gateways_providers() {
+        let source = include_str!("../../../server/src/model_profiles.rs");
+        let column = |marker: &str| -> Vec<&str> {
+            source.split(marker).skip(1).filter_map(|rest| rest.split('"').next()).collect()
+        };
+        assert_eq!(PROVIDER_IDS.to_vec(), column("Provider { id: \""));
+        assert_eq!(PROVIDER_SECRET_KEYS.to_vec(), column("secret_variable: \""));
     }
 }

@@ -49,6 +49,7 @@ impl SettingsFile {
                 "MIO_TOKENS_PER_MINUTE_OPENAI",
                 "MIO_TOKENS_PER_MINUTE_OPENROUTER",
                 "MIO_TOKENS_PER_MINUTE_GEMINI",
+                "MIO_TOKENS_PER_MINUTE_BEDROCK",
                 "MIO_TOKENS_PER_DAY",
                 "MIO_REQUESTS_PER_DAY",
                 "MIO_LESSON_INTERVAL_SECONDS",

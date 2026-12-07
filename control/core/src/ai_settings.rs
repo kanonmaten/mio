@@ -389,7 +389,7 @@ pub struct Limit {
 }
 
 /// The limits the gateway reads (`server/src/config.rs`).
-pub const LIMITS: [Limit; 14] = [
+pub const LIMITS: [Limit; 15] = [
     Limit { key: "MIO_REQUESTS_PER_MINUTE", label: "Anrop per minut", help: "1–60. Stoppar en klient som skenar.", min: 1, max: 60, optional: false },
     Limit { key: "MIO_TOKENS_PER_MINUTE", label: "Token per minut (Groq)", help: "2 000–1 000 000, tomt eller 0 för ingen gräns. Groqs gratisnivå: 8 000.", min: 2_000, max: 1_000_000, optional: true },
     Limit { key: "MIO_TOKENS_PER_MINUTE_ANTHROPIC", label: "Token per minut (Anthropic)", help: "2 000–1 000 000, tomt för ingen gräns.", min: 2_000, max: 1_000_000, optional: true },
@@ -398,6 +398,7 @@ pub const LIMITS: [Limit; 14] = [
     Limit { key: "MIO_TOKENS_PER_MINUTE_OPENAI", label: "Token per minut (OpenAI)", help: "2 000–1 000 000, tomt för ingen gräns.", min: 2_000, max: 1_000_000, optional: true },
     Limit { key: "MIO_TOKENS_PER_MINUTE_OPENROUTER", label: "Token per minut (OpenRouter)", help: "2 000–1 000 000, tomt för ingen gräns.", min: 2_000, max: 1_000_000, optional: true },
     Limit { key: "MIO_TOKENS_PER_MINUTE_GEMINI", label: "Token per minut (Gemini)", help: "2 000–1 000 000, tomt för ingen gräns.", min: 2_000, max: 1_000_000, optional: true },
+    Limit { key: "MIO_TOKENS_PER_MINUTE_BEDROCK", label: "Token per minut (Bedrock)", help: "2 000–1 000 000, tomt för ingen gräns. Bedrocks kvot sätts per modell i AWS.", min: 2_000, max: 1_000_000, optional: true },
     Limit { key: "MIO_TOKENS_PER_DAY", label: "Token per dygn", help: "1–1 000 000, tomt för ingen gräns. Groqs gratisnivå: 200 000.", min: 1, max: 1_000_000, optional: true },
     Limit { key: "MIO_REQUESTS_PER_DAY", label: "Anrop per dygn", help: "1–1 000 000, tomt för ingen gräns.", min: 1, max: 1_000_000, optional: true },
     Limit { key: "MIO_LESSON_INTERVAL_SECONDS", label: "Sekunder mellan lektionsdelar", help: "60–3 600.", min: 60, max: 3_600, optional: false },
