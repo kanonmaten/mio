@@ -1,0 +1,24 @@
+control/README.md
+  h_a759e5206b5e79 27-28
+control/app/src/computer.rs
+  h_a759e5206b5e79 116
+control/core/src/atomic.rs
+  h_a759e5206b5e79 52-59
+control/core/src/platform/windows.rs
+  h_a759e5206b5e79 363-366,396,407-424,435-437
+control/core/src/updates.rs
+  h_a759e5206b5e79 48-54,131,176-183,407
+docs/DECISIONS.md
+  h_a759e5206b5e79 28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6d7388ea873a358b3ababb855310d38e3dbe13a3",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
