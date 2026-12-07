@@ -43,7 +43,7 @@ Det som fungerar: ikonen i meddelandefältet med samma meny och samma prick, att
 
 Gatewayen och Pianissimo har egna Windows-installationer sedan [#72](https://github.com/kanonmaten/mio/pull/72) (`server/install.ps1`) och [#73](https://github.com/kanonmaten/mio/pull/73) (`transcription-server/install.ps1`), men panelens rader under Uppdateringar och steg i Kom igång för dem finns fortfarande inte: de är byggda kring `install.sh` och systemd, och de körs genom rothjälparen som inte finns på Windows än. Fliken Verifiering startar samma `mio-verify verify` som på Linux. Verifierarens egen kod bygger och testas på Windows sedan #72, men hela grinden är skriven för Linux-datorn (Swift, `uv` och systemd) och går inte igenom här än, så lita inte på den fliken på Windows.
 
-Inget av det här är provat i en riktig skrivbordssession på Windows: panelen, ikonen och alla Windows-implementationerna är bara byggda, testade och Clippy-granskade.
+Inget av det här är provat i en riktig skrivbordssession på Windows: panelen, ikonen och alla Windows-implementationerna är bara byggda, testade och Clippy-granskade. Listan att gå igenom står under [Prov på datorn i Windows](#prov-på-datorn-i-windows) nedan.
 
 ## Sidorna
 
@@ -115,6 +115,20 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 ```
 
 Gränssnittstesterna kör de riktiga sidorna i ett fönster utan skärm med låtsade hjälpare, och ligger som moduler i ett enda testprogram (`app/tests/app/`), eftersom varje testprogram länkar hela GPUI. Grinden i `tools/` kör stegen `control-lint` och `control-tests`.
+
+## Prov på datorn i Windows
+
+Kör det här på Windows 11 och för in resultatet i [status](../docs/STATUS.md). Inget av det är provat:
+
+1. `./control/install.ps1` installerar och startar panelen, som hamnar i meddelandefältet. Att stänga fönstret lämnar ikonen kvar, menyn öppnar fönstret igen, och "Avsluta" stänger allt.
+2. Ikonen och fönstret ritas i en riktig skrivbordssession, i ljust och mörkt läge, och pricken följer tjänsternas läge: grå "Inte installerad" innan gatewayen och Pianissimo finns, grön när båda kör.
+3. Start vid inloggning: värdet `Mio Kontroll` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` finns efter installationen, och brytaren på Översikt lägger till och tar bort det.
+4. "Håll datorn vaken" hindrar datorn från att somna, och släpper när panelen avslutas.
+5. Uppdateringar visar rader från `winget upgrade` och "Uppdatera allt" kör dem i PowerShell, stannar vid ett fel och står kvar tills du trycker Enter.
+6. Loggar visar tjänsternas egna loggfiler i `%ProgramData%\Mio\logs`, och säger att ingen skriver dem än.
+7. Allt som går genom rothjälparen — spara inställningar, byta leverantörsnyckel, byta token, styra tjänsterna, visa parningskoden — svarar med den svenska förklaringen i stället för att hänga eller krascha. Frågan om hur panelen ska få administratörsrättigheter är [MIO-88](https://linear.app/kanonmaten/issue/MIO-88).
+8. Fliken Verifiering startar `mio-verify verify`; den går inte igenom på Windows än, och säger det i stället för att visa grönt.
+9. AI-sidan läser gatewayens modellista och visar leverantörsraderna, men Prova kan inte köras förrän 7 är löst.
 
 ## Prov på datorn
 
