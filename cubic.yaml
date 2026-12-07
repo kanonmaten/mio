@@ -17,9 +17,14 @@ reviews:
   # En tråd som rättelsen svarar på stängs själv. Annars väntar en auto-merge på att någon klickar
   # "Lös upp", och det finns bara en person här.
   resolve_threads_when_addressed: true
-  # Avstängd tills några riktiga PR:ar visat vilka cubic skulle godkänt (skuggläge i panelen).
-  # Granskningen är rådgivande; statuskontrollen och CI är grinden (MIO-85).
-  auto_approve: disabled
+  # Skuggläge: `main` kräver inget godkännande (MIO-85), så cubic samlar bara in vilka PR:ar den
+  # skulle ha godkänt utan att lämna något godkännande. `disabled` stänger av även den
+  # utvärderingen, så policyn måste vara satt för att skuggläget ska visa något.
+  # Efter några riktiga PR:ar: `auto_approve_behavior: live` och kravet på ett godkännande
+  # tillbaka, då med `auto_approve: custom` och en uteslutningslista för de känsliga sökvägarna
+  # i stället för `low_risk_only`, som är cubics bedömning och inte vår.
+  auto_approve: low_risk_only
+  auto_approve_behavior: shadow
 
   custom_instructions: |
     Skriv kort och konkret på svenska. Användaren är inte utvecklare: säg vad som går fel för den
