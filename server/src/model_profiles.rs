@@ -353,6 +353,26 @@ pub fn pair_reasoning(provider: &str, model: &str) -> Option<Reasoning> {
         .find(|entry| entry.provider == provider && entry.model == model).map(|entry| entry.reasoning)
 }
 
+/// Candidates reviewed for fewer tasks than the default. A pair not listed here may serve all three
+/// tasks, or lessons alone when it always reasons; Ministral 3 on Bedrock is reviewed for questions
+/// and everyday text only, so the trial and the gateway must refuse it for lessons (MIO-76).
+pub const CANDIDATE_TASKS: [(&str, &str, &[&str]); 2] = [
+    ("bedrock", "mistral.ministral-3-14b-instruct", &["ask", "everyday"]),
+    ("bedrock", "mistral.ministral-3-8b-instruct", &["ask", "everyday"]),
+];
+
+/// The tasks a pair is reviewed for, in the order the trial sends them.
+pub fn pair_tasks(provider: &str, model: &str) -> Vec<&'static str> {
+    if let Some((_, _, tasks)) = CANDIDATE_TASKS.iter().find(|(known, known_model, _)| *known == provider && *known_model == model) {
+        return tasks.to_vec();
+    }
+    if pair_reasoning(provider, model).is_some_and(|reasoning| reasoning.reasons()) {
+        vec![REASONING_TASK]
+    } else {
+        crate::task_profiles::TASK_IDS.to_vec()
+    }
+}
+
 fn reviewed_model(provider: &str, model: &str) -> Option<&'static Reviewed> {
     REVIEWED_MODELS.iter().find(|reviewed| reviewed.provider == provider && reviewed.model == model)
 }

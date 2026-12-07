@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::config::{is_gateway_token, load_config, looks_like_provider_key};
 use crate::generation::{Transport, trial_call};
 use crate::tasks::Mode;
-use crate::model_profiles::{CANDIDATE_MODELS, PROVIDERS, REASONING_TASK, REVIEWED_MODELS, Reviewed, price, provider, reasoning_levels};
+use crate::model_profiles::{CANDIDATE_MODELS, PROVIDERS, REVIEWED_MODELS, Reviewed, price, provider, reasoning_levels};
 use crate::task_profiles::{TASK_IDS, resolve_task_profile, task_configuration_identifiers};
 
 /// The value of `NAME=value` on its own line, when it has the shape of a Mio token. A file
@@ -196,7 +196,9 @@ pub fn reviewed_models() -> String {
             "reasoning": reviewed.reasoning.level(),
             // The levels the panel offers for lessons (MIO-44); empty when reasoning is off.
             "reasoningLevels": reasoning_levels(reviewed.provider, reviewed.model),
-            "tasks": if reviewed.reasoning.reasons() { vec![REASONING_TASK] } else { TASK_IDS.to_vec() },
+            // The tasks the pair is reviewed for (MIO-76): all three, lessons alone for a pair
+            // that always reasons, or an explicit list such as the Bedrock Ministral pairs.
+            "tasks": crate::model_profiles::pair_tasks(reviewed.provider, reviewed.model),
             // USD per million tokens from the reviewed table, or null (Groq's free tier, Haiku).
             "prices": price(reviewed.provider, reviewed.model).map(|price| json!({ "inputPerMillion": price.input,
                 "cachedInputPerMillion": price.cached_input, "outputPerMillion": price.output, "asOf": price.as_of })),
@@ -248,8 +250,9 @@ pub fn trial(text: &str, provider_id: &str, model: &str, transport: &dyn Transpo
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| "Kunde inte starta.".to_owned())?;
     let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64);
     let mut passed = true;
+    let reviewed_tasks = crate::model_profiles::pair_tasks(provider_id, model);
     let tasks: Vec<Value> = trial_payloads().into_iter()
-        .filter(|(task, _, _)| !profile.reasoning.reasons() || *task == REASONING_TASK).map(|(task, mode, payload)| {
+        .filter(|(task, _, _)| reviewed_tasks.contains(task)).map(|(task, mode, payload)| {
         let started = std::time::Instant::now();
         let chosen = config.max_output_tokens.get(task).copied();
         let outcome = runtime.block_on(trial_call(profile.clone(), &key, mode, &payload, transport, &now, config.minute_budget(provider_id), chosen));
