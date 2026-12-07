@@ -364,7 +364,11 @@ fn trial_model(system: &System, provider: &str, model: &str) -> Answer {
             candidates.iter().any(|entry| entry["provider"] == provider && entry["model"] == model)
         });
         if candidate {
-            let mut env = EnvFile::parse(&contents);
+            // `prova` takes time, and the file may change while it runs: a key replaced in Mio
+            // Kontroll during the trial must not be overwritten by the snapshot the trial started
+            // from. The approval is therefore merged into what the file holds now (MIO-75).
+            let current = std::fs::read(&path).map_err(|_| not_installed(SettingsFile::Gateway).to_owned())?;
+            let mut env = EnvFile::parse(&current);
             let entry = format!("{provider}={model}");
             let mut approved: Vec<String> = env.get("MIO_APPROVED_CANDIDATES").unwrap_or_default()
                 .split(',').map(str::trim).filter(|item| !item.is_empty()).map(str::to_owned).collect();

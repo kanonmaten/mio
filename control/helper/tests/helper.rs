@@ -23,6 +23,8 @@ struct FakePrograms {
     calls: RefCell<Vec<Call>>,
     /// What `mio-gateway kontrollera-konfiguration` answers: (success, stdout, stderr).
     gateway_check: RefCell<Option<(bool, &'static str, &'static str)>>,
+    /// A file written while `prova` runs, the way an operator's save in Mio Kontroll would.
+    during_trial: RefCell<Option<(std::path::PathBuf, String)>>,
     serve_status: &'static str,
 }
 
@@ -37,7 +39,12 @@ impl Runner for FakePrograms {
             }
             (GATEWAY, ["tailscale-host"]) => ok("dator.tail1234.ts.net"),
             (GATEWAY, ["prova", _, "fails"]) => Ok(Output { success: false, stdout: b"{\"passed\":false}".to_vec(), stderr: b"FEL: Provet godk\xc3\xa4ndes inte.".to_vec() }),
-            (GATEWAY, ["prova", provider, model]) => ok(&format!("{{\"provider\":\"{provider}\",\"model\":\"{model}\",\"passed\":true}}")),
+            (GATEWAY, ["prova", provider, model]) => {
+                if let Some((path, contents)) = self.during_trial.borrow_mut().take() {
+                    std::fs::write(path, contents).unwrap();
+                }
+                ok(&format!("{{\"provider\":\"{provider}\",\"model\":\"{model}\",\"passed\":true}}"))
+            }
             (GATEWAY, ["granskade-modeller"]) => ok("{\"models\":[{\"provider\":\"groq\",\"model\":\"qwen/qwen3.8-27b\"}],\"candidates\":[{\"provider\":\"mistral\",\"model\":\"mistral-small-2603\"}]}"),
             (GATEWAY, ["pairing-payload", host]) => ok(&format!("{{\"mio\":1,\"host\":\"{host}\"}}")),
             (TAILSCALE, ["status", "--json"]) => ok("{\"Self\":{\"DNSName\":\"dator.tail1234.ts.net.\"}}"),
@@ -285,4 +292,18 @@ fn a_passed_trial_approves_a_candidate_and_nothing_else() {
     assert_eq!(fixture.file(SettingsFile::Gateway.path()), format!("{GATEWAY_ENV}MIO_APPROVED_CANDIDATES=mistral=mistral-small-2603\n"));
     // The panel can never write the approval list as a plain setting.
     assert!(fixture.run(Command::WriteSettings(SettingsFile::Gateway), br#"{"set":{"MIO_APPROVED_CANDIDATES":"nvidia=qwen/qwen3.8-27b"}}"#).is_err());
+}
+
+#[test]
+fn a_key_replaced_during_a_trial_is_not_written_back() {
+    let fixture = Fixture::new();
+    let path = fixture.root.path().join(SettingsFile::Gateway.path());
+    // While `prova` runs, the key is replaced, as a save in Mio Kontroll would replace it.
+    let replaced = GATEWAY_ENV.replace(KEY, "gsk_replaced0123456789abcdefghij");
+    *fixture.programs.during_trial.borrow_mut() = Some((path, replaced));
+    fixture.run(Command::TrialModel { provider: "mistral", model: "mistral-small-2603".to_owned() }, b"").unwrap();
+    let written = fixture.file(SettingsFile::Gateway.path());
+    assert!(written.contains("gsk_replaced0123456789abcdefghij"), "{written}");
+    assert!(!written.contains(KEY), "{written}");
+    assert!(written.ends_with("MIO_APPROVED_CANDIDATES=mistral=mistral-small-2603\n"), "{written}");
 }
