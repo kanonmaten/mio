@@ -8,7 +8,7 @@ use regex::Regex;
 
 use crate::cli::{Parsed, Spec};
 use crate::swift_core::{SOURCES, portable_capture_source, portable_cloud_source};
-use crate::util::{exit_code, python_strip, resolve, root, swift_executable_name, which};
+use crate::util::{exit_code, null_device, python_strip, resolve, root, swift_executable_name, which};
 
 static RELEVANT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -115,8 +115,8 @@ fn diagnose(native: bool, log: Option<PathBuf>) -> Result<u8, String> {
             ]);
     } else {
         let swiftc = which(&swift_executable_name());
-        let Some(swiftc) = swiftc.filter(|_| cfg!(target_os = "linux")) else {
-            println!("UNAVAILABLE: portable concurrency requires Linux and Swift; use --native on macOS.");
+        let Some(swiftc) = swiftc.filter(|_| cfg!(any(target_os = "linux", target_os = "windows"))) else {
+            println!("UNAVAILABLE: portable concurrency needs Swift on Linux or Windows; use --native on macOS. No portable check ran.");
             return Ok(2);
         };
         let cloud = build.path().join("MioCloudPortable.swift");
@@ -130,7 +130,9 @@ fn diagnose(native: bool, log: Option<PathBuf>) -> Result<u8, String> {
             .args(["-swift-version", "5", "-strict-concurrency=complete", "-warn-concurrency"])
             .args(["-enable-upcoming-feature", "InferSendableFromCaptures", "-module-cache-path"])
             .arg(build.path().join("module-cache"))
-            .args(["-wmo", "-emit-sil", "-o", "/dev/null", "-module-name", "Mio"])
+            .args(["-wmo", "-emit-sil", "-o"])
+            .arg(null_device())
+            .args(["-module-name", "Mio"])
             .args(SOURCES.iter().map(|path| root.join(path)))
             .arg(&cloud);
     }

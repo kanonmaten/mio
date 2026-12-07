@@ -5,6 +5,33 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// What an executable is called here: `core-tests` on Unix, `core-tests.exe` on Windows.
+pub const EXE_SUFFIX: &str = if cfg!(windows) { ".exe" } else { "" };
+
+/// The Swift shared library the portable harness links against.
+pub fn shared_library(stem: &str) -> String {
+    if cfg!(windows) { format!("{stem}.dll") } else { format!("lib{stem}.so") }
+}
+
+/// Where a command can send output nobody reads: `/dev/null` on Unix, `NUL` on Windows.
+pub fn null_device() -> &'static str {
+    if cfg!(windows) { "NUL" } else { "/dev/null" }
+}
+
+/// The variable a loader searches for shared libraries: `LD_LIBRARY_PATH` on Unix, `PATH` on
+/// Windows, which has no separate variable for it.
+pub fn library_path_variable() -> &'static str {
+    if cfg!(windows) { "PATH" } else { "LD_LIBRARY_PATH" }
+}
+
+/// `directories` ahead of the current value of the loader variable, in the platform's separator.
+pub fn library_path(directories: &[PathBuf]) -> Result<std::ffi::OsString, String> {
+    let existing = std::env::var_os(library_path_variable()).unwrap_or_default();
+    let mut parts: Vec<PathBuf> = directories.to_vec();
+    parts.extend(std::env::split_paths(&existing));
+    std::env::join_paths(parts).map_err(|error| error.to_string())
+}
+
 /// The repository root: the parent of this crate's directory.
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -18,14 +45,14 @@ pub fn swift_executable_name() -> String {
     std::env::var("SWIFT_EXECUTABLE").unwrap_or_else(|_| "swiftc".to_owned())
 }
 
-/// `shutil.which`: a name with a slash is checked as a path, otherwise `PATH` is searched. Windows
-/// names its programs with an extension (`cargo.exe`), so there `name` is also tried with each
-/// extension in `PATHEXT`, the way a shell resolves it.
+/// `shutil.which`: a name with a separator is checked as a path, otherwise `PATH` is searched.
+/// Windows names its programs with an extension (`cargo.exe`), so there `name` is also tried with
+/// each extension in `PATHEXT`, the way a shell resolves it.
 pub fn which(name: &str) -> Option<PathBuf> {
     if name.is_empty() {
         return None;
     }
-    if name.contains('/') {
+    if is_path_name(name) {
         let path = Path::new(name);
         return is_executable(path).then(|| path.to_path_buf());
     }
@@ -35,6 +62,12 @@ pub fn which(name: &str) -> Option<PathBuf> {
         .find_map(|candidate| {
             std::env::split_paths(&paths).map(|directory| directory.join(candidate)).find(|path| is_executable(path))
         })
+}
+
+/// A name the shell would look up as a path: either separator counts on Windows, so a full
+/// `C:\…\swiftc.exe` from `SWIFT_EXECUTABLE` is taken as given.
+fn is_path_name(name: &str) -> bool {
+    name.contains('/') || (cfg!(windows) && name.contains('\\'))
 }
 
 /// The names to look for: the one given, and on Windows the same with `PATHEXT`'s extensions.
@@ -68,6 +101,33 @@ fn is_executable(path: &Path) -> bool {
         let extension = path.extension().and_then(OsStr::to_str).map(str::to_ascii_lowercase);
         matches!(extension.as_deref(), Some("exe" | "com" | "cmd" | "bat"))
     }
+}
+
+/// `bash`, which the workflow lint pipes every `run:` script into.
+///
+/// Git for Windows installs it outside `PATH` when only Git's `cmd` directory is on it, so the
+/// usual install locations are tried before giving up.
+pub fn bash() -> Option<PathBuf> {
+    if let Some(found) = which("bash") {
+        return Some(found);
+    }
+    if !cfg!(windows) {
+        return None;
+    }
+    let program_files = ["ProgramFiles", "ProgramW6432"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|root| PathBuf::from(root).join("Git"));
+    let local = std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("Programs").join("Git"));
+    for installed in program_files.chain(local) {
+        for relative in ["bin/bash.exe", "usr/bin/bash.exe"] {
+            let candidate = installed.join(relative);
+            if is_executable(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 /// Python's `str.splitlines()`: it also breaks on \v, \f, \x1c–\x1e, U+0085, U+2028 and U+2029,
@@ -204,11 +264,22 @@ pub fn resolve(path: &Path) -> PathBuf {
         std::env::current_dir().unwrap_or_default().join(path)
     };
     if let Ok(resolved) = absolute.canonicalize() {
-        return resolved;
+        return without_verbatim_prefix(resolved);
     }
     match (absolute.parent(), absolute.file_name()) {
         (Some(parent), Some(name)) => resolve(parent).join(name),
         _ => absolute,
+    }
+}
+
+/// `canonicalize` returns `\\?\C:\…` paths on Windows; they are correct but unreadable in a log.
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    if !cfg!(windows) {
+        return path;
+    }
+    match path.to_string_lossy().strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
     }
 }
 
@@ -238,5 +309,23 @@ mod tests {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(20_774), (2026, 11, 17));
         assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+    }
+
+    #[test]
+    fn a_path_with_separators_is_looked_up_directly() {
+        // The binary running these tests is executable by definition on both hosts.
+        let me = std::env::current_exe().expect("test binary exists");
+        assert_eq!(which(&me.to_string_lossy()), Some(me));
+        assert_eq!(which("mio-verify-no-such-tool-6f3c"), None);
+        assert_eq!(which(""), None);
+    }
+
+    #[test]
+    fn executables_and_libraries_are_named_for_the_platform() {
+        assert_eq!(EXE_SUFFIX, if cfg!(windows) { ".exe" } else { "" });
+        assert_eq!(shared_library("Mio"), if cfg!(windows) { "Mio.dll" } else { "libMio.so" });
+        assert_eq!(library_path_variable(), if cfg!(windows) { "PATH" } else { "LD_LIBRARY_PATH" });
+        assert_eq!(null_device(), if cfg!(windows) { "NUL" } else { "/dev/null" });
+        assert!(!library_path(&[PathBuf::from("/tmp/mio")]).expect("joined").is_empty());
     }
 }
