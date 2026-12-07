@@ -104,7 +104,10 @@ def test_a_word_is_appended_once_and_reloaded_before_the_next_transcription(phon
     with open(phone.phone_path, encoding="utf-8") as handle:
         text = handle.read()
     assert text == f"{WORD}\n"
-    assert stat.S_IMODE(os.stat(phone.phone_path).st_mode) == 0o600
+    # NTFS has no 0600 bit; on Windows install.ps1 protects the file with an ACL instead, which
+    # this test cannot see from Python.
+    if os.name != "nt":
+        assert stat.S_IMODE(os.stat(phone.phone_path).st_mode) == 0o600
     assert "Åsa" not in caplog.text and "Lindqvist" not in caplog.text
     assert read_merged(phone.path, phone.phone_path) == ["Klang AI", WORD]
 

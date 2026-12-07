@@ -4,7 +4,7 @@ Mio skickar korta ljuddelar från iPhone till din egen dator, där **Pianissimo*
 
 Du behöver:
 
-- CachyOS (eller Arch) med en NVIDIA-GPU med minst ~5 GB ledigt grafikminne, uppskattningsvis ~1 GB till med talarmärkning (ej uppmätt). Provat på RTX 4060 Ti 8 GB.
+- CachyOS (eller Arch) eller Windows 11, med en NVIDIA-GPU med minst ~5 GB ledigt grafikminne, uppskattningsvis ~1 GB till med talarmärkning (ej uppmätt). Provat på RTX 4060 Ti 8 GB.
 - Ungefär 16 GB ledigt diskutrymme (Python/CUDA-paket + modellen ~2,5 GB + talarmodellen ~0,5 GB).
 - Ett Tailscale-konto (gratis), samma på datorn och telefonen.
 
@@ -37,6 +37,22 @@ Skriptet frågar efter ditt lösenord för `sudo` och gör sedan allt detta. Fö
 7. Kopplar tjänsten till Tailscale om Tailscale redan är inloggat.
 
 Tjänsten startar automatiskt vid boot och startas om om den kraschar. Den lyssnar bara på `127.0.0.1:8765`.
+
+### Windows
+
+`install.ps1` är Windows-tvillingen till `install.sh`. Kör den i din egen terminal från den här katalogen:
+
+```powershell
+.\install.ps1
+```
+
+Den installerar Python 3.12 med `uv` och de låsta paketen, hämtar sedan CUDA-bygget av torch från `download.pytorch.org` — låsfilens `win_amd64`-hjul är CPU-only, så versionen läses ur låsfilen medan hjulen kommer från `cu132` — skapar `%ProgramData%\Mio\transcription.conf` med en ny token, hämtar modellerna och registrerar en schemalagd aktivitet som startar tjänsten vid inloggning och startar om den var tionde sekund när den faller. Ordlistorna hamnar i `%ProgramData%\Mio\vocabulary.txt` och `%ProgramData%\Mio\state\vocabulary-phone.txt`.
+
+Tre skillnader mot Linux:
+
+- **Inget tjänstekonto och ingen sandlåda.** Tjänsten kör som du, vid inloggning, och `%ProgramData%\Mio` skyddas med ACL i stället för `0700` och `ProtectSystem`. Det är svagare isolering. En riktig Windows-tjänst kräver en SCM-medveten värd (WinSW eller NSSM) och administratörsrättigheter, och det är inte gjort.
+- **CUDA-hjulet måste matcha drivrutinen.** `-CudaIndex cu132` är provat med driver 621.47 och torch 2.15.0. Uppdateras drivrutinen kan indexet behöva bytas.
+- **Ingen nattlig modelluppdatering än.** `mio-pianissimo-update.timer` har ingen Windows-motsvarighet, eftersom `update-model.sh` är bash. Det står kvar i [MIO-83](https://linear.app/kanonmaten/issue/MIO-83).
 
 ## 2. Tailscale
 

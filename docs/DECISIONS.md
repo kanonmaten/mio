@@ -2,6 +2,20 @@
 
 Aktuella beslut står först. Daterade avsnitt bevarar beslutens historia; ett senare uttryckligt beslut ersätter ett äldre där de skiljer sig. [Ändringsloggen](../CHANGELOG.md) beskriver källändringar; [status](STATUS.md) beskriver faktiskt utförda kontroller.
 
+## Pianissimo på Windows, 2026-12-07
+
+[MIO-83](https://linear.app/kanonmaten/issue/MIO-83).
+
+| Val | Varför | Bortvalt |
+|---|---|---|
+| Windows får `install.ps1` och `run-service.ps1` bredvid `install.sh`, inte i stället för den | Linux var miljön gatewayen och Pianissimo kördes i och CI verifierar den fortfarande. Bash-skripten står kvar som referens för vad en installation gör, och de två läses sida vid sida | Skriva om `install.sh` så att den klarar båda (ett skript som gissar operativsystem, och en CI som inte längre provar det som faktiskt körs) |
+| Tjänsten går som användaren vid inloggning, inte som tjänstekonto | Utan administratörsrättigheter finns ingen SCM-medveten värd att installera och inget tjänstekonto att skapa. En schemalagd aktivitet med omstart var tionde sekund ger samma beteende som `Restart=on-failure`, vilket är vad appen räknar med när den avslutar sig själv med kod 1 | WinSW eller NSSM som riktig tjänst (kräver admin, alltså användarens egen terminal); att inte stödja Windows (då står telefonen utan transkribering) |
+| ACL i stället för `0600` och `ProtectSystem` | NTFS har ingen rättighetsbit. `icacls /inheritance:r` ger filen till användaren och SYSTEM och ingen annan. `os.open(..., 0o600)` ignoreras tyst på NTFS, så provet som krävde `0o600` hoppar över på Windows och skyddet sätts där det kan sättas | Att låtsas om skyddet: att lämna kvar provet (det faller alltid på Windows) eller att tiga om att isoleringen är svagare |
+| Torch hämtas från `cu132` efter den låsta synken, och versionen läses ur miljön | Låsfilens `win_amd64`-hjul för torch är CPU-only, så CUDA finns bara på `download.pytorch.org`. Att läsa versionen ur miljön i stället för att skriva in den håller låsfilen som sanning om vilken version som gäller | Att lägga ett `[tool.uv.sources]`-index i `pyproject.toml` (rör låsfilen och därmed hela CI-kedjan, för en plattform); att skriva in versionen i skriptet (driver isär från låsfilen) |
+| Ordlistorna flyttar till `%ProgramData%\Mio` på Windows | `os.name == "nt"` väljer standardvägarna i `vocabulary.py`, så `MIO_VOCABULARY_FILE` behöver inte sättas för att tjänsten ska hitta dem | Att kräva att installationen sätter båda variablerna (en tyst fälla när de saknas: tjänsten läser då inga egna ord alls) |
+
+Den nattliga modelluppdateringen har ingen Windows-motsvarighet än. `update-model.sh` är bash och rullar tillbaka modellen när den nya inte laddar, och den logiken ska skrivas om och provas, inte gissas. Det står kvar i MIO-83 tillsammans med frågan om en riktig Windows-tjänst.
+
 ## Cubic granskar i stället för CodeRabbit, 2026-12-07
 
 Användarens beslut 2026-12-07 ([MIO-85](https://linear.app/kanonmaten/issue/MIO-85)).
