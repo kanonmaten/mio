@@ -6,7 +6,7 @@ dependencies = ["fastapi==0.165.2", "numpy==2.5.5", "uvicorn==0.55.0"]
 
 [project.optional-dependencies]
 inference = ["nemo_toolkit[asr]==3.0.0", "huggingface-hub==2.6.0"]
-test = ["httpx2==2.13.1", "pytest==9.2.0", "pyyaml==6.0.4"]
+test = ["httpx2==2.16.2", "pytest==9.2.0", "pyyaml==6.0.4"]
 
 [tool.uv]
 # NeMo 3.0.0 caps hydra-core at 1.3.2 and Lightning 2.4.0 caps fsspec below 2026, both
