@@ -15,6 +15,12 @@ log = logging.getLogger("mio_transcription")
 
 DEFAULT_FILE = "/etc/mio-transcription-vocabulary.txt"
 DEFAULT_PHONE_FILE = "/var/lib/mio-transcription/vocabulary-phone.txt"
+if os.name == "nt":
+    # Windows has neither /etc nor /var/lib. install.ps1 puts both lists under %ProgramData%\Mio
+    # and protects them with an ACL, since NTFS has no 0600 bit to set.
+    _program_data = os.environ.get("ProgramData", r"C:\ProgramData")
+    DEFAULT_FILE = os.path.join(_program_data, "Mio", "vocabulary.txt")
+    DEFAULT_PHONE_FILE = os.path.join(_program_data, "Mio", "state", "vocabulary-phone.txt")
 MAX_PHRASE_BYTES = 100
 
 

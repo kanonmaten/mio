@@ -5,7 +5,7 @@ import time
 from typing import Protocol
 
 from .core import normalize_words, parse_vocabulary
-from .vocabulary import DEFAULT_PHONE_FILE, read_merged
+from .vocabulary import DEFAULT_FILE, DEFAULT_PHONE_FILE, read_merged
 
 log = logging.getLogger("mio_transcription")
 
@@ -73,7 +73,7 @@ class Pianissimo:
         self.ready = False
         # The user's own names and terms (see README "Egna ord"). Strength 1.0 gave the best
         # trade-off in KlangAI's measurements: more names right, other text almost unchanged.
-        self.vocabulary_path = os.getenv("MIO_VOCABULARY_FILE", "/etc/mio-transcription-vocabulary.txt")
+        self.vocabulary_path = os.getenv("MIO_VOCABULARY_FILE", DEFAULT_FILE)
         # Words she adds from the phone (POST /v1/vocabulary), read after the /etc list.
         self.phone_vocabulary_path = os.getenv("MIO_PHONE_VOCABULARY_FILE", "").strip() or DEFAULT_PHONE_FILE
         self.reload_requested = False
