@@ -155,13 +155,18 @@ fn json_bytes(value: &Value) -> Vec<u8> {
     bytes
 }
 
-/// A provider key as pasted: one line of printable ASCII without spaces.
+/// A provider key as pasted: one line of printable ASCII without spaces. The length bound is the
+/// one the gateway's env file stores (`MAX_VALUE_BYTES`), so a key a provider hands out can be
+/// saved; Bedrock's short-lived bearer keys run to a few thousand bytes (MIO-69).
 fn provider_key(input: &[u8]) -> Result<String, String> {
     let text = std::str::from_utf8(input).map_err(|_| "Nyckeln måste vara text.".to_owned())?;
     let key = text.strip_suffix('\n').unwrap_or(text);
     let key = key.strip_suffix('\r').unwrap_or(key).trim();
-    if key.is_empty() || key.len() > 512 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+    if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err("Nyckeln ser inte ut som en API-nyckel (en rad utan mellanslag).".to_owned());
+    }
+    if key.len() > mio_control_core::env_file::MAX_VALUE_BYTES {
+        return Err("Nyckeln är för lång för att sparas i gatewayens fil.".to_owned());
     }
     Ok(key.to_owned())
 }

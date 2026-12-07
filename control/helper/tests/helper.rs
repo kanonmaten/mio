@@ -191,6 +191,19 @@ fn a_new_provider_key_replaces_only_its_line_and_is_never_printed() {
 }
 
 #[test]
+fn a_long_bedrock_key_is_saved_and_one_over_the_storage_bound_is_refused() {
+    let fixture = Fixture::new();
+    // A short-lived Bedrock API key is a bearer token of a few thousand bytes.
+    let long = format!("bedrock-{}", "a".repeat(3_000));
+    fixture.run(Command::WriteSecret("BEDROCK_API_KEY"), format!("{long}\n").as_bytes()).unwrap();
+    assert!(fixture.file(SettingsFile::Gateway.path()).contains(&long));
+    let bound = mio_control_core::env_file::MAX_VALUE_BYTES;
+    let huge = format!("bedrock-{}", "a".repeat(bound));
+    assert!(huge.len() > bound);
+    assert!(fixture.run(Command::WriteSecret("BEDROCK_API_KEY"), format!("{huge}\n").as_bytes()).is_err());
+}
+
+#[test]
 fn a_rotated_token_has_the_services_shape() {
     let fixture = Fixture::new();
     fixture.run(Command::RotateToken(SettingsFile::Transcription), b"").unwrap();
