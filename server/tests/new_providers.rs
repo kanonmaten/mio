@@ -401,3 +401,35 @@ fn bedrock_answers_refusals_cut_offs_and_errors() {
     assert_eq!(category(560), "provider_infrastructure");
     assert_eq!(normalize_provider_error(429, Some(&error()), Some("12"), 0).retry_after, Some(12));
 }
+
+#[test]
+fn bedrock_ministral_is_reviewed_for_ask_and_everyday_only() {
+    use common::{Link, Provider, Upstream};
+    use mio_gateway::model_profiles::pair_tasks;
+    use mio_gateway::tools::{reviewed_models, trial};
+    // The catalog the panel reads says which tasks each pair may serve (MIO-76).
+    let catalog: Value = serde_json::from_str(&reviewed_models()).unwrap();
+    let tasks = |provider: &str, model: &str| -> Vec<String> {
+        catalog["candidates"].as_array().unwrap().iter()
+            .find(|entry| entry["provider"] == provider && entry["model"] == model)
+            .unwrap_or_else(|| panic!("{provider} {model} saknas"))["tasks"].as_array().unwrap()
+            .iter().map(|task| task.as_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!(tasks("bedrock", "mistral.ministral-3-14b-instruct"), ["ask", "everyday"]);
+    assert_eq!(tasks("bedrock", "openai.gpt-oss-20b-1:0"), ["lesson"]);
+    assert_eq!(pair_tasks("mistral", "mistral-small-2603").len(), 3);
+    // The trial sends exactly the reviewed tasks: two calls, no synthetic lesson.
+    let env_file = format!("BEDROCK_API_KEY=fixture-bedrock\nMIO_GATEWAY_TOKEN={TOKEN}\n");
+    let provider = Provider::new(|index, _| Upstream::completion(&trial_answers(index)));
+    let answer: Value = serde_json::from_str(
+        &trial(&env_file, "bedrock", "mistral.ministral-3-14b-instruct", &Link(provider.clone())).unwrap()).unwrap();
+    let sent: Vec<&str> = answer["tasks"].as_array().unwrap().iter().map(|task| task["task"].as_str().unwrap()).collect();
+    assert_eq!(sent, ["ask", "everyday"]);
+    assert_eq!(provider.count(), 2);
+    // A lesson on the pair is refused instead of being sent to Bedrock.
+    let config = load_config(&env(&[("MIO_AI_PROVIDER", "bedrock"), ("MIO_AI_MODEL", "mistral.ministral-3-14b-instruct"),
+        ("BEDROCK_API_KEY", "fixture-bedrock"), ("MIO_GATEWAY_TOKEN", TOKEN),
+        ("MIO_APPROVED_CANDIDATES", "bedrock=mistral.ministral-3-14b-instruct")])).unwrap();
+    assert_eq!(resolve_task_profile(&config, "lesson").configuration_error, Some("provider_model_incompatible"));
+    assert!(resolve_task_profile(&config, "ask").configured);
+}

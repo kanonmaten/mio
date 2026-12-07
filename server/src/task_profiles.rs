@@ -113,6 +113,11 @@ pub fn resolve_task_profile(config: &Config, task: &str) -> Resolved {
         }
         Ok(_) => {}
     }
+    // A candidate reviewed for some of the tasks only may not run the others (MIO-76); a pair
+    // without an explicit list may serve all three, or lessons alone when it always reasons.
+    if !crate::model_profiles::pair_tasks(&selected.provider, &selected.model).contains(&task) {
+        return Resolved::failed("provider_model_incompatible");
+    }
     let key = &selected.api_key;
     if is_blank(key) || key.contains(['\r', '\n']) || *key == config.gateway_token {
         return Resolved::failed("provider_secret_missing");
