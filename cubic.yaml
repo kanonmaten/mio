@@ -11,8 +11,13 @@ reviews:
   # Signal före smak: verifieraren och testsviterna är stilgrinden, cubic är andra ögonen på
   # beteende, integritet och reglerna i CLAUDE.md.
   sensitivity: medium
-  # Granska varje push som kommer till en öppen PR, som CodeRabbit gjorde.
-  incremental_commits: true
+  # En offentlig depå granskar ur en gemensam fair-use-pott mätt i granskade rader, och raderna
+  # räknas om vid varje hel granskning (MIO-86). Med `true` granskades hela diffen om vid varje
+  # push, och tre stora PR:ar som pushades flera gånger tog slut på potten: kontrollen stod
+  # `in_progress` i över en timme på fyra PR:ar samtidigt.
+  # Nu granskas PR:en när den lämnar utkast, och en senare push begärs med
+  # `@cubic-dev-ai incremental review`, som bara räknar de nya raderna.
+  incremental_commits: false
   check_drafts: false
   # En tråd som rättelsen svarar på stängs själv. Annars väntar en auto-merge på att någon klickar
   # "Lös upp", och det finns bara en person här.
