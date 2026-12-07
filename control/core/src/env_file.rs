@@ -11,9 +11,13 @@ pub fn is_valid_key(key: &str) -> bool {
         && characters.all(|character| character.is_ascii_uppercase() || character.is_ascii_digit() || character == '_')
 }
 
+/// Longest value the gateway's env file stores on one line. A short-lived Bedrock API key is a
+/// bearer token that can run to a few thousand bytes, so the bound is generous (MIO-69).
+pub const MAX_VALUE_BYTES: usize = 8192;
+
 /// A value that fits on one unquoted line and reads back unchanged.
 pub fn is_valid_value(value: &str) -> bool {
-    value.len() <= 4096
+    value.len() <= MAX_VALUE_BYTES
         && !value.chars().any(|character| character.is_control())
         && value.trim() == value
         && !(value.len() >= 2 && ['"', '\''].iter().any(|quote| value.starts_with(*quote) && value.ends_with(*quote)))

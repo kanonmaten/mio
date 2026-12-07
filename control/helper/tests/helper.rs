@@ -184,13 +184,15 @@ fn a_new_provider_key_replaces_only_its_line_and_is_never_printed() {
 }
 
 #[test]
-fn a_long_bedrock_key_is_saved_and_an_absurd_one_is_refused() {
+fn a_long_bedrock_key_is_saved_and_one_over_the_storage_bound_is_refused() {
     let fixture = Fixture::new();
-    // A short-lived Bedrock API key is a bearer token longer than the old 512-byte bound.
-    let long = format!("bedrock-{}", "a".repeat(700));
+    // A short-lived Bedrock API key is a bearer token of a few thousand bytes.
+    let long = format!("bedrock-{}", "a".repeat(3_000));
     fixture.run(Command::WriteSecret("BEDROCK_API_KEY"), format!("{long}\n").as_bytes()).unwrap();
     assert!(fixture.file(SettingsFile::Gateway.path()).contains(&long));
-    let huge = format!("bedrock-{}", "a".repeat(2_041));
+    let bound = mio_control_core::env_file::MAX_VALUE_BYTES;
+    let huge = format!("bedrock-{}", "a".repeat(bound));
+    assert!(huge.len() > bound);
     assert!(fixture.run(Command::WriteSecret("BEDROCK_API_KEY"), format!("{huge}\n").as_bytes()).is_err());
 }
 
