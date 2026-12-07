@@ -242,8 +242,9 @@ impl Server {
     /// Like `request`, but `None` when the connection ended without an answer. A server that
     /// refuses an upload before reading its body leaves the rest of the body unread, and Windows
     /// resets such a connection instead of closing it: the client's stack aborts the request
-    /// (`WSAECONNABORTED` 10053 here) and drops whatever the kernel still held unread. Unix closes
-    /// with FIN and the answer arrives.
+    /// (`WSAECONNABORTED` 10053 here), and the reset can discard an answer the kernel still holds.
+    /// Unix closes with FIN and the answer arrives. A caller that runs on Windows has to accept
+    /// both outcomes.
     pub async fn try_request(&self, method: &str, path: &str, headers: &[(&str, String)], body: Option<&[u8]>) -> Option<Reply> {
         self.reply_or_reset(method, path, headers, body).await.and_then(|raw| parse(&raw))
     }

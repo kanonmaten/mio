@@ -244,14 +244,17 @@ async fn an_export_just_under_the_limit_is_stored_and_one_over_is_refused() {
     body.insert(prefix.len(), b'a');
     // The declared length is now over the limit, so the gateway refuses before reading the body and
     // 32 MiB of it stays unread. Unix closes that connection with FIN and this client reads the
-    // 413; Windows resets a connection closed with unread request data, and the reset discards the
-    // answer before it is read, so the upload ends with a connection error there. Both are the
-    // same refusal, and the copy count below is what proves nothing was stored either way.
+    // 413; Windows resets a connection closed with unread request data instead, and whether the
+    // 413 was copied out of the kernel before the reset arrives is a matter of timing, so either
+    // outcome is accepted there. Both are the same refusal, and the copy count below is what proves
+    // nothing was stored either way.
     let refused = server.try_request("PUT", "/v2/backup", &authorized(), Some(&body)).await;
     #[cfg(unix)]
     assert_eq!(refused.expect("the 413 reaches a Unix client").status, 413);
     #[cfg(windows)]
-    assert!(refused.is_none(), "Windows resets the connection: {refused:?}");
+    if let Some(reply) = &refused {
+        assert_eq!(reply.status, 413, "Windows delivers the 413 or resets the connection: {reply:?}");
+    }
     assert_eq!(server.status_v2().await["backup"]["count"], 1, "the oversized export was not stored");
 }
 
