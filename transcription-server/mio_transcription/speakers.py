@@ -5,6 +5,7 @@ frame embeddings) lives only in this process's RAM. It is dropped when the
 client ends the session, after an idle TTL, on eviction and at shutdown.
 Nothing here is written to disk or logged beyond exception type names.
 """
+import contextlib
 import logging
 import math
 import os
@@ -20,6 +21,27 @@ from .core import RATE
 log = logging.getLogger("mio_transcription")
 MAX_SPEAKERS = 4
 DEFAULT_DIARIZATION_MODEL = "nvidia/diar_streaming_sortformer_4spk-v2"
+
+
+@contextlib.contextmanager
+def weights_only_off():
+    """Let NeMo read a checkpoint without torch's weights_only guard, for this one load.
+
+    NeMo 3.0 hands torch.load no weights_only, and torch 2.6+ then defaults to True, which the
+    pinned diarization checkpoint cannot be read with (MIO-70). TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD
+    is the way out NeMo documents, but it applies to every later load in the process: the ASR
+    checkpoint is replaced nightly from the model's own branch, and it must keep the guard. Only
+    the diarization revision, which install.sh pins and nothing updates, is read this way.
+    """
+    previous = os.environ.get("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD")
+    os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = "1"
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", None)
+        else:
+            os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = previous
 
 
 class Diarizer(Protocol):
@@ -218,7 +240,8 @@ class SortformerDiarizer:
         files = list(folder.glob("*.nemo"))
         if len(files) != 1:
             raise RuntimeError("Expected one NeMo checkpoint")
-        model = SortformerEncLabelModel.restore_from(str(files[0]), map_location="cuda", strict=False).eval()
+        with weights_only_off():
+            model = SortformerEncLabelModel.restore_from(str(files[0]), map_location="cuda", strict=False).eval()
         modules = model.sortformer_modules
         # Model card "very high latency" setting: a whole 8-24 s request fits in
         # one 27.2 s streaming step, with the speaker cache carrying identities.

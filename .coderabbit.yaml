@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
-# CodeRabbit for Mio (MIO-21, 2026-11-22). CodeRabbit reads CLAUDE.md by itself as the project's
-# guidelines, so the rules live there and are not repeated here. https://docs.coderabbit.ai/reference/configuration
+# CodeRabbit for Mio (MIO-21, 2026-11-22; MIO-73, 2026-12-07). CodeRabbit reads CLAUDE.md by itself
+# as the project's guidelines, so the rules live there and are only repeated below where a general
+# reviewer tends to miss them. https://docs.coderabbit.ai/reference/configuration
 language: sv-SE
 tone_instructions: "Skriv kort och konkret på svenska. Användaren är inte utvecklare: säg vad som går fel för den som använder Mio och föreslå en rättelse."
 
@@ -11,15 +12,28 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
+    # 0 turns off the pause after five reviewed commits (MIO-73). A PR here gets pushed several
+    # times while review findings are fixed; a pause would stop reviews on the newest commit
+    # without saying so, and the required CodeRabbit check would block the merge.
+    auto_pause_after_reviewed_commits: 0
   # Auto-merge (MIO-28): branch protection requires one approval, and CodeRabbit gives it only when
   # it has reviewed the latest commit, every required thread is resolved and no pre-merge check
   # fails. Its green status check alone is not enough: it also passes when a review was skipped or
-  # rate limited. The author (Claude, as the user's account) must not approve its own PR.
+  # rate limited. The author (Mistral Vibe, as the user's account) must not approve its own PR.
   auto_approvals:
     enabled: true
     allow_author_approval: false
   # A failed review must block the merge instead of ending neutral.
   fail_commit_status: true
+  tools:
+    # The same rules CI runs: uvx ruff@0.17.6 check . in transcription-server.
+    ruff:
+      enabled: true
+      config_file: "transcription-server/pyproject.toml"
+    # The project has no SwiftLint configuration and mio-verify is the gate for Swift; SwiftLint's
+    # default rules would flag style the code keeps on purpose (long lines among them).
+    swiftlint:
+      enabled: false
   path_filters:
     # Finished plans and old measurements are archived unchanged and never edited.
     - "!docs/arkiv/**"
@@ -30,12 +44,45 @@ reviews:
       instructions: "Verifierarens svenska meddelanden citeras i CI-loggar och docs/STATUS.md: föreslå aldrig att ändra befintliga meddelanden, bara nya."
     - path: "docs/STATUS.md"
       instructions: "Filen får bara innehålla kontroller som faktiskt körts, med commit och resultat. Påpeka påståenden utan sådant underlag."
+    - path: "Mio/**"
+      instructions: |
+        - Inspelat ljud får bara ligga i minnet och aldrig skrivas till disk, högst 60 sekunder. En ändring som sparar ljud är ett fel.
+        - Transkriptet och tidsstämplarna är oföränderliga. Rättelser och talarnamn är ett visningslager ovanpå, inte en ändring av originalet.
+        - Gränssnittstexten är svensk. Följ DESIGN.md: inbyggd navigation, semantiska färger, Dynamic Type, grafit och en blå tint (aldrig violett). Lång text som transkript och anteckningar ligger på vanliga ytor, inte på glas.
+        - Transkriberingen går bara till Pianissimo över Tailscale. Ingen Apple-, CPU- eller molnfallback får läggas till.
+    - path: "server/**"
+      instructions: |
+        - Bara leverantörs- och modellpar som står i server/src/model_profiles.rs får köras, och ett nytt par blir valbart först efter ett godkänt prov i Mio Kontroll. Föreslå inte en leverantör eller modell utanför listan.
+        - Temperatur är 0 utom för de granskade undantagen (en modell som vägrar parametern eller alltid resonerar). Då lämnas den bort och /v2/status säger det; ingen tyst fallback till en annan modell eller parameter.
+        - Resonemangstext slängs och loggas, sparas eller visas aldrig. Nycklar och tokens får aldrig hamna i en logg eller ett felmeddelande.
+        - Ett vägrat eller misslyckat svar skickas aldrig om oförändrat i en loop. Appen krymper batchen, hoppar över den eller backar.
+    - path: "transcription-server/**"
+      instructions: |
+        - Rå ljud sparas aldrig, och den egna ordlistan (fraserna) stannar på datorn.
+        - En ordlista som inte går att läsa får aldrig stoppa transkriberingen.
+        - CI kör ruff 0.17.6 med reglerna i transcription-server/pyproject.toml, bland annat I001 för importordning.
+    - path: "control/**"
+      instructions: |
+        - Panelen får bara skriva de nycklar som står i SettingsFile i control/core/src/settings.rs. Hemligheter går via helperns stdin, aldrig som argument eller i en logg.
+        - Gränssnittstexten är svensk; kod och kommentarer är engelska.
+    - path: "CHANGELOG.md"
+      instructions: |
+        - Varje ändring användaren märker får en punkt under "0.10.0 (pågår)": på svenska, med datum, vad hen behöver göra (till exempel "Kräver ./server/install.sh") och om den är provad. Ren intern städning, tester och dokumentation behöver ingen punkt.
+    - path: ".github/**"
+      instructions: |
+        - Jobbnamnen ("Verifiera Mio på Linux", "Välj tester", "Xcode 27 – IPA", "Xcode 27 – tester", "Bygg Mio IPA") och verifierarens svenska meddelanden citeras i CI-loggar och docs/STATUS.md. Föreslå inte att byta namn på dem.
   pre_merge_checks:
     title:
       mode: warning
       requirements: "Titeln börjar med Linear-ärendets nyckel och ett kolon, till exempel 'MIO-12: kort beskrivning på svenska'."
     issue_assessment:
       mode: warning
+    # A warning, never a blocker: the merge gate is the review itself and mio-verify.
+    custom_checks:
+      - name: "Ändringsloggen"
+        mode: warning
+        instructions: |
+          Om ändringen syns för den som använder Mio (appen, Mio Kontroll, gatewayen eller Pianissimo) ska CHANGELOG.md ha en ny punkt under "0.10.0 (pågår)" på svenska. Ren intern städning, tester och dokumentation behöver ingen punkt.
 
 knowledge_base:
   linear:

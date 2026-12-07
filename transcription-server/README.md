@@ -108,7 +108,7 @@ Om du använder Mio just när bytet sker blir det en kort lucka i texten.
 | Stänga av automatisk uppdatering | `sudo systemctl disable --now mio-pianissimo-update.timer` |
 | Uppdatera Mios serverkod (efter `git pull`) | `cd ~/mio && git pull && transcription-server/install.sh` |
 
-Stänger du av tajmern slår `install.sh` inte på den igen vid en ominstallation, utan säger hur du gör det. Avbryts en installation mitt i återupptar nästa försök samma val i stället för att gissa.
+Stänger du av tajmern slår `install.sh` inte på den igen vid en ominstallation, utan säger hur du gör det. Regeln är tajmerns eget läge: finns den men är avstängd lämnas den av. En första installation som avbröts innan tajmern startades räknas därför som avstängd, och då står kommandot för att slå på den i utskriften.
 
 **Talarmodellen** (`nvidia/diar_streaming_sortformer_4spk-v2`) är låst till den commit som `install.sh` valde och uppdateras inte på natten. Nattuppdateringen rör bara Pianissimos cache. Byta till senaste: ta bort raden `MIO_DIARIZATION_REVISION=` ur `/etc/mio-transcription.conf` (`sudo nano /etc/mio-transcription.conf`) och kör `install.sh` igen.
 
@@ -154,6 +154,8 @@ Båda är på som standard och styrs med rader i `/etc/mio-transcription.conf`. 
 | `MIO_DIARIZATION_REVISION=<commit>` | Talarmodellens låsta version; sätts av `install.sh` |
 
 Talarmärkningen numrerar upp till fyra talare per session (1, 2, …) i den ordning de hörs först. Den laddas efter att transkriptionen redan är redo, och om den fallerar skrivs en rad i journalen och texten kommer ändå, bara utan talare. Detaljer finns i [API.md](API.md#talarmärkning).
+
+Talarmodellen läses med `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1` satt bara kring dess egen inläsning, eftersom NeMo 3.0 anropar `torch.load` utan `weights_only` och torch från 2.6 annars vägrar. Taligenkänningens modell behåller skyddet, för nattkörningen hämtar dess revision från modellens egen gren. Se [DECISIONS.md](../docs/DECISIONS.md).
 
 När både förbehandling och talarmärkning är avstängda skickas rå PCM direkt till modellen utan extra PCM→float-konvertering.
 
