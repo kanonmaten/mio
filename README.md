@@ -47,7 +47,7 @@ Data ligger i SwiftData (`Mio/store/Mio.store`) under appidentiteten `app.mio.as
 
 ## Utveckling
 
-Planerat arbete, fel och prov är ärenden i [Linear](https://linear.app/kanonmaten). Varje ändring görs på en egen gren och går via en pull request som CI och CodeRabbit granskar innan den slås ihop till `main`. [CLAUDE.md](CLAUDE.md) har reglerna för Claude Code, och [besluten](docs/DECISIONS.md) förklarar varför saker är som de är.
+Planerat arbete, fel och prov är ärenden i [Linear](https://linear.app/kanonmaten). Varje ändring görs på en egen gren och går via en pull request som CI och [Cubic](https://cubic.dev) granskar innan den slås ihop till `main`. [CLAUDE.md](CLAUDE.md) har reglerna för Claude Code, och [besluten](docs/DECISIONS.md) förklarar varför saker är som de är.
 
 Linux kan inte bygga iOS-appen. Den gemensamma grinden körs från repots rot:
 

@@ -2,6 +2,21 @@
 
 Aktuella beslut står först. Daterade avsnitt bevarar beslutens historia; ett senare uttryckligt beslut ersätter ett äldre där de skiljer sig. [Ändringsloggen](../CHANGELOG.md) beskriver källändringar; [status](STATUS.md) beskriver faktiskt utförda kontroller.
 
+## Cubic granskar i stället för CodeRabbit, 2026-12-07
+
+Användarens beslut 2026-12-07 ([MIO-85](https://linear.app/kanonmaten/issue/MIO-85)).
+
+| Val | Varför | Bortvalt |
+|---|---|---|
+| Granskaren blir Cubic | CodeRabbits tak räknas per utvecklaridentitet: varje push till en öppen PR och varje godkänt prov är en granskning, och när identiteten kommer över 60 under sju rullande dagar faller takten till en granskning i timmen. På ett publikt repo ligger taket dessutom på 1–10 i timmen beroende på stjärnantal. 2026-12-07 slogs 13 PR:ar ihop på en dag, så taket nåddes och varje ny PR fick vänta. Cubic granskar publika repon gratis utan det taket, stänger en tråd som rättelsen svarar på (`resolve_threads_when_addressed`) och rankas först av de två på Martians Code Review Bench (F1, oktober 2026). | CodeRabbit kvar med användningsbaserad fakturering eller högre plan (kostar pengar för ett tak som en annan gratistjänst inte har); ingen bot alls (inget fångar tysta avsteg från reglerna, och det var hela skälet att boten finns) |
+| Granskningen är rådgivande: `main` kräver cubics statuskontroll och CI, inte ett godkännande | Cubic begär aldrig ändringar och lämnar ingen granskning på en ren push den inte godkänner, så ett krav på ett godkännande låter en solo-utvecklare vänta på sig själv i det oändliga. `auto_approve` står på `low_risk_only` med `auto_approve_behavior: shadow`, så cubic visar vilka PR:ar den skulle ha godkänt utan att lämna något godkännande; `disabled` hade stängt av även den utvärderingen. Kravet på ett godkännande kan komma tillbaka när skuggläget visat sig stämma, då med `auto_approve: custom` och en uteslutningslista för de känsliga sökvägarna. | Kravet på ett godkännande kvar (auto-merge väntar när cubic tiger); `auto_approve: always` från början (godkänner även det granskningen inte förstått) |
+| `cubic.yaml` i roten i stället för `.coderabbit.yaml` | Samma avsikt som förut: svenska, signal före smak, och de åtta regler en allmän granskare annars missar (ljud på disk, ingen fallback, granskade par, svenskt gränssnitt, panelens nycklar, ändringsloggen, status, arkivet). Filen är kontrollerad mot `https://cubic.dev/schema/cubic-repository-config.schema.json`, för en ogiltig nyckel gör att panelens inställningar används i stället för filen. `docs/arkiv/` och `.trail/` undantas i panelen, eftersom Cubic inte har någon dokumenterad nyckel för det. | Regler bara i panelen (inte versionshanterade); CodeRabbits `path_instructions` kopierade rakt av (Cubic har inte den nyckeln, och en okänd nyckel slår ut hela filen) |
+| Byten i ordning: Cubic installeras och granskar en PR först, sedan byts branchskyddet, CodeRabbit kopplas bort sist | En obligatorisk kontroll vars app är bortkopplad rapporterar aldrig, och då kan ingen PR slås ihop. Samma fälla som när kravet flyttades från US-appen till EU-appen 2026-12-07. | Byta allt på en gång (en PR som står stilla tills appen är tillbaka) |
+
+Bytet genomfördes samma kväll, i den ordningen: `cubic · AI code reviewer` (appen `cubic-dev-ai`) var grön på #70 innan regeln ändrades, och sedan bytte branchskyddet `CodeRabbit` (app 3307191) mot den kontrollen, tog bort kravet på ett godkännande och behöll `requiresConversationResolution`. En öppen granskningstråd stoppar alltså fortfarande en sammanslagning, och det är den grinden som gäller nu, inte ett godkännande.
+
+CodeRabbits avsnitt nedan står kvar som historia. Där de säger att `CodeRabbit` är ett krav för `main`, eller att en PR väntar på dess godkännande, gäller i stället det här avsnittet.
+
 ## Amazon Bedrock med API-nyckel, 2026-12-06
 
 Användarens önskemål 2026-12-06 ([MIO-69](https://linear.app/kanonmaten/issue/MIO-69)): Amazon Bedrock ska gå att välja som leverantör. Nyckeln är en **Bedrock API-nyckel**, inte AWS-nycklar, och den skickas som `Authorization: Bearer`, utan SigV4 och utan IAM-roll. Bedrock har ett OpenAI-kompatibelt API på `https://bedrock-runtime.<region>.amazonaws.com/openai/v1`, så gatewayens `chat`-adapter används oförändrad.
