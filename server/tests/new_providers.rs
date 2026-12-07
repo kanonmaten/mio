@@ -435,9 +435,10 @@ fn bedrock_ministral_is_reviewed_for_ask_and_everyday_only() {
     assert_eq!(sent, ["ask", "everyday"]);
     assert_eq!(provider.count(), 2);
     // A lesson on the pair is refused instead of being sent to Bedrock.
+    let approval = format!("bedrock=mistral.ministral-3-14b-instruct@{}", key_fingerprint("fixture-bedrock"));
     let config = load_config(&env(&[("MIO_AI_PROVIDER", "bedrock"), ("MIO_AI_MODEL", "mistral.ministral-3-14b-instruct"),
         ("BEDROCK_API_KEY", "fixture-bedrock"), ("MIO_GATEWAY_TOKEN", TOKEN),
-        ("MIO_APPROVED_CANDIDATES", "bedrock=mistral.ministral-3-14b-instruct")])).unwrap();
+        ("MIO_APPROVED_CANDIDATES", &approval)])).unwrap();
     assert_eq!(resolve_task_profile(&config, "lesson").configuration_error, Some("provider_model_incompatible"));
     assert!(resolve_task_profile(&config, "ask").configured);
 }

@@ -340,7 +340,7 @@ fn an_approval_records_the_key_the_trial_used_not_one_swapped_in_meanwhile() {
     fixture.run(Command::TrialModel { provider: "mistral", model: "mistral-small-2603".to_owned() }, b"").unwrap();
     let written = fixture.file(SettingsFile::Gateway.path());
     assert!(written.contains("sk_ny0123456789abcdefghijklmn"), "{written}");
-    assert!(written.ends_with(&format!("MIO_APPROVED_CANDIDATES=mistral=mistral-small-2603@\n", key_fingerprint(MISTRAL_KEY))), "{written}");
+    assert!(written.ends_with(&format!("MIO_APPROVED_CANDIDATES=mistral=mistral-small-2603@{}\n", key_fingerprint(MISTRAL_KEY))), "{written}");
 }
 
 #[test]

@@ -413,7 +413,7 @@ pub fn key_fingerprint(api_key: &str) -> String {
 pub fn approved_profile(provider_id: &str, model: &str, adapter_options: Option<&Value>, approved: &[String], api_key: &str) -> Result<Profile, Incompatible> {
     let approval = format!("{provider_id}={model}@{}", key_fingerprint(api_key));
     match provider_profile(provider_id, model, adapter_options) {
-        Err(Incompatible::Model) if approved.iter().any(|entry| *entry == approval) => {
+        Err(Incompatible::Model) if approved.contains(&approval) => {
             if adapter_options.is_some_and(|options| !options.as_object().is_some_and(serde_json::Map::is_empty)) {
                 return Err(Incompatible::Options);
             }

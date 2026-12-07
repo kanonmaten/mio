@@ -382,7 +382,7 @@ fn trial_model(system: &System, provider: &str, model: &str) -> Answer {
             // the file may hold now: a key swapped in while `prova` ran was never tested, and
             // approving it would be the hole MIO-78 closes. Without a key nothing is written: the
             // gateway could never match such an entry, and it would only hide that the key is gone.
-            let variable = PROVIDER_IDS.iter().zip(PROVIDER_SECRET_KEYS).find(|(id, _)| *id == provider).map(|(_, key)| *key);
+            let variable = PROVIDER_IDS.iter().zip(PROVIDER_SECRET_KEYS).find(|(id, _)| **id == provider).map(|(_, key)| *key);
             let key = variable.and_then(|variable| EnvFile::parse(&contents).get(variable)).unwrap_or_default();
             if !key.is_empty() {
                 let entry = format!("{provider}={model}@{}", key_fingerprint(&key));

@@ -10,7 +10,7 @@ use common::{Link, Provider, TOKEN, Upstream, assert_private, authorized, env, s
 use mio_gateway::adapters::{Finish, build_for_profile, normalize_provider_response, response_usage};
 use mio_gateway::config::{Config, LESSON_REASONING_MAX_OUTPUT_TOKENS, LESSON_REASONING_TIMEOUT_MS, load_config};
 use mio_gateway::generation::{Spent, execute_generation, trial_call};
-use mio_gateway::model_profiles::{CANDIDATE_MODELS, REASONING_LEVELS, candidate_profile, reasoning_levels};
+use mio_gateway::model_profiles::{CANDIDATE_MODELS, REASONING_LEVELS, candidate_profile, key_fingerprint, reasoning_levels};
 use mio_gateway::server::Gateway;
 use mio_gateway::status::{configuration_revision, gateway_status_v2};
 use mio_gateway::task_profiles::resolve_task_profile;
@@ -27,10 +27,17 @@ const OLD: &str = "00000000-0000-0000-0000-000000000001:0";
 const THOUGHT: &str = "PRIVAT_TANKE_SOM_ALDRIG_FAR_SPARAS";
 const NOVEMBER: i64 = 1_795_176_000_000; // 2026-11-20T12:00:00Z
 
+/// The approvals the helper writes after a passed trial: the pairs and the fingerprint of the key
+/// the trial used (MIO-78). Leaked so they fit the `(&'static str, &'static str)` fixtures.
+fn approved_pairs(pairs: &[(&str, &str)], key: &str) -> &'static str {
+    let fingerprint = key_fingerprint(key);
+    Box::leak(pairs.iter().map(|(provider, model)| format!("{provider}={model}@{fingerprint}")).collect::<Vec<_>>().join(",").into_boxed_str())
+}
+
 fn mistral_env(extra: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
     let mut pairs = vec![("MIO_AI_PROVIDER", "mistral"), ("MIO_AI_MODEL", SMALL), ("MISTRAL_API_KEY", KEY),
         ("MIO_GATEWAY_TOKEN", TOKEN), ("MIO_AI_TASK_PROFILES", r#"{"lesson":{"model":"mistral-large-4-0"}}"#),
-        ("MIO_APPROVED_CANDIDATES", "mistral=mistral-small-2603,mistral=mistral-large-4-0")];
+        ("MIO_APPROVED_CANDIDATES", approved_pairs(&[("mistral", SMALL), ("mistral", LARGE)], KEY))];
     pairs.extend_from_slice(extra);
     pairs
 }
@@ -143,7 +150,7 @@ fn a_level_not_reviewed_for_the_pair_disables_only_lessons() {
     // GPT-6.2 Sol is reviewed at medium only.
     let sol = load_config(&env(&[("MIO_AI_PROVIDER", "mistral"), ("MIO_AI_MODEL", SMALL), ("MISTRAL_API_KEY", KEY), ("OPENAI_API_KEY", KEY),
         ("MIO_GATEWAY_TOKEN", TOKEN), ("MIO_AI_TASK_PROFILES", r#"{"lesson":{"provider":"openai","model":"gpt-6.2-sol"}}"#),
-        ("MIO_APPROVED_CANDIDATES", "mistral=mistral-small-2603,openai=gpt-6.2-sol"), ("MIO_LESSON_REASONING", "high")])).unwrap();
+        ("MIO_APPROVED_CANDIDATES", approved_pairs(&[("mistral", SMALL), ("openai", "gpt-6.2-sol")], KEY)), ("MIO_LESSON_REASONING", "high")])).unwrap();
     assert_eq!(resolve_task_profile(&sol, "lesson").configuration_error, Some("provider_options_incompatible"));
     assert!(resolve_task_profile(&sol, "ask").configured && resolve_task_profile(&sol, "everyday").configured);
     // A word that is no level at all stops the gateway, like any malformed setting.
@@ -480,7 +487,8 @@ fn a_new_mistral_configuration_loads_and_an_existing_one_keeps_its_provider_and_
     assert_eq!(config.minute_budget("mistral"), None);
     assert!(config.approved_candidates.is_empty(), "approval only after a passed trial");
     assert_eq!(mio_gateway::task_profiles::task_configuration_identifiers(&config, "lesson"), ("mistral".to_owned(), LARGE.to_owned()));
-    let approved = format!("{written}MIO_APPROVED_CANDIDATES=mistral={SMALL},mistral={LARGE}\n");
+    let approvals = approved_pairs(&[("mistral", SMALL), ("mistral", LARGE)], KEY);
+    let approved = format!("{written}MIO_APPROVED_CANDIDATES={approvals}\n");
     let answer: Value = serde_json::from_str(&mio_gateway::tools::check_configuration(&approved).unwrap()).unwrap();
     assert_eq!(answer["valid"], true);
     // An existing Groq installation keeps Groq and its token; only the Mistral key is added.
