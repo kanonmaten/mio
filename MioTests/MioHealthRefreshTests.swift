@@ -29,13 +29,14 @@ final class MioHealthRefreshTests: XCTestCase {
         var calls = 0
         let work = Task { @MainActor in
             let token = refresh.begin()
-            _ = await refresh.read(token: token) {
+            let first = await refresh.read(token: token) {
                 calls += 1
                 // Arket stängs medan den första läsningen väntar: uppgiften avbryts inifrån, så nästa
                 // läsning ska se avbrottet direkt i stället för att starta ett nytt daemonanrop.
                 withUnsafeCurrentTask { $0?.cancel() }
                 return 1
             }
+            XCTAssertNil(first, "Det avbrutna svaret lämnas inte vidare")
             _ = await refresh.read(token: token) { calls += 1; return 2 }
         }
         await work.value

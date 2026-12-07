@@ -153,10 +153,13 @@ final class MioSystemServices {
         }
     }
 
-    /// Run only while a management view is visible; cancellation stops observation.
+    /// Run only while a management view is visible; cancellation stops observation. The update is
+    /// newer than anything a refresh already read, so a refresh still waiting on the daemon gives way
+    /// instead of overwriting the status with the value it read before this.
     func observeAlarmUpdates() async {
         for await updated in alarmManager.alarmUpdates {
             guard !Task.isCancelled else { return }
+            healthRefresh.cancel()
             alarms = updated.sorted { $0.id.uuidString < $1.id.uuidString }
             alarmStatus = alarmManager.authorizationState
         }
