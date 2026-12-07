@@ -115,7 +115,7 @@ fn open_full(cx: &mut TestAppContext, gateway: Option<GatewayStatus>, values: &[
         cx.set_global(ComputerBackend {
             inhibit: Arc::new(|| Err("inte i testet".into())),
             preferences: Some(preferences),
-            autostart: None,
+            autostart: Arc::new(crate::fakes::NoLoginEntry),
         })
     });
     let status = cx.update(|cx| cx.new(|_| StatusModel::default()));

@@ -1,7 +1,5 @@
 //! New tokens for the gateway and Pianissimo, the same shape their installers draw.
 
-use std::io::Read as _;
-
 /// Starts like a provider API key, which the phone refuses (gateway `looks_like_provider_key`).
 pub fn looks_like_provider_key(token: &str) -> bool {
     let start = token.get(..4).unwrap_or(token).to_ascii_lowercase();
@@ -28,12 +26,24 @@ pub fn base64url(bytes: &[u8]) -> String {
     encoded
 }
 
+/// 32 bytes from the operating system's own random source.
+#[cfg(unix)]
+fn random_bytes(buffer: &mut [u8]) -> std::io::Result<()> {
+    use std::io::Read as _;
+    std::fs::File::open("/dev/urandom")?.read_exact(buffer)
+}
+
+/// 32 bytes from the operating system's own random source.
+#[cfg(windows)]
+fn random_bytes(buffer: &mut [u8]) -> std::io::Result<()> {
+    getrandom::fill(buffer).map_err(|error| std::io::Error::other(error.to_string()))
+}
+
 /// 32 random bytes from the kernel as 43 characters; drawn again if it looks like a provider key.
 pub fn fresh_token() -> std::io::Result<String> {
-    let mut random = std::fs::File::open("/dev/urandom")?;
     loop {
         let mut bytes = [0u8; 32];
-        random.read_exact(&mut bytes)?;
+        random_bytes(&mut bytes)?;
         let token = base64url(&bytes);
         if is_service_token(&token) {
             return Ok(token);

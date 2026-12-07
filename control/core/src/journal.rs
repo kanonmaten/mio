@@ -1,9 +1,10 @@
-//! Loggar: the services' journal, read as the user with `journalctl -o json`. The gateway and
-//! Pianissimo never log text, keys or words, and the panel adds nothing.
-
-use std::process::{Command, Stdio};
+//! Loggar: the services' log, read as the user. On Linux that is the journal through
+//! `journalctl -o json`; on Windows it is the service's own log file (see `platform::windows`).
+//! The gateway and Pianissimo never log text, keys or words, and the panel adds nothing.
 
 use serde_json::Value;
+
+use crate::platform;
 
 /// How many entries the page shows at most; older ones fall off the top in follow mode.
 pub const MAX_LINES: usize = 1_000;
@@ -122,17 +123,7 @@ pub fn parse_output(stdout: &str, stderr: &str) -> Read {
 }
 
 pub fn read(unit: LogUnit, after: Option<&str>) -> Result<Read, String> {
-    let output = Command::new("journalctl")
-        .args(arguments(unit, after))
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|_| "journalctl saknas på den här datorn.".to_owned())?;
-    let read = parse_output(&String::from_utf8_lossy(&output.stdout), &String::from_utf8_lossy(&output.stderr));
-    if output.status.success() || !read.entries.is_empty() {
-        Ok(read)
-    } else {
-        Err(read.hint.unwrap_or_else(|| "journalctl kunde inte läsa journalen.".to_owned()))
-    }
+    platform::logs().read(unit, after)
 }
 
 /// systemd's `SD_MESSAGE_UNIT_STARTING`: logged by PID 1 each time a start job for a unit begins,
@@ -171,11 +162,9 @@ pub fn parse_starts(stdout: &str, stderr: &str) -> Option<Vec<u64>> {
     Some(starts)
 }
 
-/// When `unit` was started since `since`; `None` when the journal could not be read.
+/// When `unit` was started since `since`; `None` when that cannot be read.
 pub fn recent_starts(unit: LogUnit, since: u64) -> Option<Vec<u64>> {
-    let output = Command::new("journalctl").args(start_arguments(unit, since)).stdin(Stdio::null()).output().ok()?;
-    let starts = parse_starts(&String::from_utf8_lossy(&output.stdout), &String::from_utf8_lossy(&output.stderr))?;
-    (output.status.success() || !starts.is_empty()).then_some(starts)
+    platform::logs().recent_starts(unit, since)
 }
 
 #[cfg(test)]

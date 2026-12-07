@@ -2,6 +2,7 @@
 //! of GPUI, which made five of them too slow for the gate's ten minutes on the laptop.
 
 mod ai;
+mod fakes;
 mod network;
 mod setup_computer;
 mod transcription;

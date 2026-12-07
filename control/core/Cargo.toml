@@ -11,9 +11,18 @@ license.workspace = true
 # The pairing QR code drawn in the window; no image or SVG output needed.
 qrcode = { version = "0.15.0", default-features = false }
 serde_json = "1.0.154"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[target."cfg(unix)".dependencies]
 # D-Bus for systemd's unit states and the sleep inhibition, at the version notify-rust already
 # builds. zbus 6 dropped its blocking API, so each read wraps the async calls in `zbus::block_on`.
 zbus = "6.6.0"
 
-[dev-dependencies]
-tempfile = "3.27.0"
+[target."cfg(windows)".dependencies]
+# The service control manager, `SetThreadExecutionState` and the login entry in the registry, and
+# the OS random source for new service tokens (Linux reads `/dev/urandom`).
+getrandom = "0.3"
+
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Services"] }

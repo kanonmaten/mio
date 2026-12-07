@@ -11,7 +11,9 @@ license.workspace = true
 name = "mio-control-helper"
 path = "src/main.rs"
 
-[dependencies]
+# The helper is a Linux program: it is started through pkexec, and Windows has no equivalent yet
+# (see `Elevation` in mio-control-core's platform module).
+[target."cfg(unix)".dependencies]
 mio-control-core.workspace = true
 serde_json = "1.0.154"
 

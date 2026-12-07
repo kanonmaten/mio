@@ -12,7 +12,8 @@ use gpui_kit::{
     App, Context, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Task, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
-use mio_control_core::updates::{Part, PartState, UpdateState, built_from, probe, script};
+use mio_control_core::platform;
+use mio_control_core::updates::{Part, PartState, UpdateState, built_from, package_note, parts, probe, script, terminal_note};
 
 use crate::parts::page_header;
 
@@ -34,18 +35,9 @@ impl UpdateBackend {
     pub fn system() -> Self {
         Self {
             probe: Arc::new(|| probe(&built_from(), std::path::Path::new("/"), true)),
-            open_terminal: Arc::new(|script| {
-                // The default terminal (Plasma's choice, else xdg-terminal-exec); the script itself
-                // waits for Enter, so no terminal-specific hold flag is needed.
-                let launch = mio_control_core::terminal::launch_script(&script)
-                    .map_err(|error| format!("Skriptet för terminalen gick inte att skriva: {error}"))?;
-                std::process::Command::new(&launch.program)
-                    .args(&launch.args)
-                    .spawn()
-                    .map(|_| ())
-                    .map_err(|_| format!("Standardterminalen gick inte att starta ({}). Välj en under Systeminställningar → Standardprogram, eller kör stegen i en egen terminal.", launch.program))
-            }),
-            autostart: Arc::new(|| crate::desktop::autostart_path().is_some_and(|path| path.exists())),
+            // The default terminal, which the script itself leaves open until Enter is pressed.
+            open_terminal: Arc::new(|script| mio_control_core::updates::launch(&script)),
+            autostart: Arc::new(|| platform::login_entry().is_enabled()),
         }
     }
 }
@@ -110,7 +102,7 @@ impl UpdatesPage {
             (Part::System, Some(state)) => match &state.system {
                 Err(message) => (Tag::secondary().child("Okänt"), message.clone()),
                 Ok(0) => (Tag::success().child("Senaste"), String::new()),
-                Ok(count) => (Tag::warning().child("Nytt finns"), format!("{count} paket kan uppdateras. Körs med sudo pacman -Syu i terminalen.")),
+                Ok(count) => (Tag::warning().child("Nytt finns"), format!("{count} paket kan uppdateras. {}", package_note())),
             },
             (_, Some(state)) => match state.part(part) {
                 Some(PartState::UpToDate) => (Tag::success().child("Senaste"), String::new()),
@@ -155,9 +147,9 @@ impl Render for UpdatesPage {
         let theme = cx.theme().clone();
         let blocked = self.state.as_ref().and_then(UpdateState::blocked);
         let everything = self.state.as_ref().map(UpdateState::everything).unwrap_or_default();
-        let rows: Vec<_> = Part::ALL.into_iter().map(|part| self.row(part, cx).into_any_element()).collect();
+        let rows: Vec<_> = parts().iter().map(|part| self.row(*part, cx).into_any_element()).collect();
         v_flex().id("updates").size_full().overflow_y_scrollbar().p_4().gap_4()
-            .child(page_header("Uppdateringar", "Hämtar Mio från GitHub och installerar om det som ändrats. Stegen körs i terminalen, där sudo frågar efter lösenordet, och stannar vid första fel.", cx))
+            .child(page_header("Uppdateringar", &format!("Hämtar Mio från GitHub och installerar om det som ändrats. {}", terminal_note()), cx))
             .child(h_flex().gap_2()
                 .child(Button::new("update-all").primary().label("Uppdatera allt").icon(IconName::RefreshCw)
                     .disabled(self.state.is_none() || blocked.is_some())

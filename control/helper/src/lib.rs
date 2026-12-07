@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! What `mio-control-helper` does for each command. It runs as root through pkexec, so:
 //!
 //! - commands come only from [`Command::parse`]: no paths, program names or shell words from the panel;
@@ -20,10 +22,9 @@ use mio_control_core::settings::{
 use mio_control_core::token::fresh_token;
 use serde_json::{Map, Value, json};
 
-pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
-pub const TAILSCALE: &str = "/usr/bin/tailscale";
-pub const GATEWAY: &str = "/opt/mio-gateway/mio-gateway";
-pub const UPDATE_MODEL: &str = "/opt/mio-transcription/update-model.sh";
+/// The programs below are the Linux paths `control/install.sh` installs them at; they live in the
+/// platform boundary so the panel and the helper cannot disagree about where a program is.
+pub use mio_control_core::platform::unix::{GATEWAY, SYSTEMCTL, TAILSCALE, UPDATE_MODEL};
 
 /// Largest stdin the helper reads: settings, a key or the vocabulary.
 pub const MAX_INPUT: usize = 256 * 1024;
@@ -77,7 +78,7 @@ impl Runner for SystemRunner {
 pub fn real_http(port: u16, path: &str, bearer: Option<&str>, account: &str) -> Result<Response, HttpError> {
     // The status group needs no password: without this check, a program running as the user
     // could listen on a stopped service's port and receive its token.
-    if bearer.is_some() && !mio_control_core::socket_owner::port_owned_by(port, account) {
+    if bearer.is_some() && !mio_control_core::platform::port_owner().port_owned_by(port, account) {
         return Err(HttpError::Untrusted);
     }
     mio_control_core::http::get(port, path, bearer, Duration::from_secs(5))

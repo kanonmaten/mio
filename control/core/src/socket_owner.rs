@@ -1,4 +1,5 @@
-//! Who listens on a loopback port, from the kernel's socket tables.
+//! Who listens on a loopback port, from the kernel's socket tables. This is the Linux guard; on
+//! Windows there are no `/proc` tables, and `platform::windows` refuses instead of guessing.
 //!
 //! The root helper sends a service's token to `127.0.0.1:<port>`. If the service is stopped,
 //! another program running as the user could listen there and catch the token through the
@@ -30,6 +31,7 @@ pub fn passwd_uid(passwd: &str, user: &str) -> Option<u32> {
 }
 
 /// Whether `port` is listened on, and only by `user`, on this computer.
+#[cfg(unix)]
 pub fn port_owned_by(port: u16, user: &str) -> bool {
     let Some(uid) = std::fs::read_to_string("/etc/passwd").ok().and_then(|passwd| passwd_uid(&passwd, user)) else {
         return false;
@@ -66,11 +68,13 @@ mod tests {
         assert_eq!(passwd_uid(passwd, "mio-gateway"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_unknown_account_never_owns_a_port() {
         assert!(!port_owned_by(1, "no-such-account-for-mio"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_real_listener_belongs_to_whoever_bound_it() {
         let status = std::fs::read_to_string("/proc/self/status").unwrap();
@@ -99,6 +103,7 @@ mod tests {
     }
 
     /// The kernel's inode for a socket, from `/proc/self/fd/<fd>` → `socket:[<inode>]`.
+    #[cfg(unix)]
     fn socket_inode(listener: &std::net::TcpListener) -> String {
         use std::os::fd::AsRawFd;
         let link = std::fs::read_link(format!("/proc/self/fd/{}", listener.as_raw_fd())).unwrap();
@@ -107,6 +112,7 @@ mod tests {
     }
 
     /// The inodes of every listening socket on `port` in `/proc/net/tcp` and `/proc/net/tcp6`.
+    #[cfg(unix)]
     fn listening_inodes(port: u16) -> Vec<String> {
         let wanted = format!("{port:04X}");
         ["/proc/net/tcp", "/proc/net/tcp6"]

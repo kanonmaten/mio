@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::platform;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
     Repo,
@@ -41,6 +43,13 @@ impl Part {
             Part::Panel => "Mio Kontroll",
             Part::System => "Systempaket",
         }
+    }
+
+    /// Parts whose installed version cannot be read on this computer, which are offered anyway
+    /// because running their step is harmless and is how they get current.
+    pub fn always_offered(self) -> bool {
+        // `control/install.ps1` writes no commit file, so the panel can only be reinstalled.
+        self == Part::Panel && cfg!(windows)
     }
 
     /// The repo directory and the installed commit file of the parts built from the repo.
@@ -119,7 +128,7 @@ impl UpdateState {
 /// What `git rev-parse --local-env-vars` lists: variables with which a calling git points every
 /// git below it at its own repository. A pre-push hook in a linked worktree gets `GIT_DIR`, and
 /// `-C <repo>` does not override it, so a child git would read or write the caller's repo.
-const REPO_ENV: [&str; 15] = [
+pub(crate) const REPO_ENV: [&str; 15] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_CONFIG",
     "GIT_CONFIG_PARAMETERS",
@@ -160,11 +169,20 @@ fn is_commit(text: &str) -> bool {
 pub fn probe(repo: &Path, root: &Path, fetch: bool) -> UpdateState {
     let repo_state = read_repo(repo, fetch);
     let target = git(repo, &["rev-parse", "@{upstream}"]).or_else(|| git(repo, &["rev-parse", "HEAD"]));
-    let parts = [Part::Gateway, Part::Pianissimo, Part::Panel]
-        .into_iter()
-        .map(|part| (part, part_state(part, repo, root, target.as_deref())))
+    let parts = platform::updates()
+        .parts()
+        .iter()
+        .filter(|part| part.installed_from().is_some())
+        .map(|part| {
+            let state = if part.always_offered() {
+                PartState::Unknown("installerad av install.ps1; kör steget för att byta program".into())
+            } else {
+                part_state(*part, repo, root, target.as_deref())
+            };
+            (*part, state)
+        })
         .collect();
-    UpdateState { repo: repo_state, parts, system: system_updates() }
+    UpdateState { repo: repo_state, parts, system: platform::updates().pending() }
 }
 
 fn read_repo(repo: &Path, fetch: bool) -> Result<RepoState, String> {
@@ -198,20 +216,6 @@ fn part_state(part: Part, repo: &Path, root: &Path, target: Option<&str>) -> Par
     }
 }
 
-/// `checkupdates` (pacman-contrib) lists one package per line and exits 2 when there are none.
-fn system_updates() -> Result<u32, String> {
-    let output = Command::new("checkupdates")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|_| "checkupdates saknas. Installera pacman-contrib för att se systemuppdateringar.".to_owned())?;
-    match output.status.code() {
-        Some(0) => Ok(count_packages(&String::from_utf8_lossy(&output.stdout))),
-        Some(2) => Ok(0),
-        _ => Err("checkupdates kunde inte läsa paketlistan just nu.".into()),
-    }
-}
-
 pub fn count_packages(text: &str) -> u32 {
     text.lines().filter(|line| !line.trim().is_empty()).count() as u32
 }
@@ -221,40 +225,43 @@ pub fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// Where `transcription-server/install.sh` puts the model updater.
-pub const UPDATE_MODEL: &str = "/opt/mio-transcription/update-model.sh";
+/// Single-quotes `text` for PowerShell, where a `'` inside is written doubled.
+pub fn powershell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
 
-/// The script the default terminal runs. It stops at the first error, says so, and waits for Enter
-/// so the output stays visible in any terminal.
+/// How many packages `winget upgrade` lists. Its table starts after a line of dashes and ends at
+/// the first empty line, so the rows between them are counted rather than the summary line below,
+/// whose wording changes between winget versions.
+pub fn count_winget_packages(text: &str) -> u32 {
+    let mut lines = text.lines().skip_while(|line| !line.trim_start().starts_with("---"));
+    lines.next();
+    lines.take_while(|line| !line.trim().is_empty()).count() as u32
+}
+
+/// The script the user's default terminal runs, in this platform's own shell.
 pub fn script(repo: &Path, steps: &[Part], keep_autostart: bool) -> String {
-    let mut lines = vec![
-        "set -euo pipefail".to_owned(),
-        "step() { printf '\\n==> %s\\n' \"$1\"; }".to_owned(),
-        "trap 'printf \"\\nStoppade vid ett fel. Stegen efter det här kördes inte.\\n\"' ERR".to_owned(),
-        // Waiting here, on success and on failure alike, keeps the output readable in any terminal
-        // without a terminal-specific "hold" flag.
-        "trap 'printf \"\\nTryck på Enter för att stänga fönstret.\\n\"; read -r _ || true' EXIT".to_owned(),
-        format!("cd {}", shell_quote(&repo.display().to_string())),
-    ];
-    for part in steps {
-        lines.push(format!("step {}", shell_quote(part.title())));
-        lines.push(match part {
-            Part::Repo => "if ! git diff --quiet || ! git diff --cached --quiet; then echo 'FEL: Mio-repot har ändringar som inte är sparade i git. Inget uppdaterades.'; exit 1; fi\ngit pull --ff-only".to_owned(),
-            // The panel chooses provider, key and models itself, so a new installation asks for
-            // no key in the terminal. An existing one keeps its file either way.
-            Part::Gateway => "./server/install.sh --utan-nyckel".to_owned(),
-            Part::Pianissimo => "./transcription-server/install.sh".to_owned(),
-            Part::Model => format!("sudo {UPDATE_MODEL}"),
-            Part::Panel if keep_autostart => "./control/install.sh".to_owned(),
-            Part::Panel => "./control/install.sh --utan-autostart".to_owned(),
-            Part::System => "sudo pacman -Syu".to_owned(),
-        });
-    }
-    lines.push("step 'Klart'".to_owned());
-    if steps.contains(&Part::Panel) {
-        lines.push("echo 'Mio Kontroll är ny: välj Avsluta i ikonens meny och starta den igen.'".to_owned());
-    }
-    lines.join("\n") + "\n"
+    platform::updates().script(repo, steps, keep_autostart)
+}
+
+/// The rows the page shows: what this computer's installers can update at all.
+pub fn parts() -> &'static [Part] {
+    platform::updates().parts()
+}
+
+/// What the package step does on this computer, for the row that shows it.
+pub fn package_note() -> &'static str {
+    platform::updates().package_note()
+}
+
+/// How the update steps run on this computer, for the page's own description.
+pub fn terminal_note() -> &'static str {
+    platform::updates().terminal_note()
+}
+
+/// Opens `script` in the terminal the user picked as their default.
+pub fn launch(script: &str) -> Result<(), String> {
+    platform::updates().launch(script)
 }
 
 /// The repo the panel was built from; `control/install.sh` builds in place.
@@ -267,6 +274,7 @@ pub fn built_from() -> PathBuf {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn run(directory: &Path, arguments: &[&str]) {
         let status = git_command(directory).args(arguments)
             .env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t")
@@ -274,6 +282,7 @@ mod tests {
         assert!(status.success(), "git {arguments:?}");
     }
 
+    #[cfg(unix)]
     fn commit(directory: &Path, file: &str, text: &str) -> String {
         let path = directory.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -283,6 +292,7 @@ mod tests {
         git(directory, &["rev-parse", "HEAD"]).unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_part_is_behind_only_when_its_directory_changed_upstream() {
         behind_scenario();
@@ -291,6 +301,7 @@ mod tests {
     /// A pre-push hook in a linked worktree runs with `GIT_DIR` (and friends) set to that repo,
     /// and `verify` runs these tests from it. The scenario is rerun in a child process with that
     /// environment pointing at a decoy repo, which must come out untouched.
+    #[cfg(unix)]
     #[test]
     fn git_ignores_a_repo_inherited_from_a_calling_git() {
         const CHILD: &str = "MIO_TEST_INHERITED_GIT_DIR";
@@ -317,6 +328,7 @@ mod tests {
         assert_eq!(git(&decoy, &["status", "--porcelain"]).as_deref(), Some(""));
     }
 
+    #[cfg(unix)]
     fn behind_scenario() {
         let temp = tempfile::tempdir().unwrap();
         let (origin, clone, root) = (temp.path().join("origin"), temp.path().join("clone"), temp.path().join("root"));
@@ -364,6 +376,47 @@ mod tests {
         assert_eq!(quiet.everything(), [Part::Repo]);
     }
 
+    #[test]
+    fn powershell_quoting_doubles_the_quote() {
+        assert_eq!(powershell_quote("it's"), "'it''s'");
+        assert_eq!(powershell_quote("C:\\Mio"), "'C:\\Mio'");
+    }
+
+    /// The header of `winget upgrade` and the summary below it change between versions, so only
+    /// the rows between the dashes and the first empty line are counted.
+    #[test]
+    fn winget_rows_are_counted_between_the_dashes_and_the_blank_line() {
+        let output = concat!(
+            "Namn\tID\tVersion\tTillgänglig\tKälla\n",
+            "-------\t------\t-------\t-----------\t-----\n",
+            "Mozilla Firefox\tMozilla.Firefox\t140.0\t142.0\twinget\n",
+            "Git\tGit.Git\t2.45.0\t2.46.0\twinget\n",
+            "\n",
+            "2 uppgraderingar tillgängliga.\n",
+        );
+        assert_eq!(count_winget_packages(output), 2);
+        assert_eq!(count_winget_packages("Det gick inte att hitta några installerade paket som kan uppgraderas.\n"), 0);
+        assert_eq!(count_winget_packages(""), 0);
+    }
+
+    /// The Windows script is only ever run by a person, so this asks PowerShell itself whether it
+    /// parses, which is the closest CI on the Windows machine can get without running winget.
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_script_is_valid_powershell() {
+        let text = script(Path::new(r"C:\Mio kopia"), &[Part::Repo, Part::Panel, Part::System], false);
+        let path = std::env::temp_dir().join(format!("mio-kontroll-test-{}.ps1", std::process::id()));
+        std::fs::write(&path, text.as_bytes()).unwrap();
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoLogo", "-NoProfile", "-Command", "$null = [scriptblock]::Create((Get-Content -Raw -LiteralPath $env:MIO_TEST_SCRIPT))"])
+            .env("MIO_TEST_SCRIPT", &path)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn the_script_stops_at_the_first_error_and_quotes_the_path() {
         let script = script(Path::new("/home/a b/it's/Mio"), &[Part::Repo, Part::Gateway, Part::Panel, Part::System], false);

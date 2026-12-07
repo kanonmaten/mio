@@ -1,4 +1,6 @@
-//! Uppdateringar against a fake probe and terminal: the rows, "Uppdatera allt" and the dirty-repo stop.
+//! The update page against a fake probe and terminal, on Linux: its steps are the Linux installers,
+//! which Windows does not have yet.
+#![cfg(unix)]
 
 use std::sync::{Arc, Mutex};
 

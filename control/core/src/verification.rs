@@ -6,13 +6,22 @@ use std::process::Stdio;
 
 use serde_json::Value;
 
-/// Where the panel keeps the verifier's logs and receipt: `$XDG_STATE_HOME/mio-control/verifiering`.
+/// Where the panel keeps the verifier's logs and receipt: `$XDG_STATE_HOME/mio-control/verifiering`
+/// on Linux, `%LOCALAPPDATA%\mio-controlerifiering` on Windows, which has neither variable.
 pub fn logs_dir() -> Option<PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
-    Some(state.join("mio-control/verifiering"))
+    #[cfg(unix)]
+    {
+        let state = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
+        Some(state.join("mio-control/verifiering"))
+    }
+    #[cfg(windows)]
+    {
+        let state = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|path| path.is_absolute())?;
+        Some(state.join("mio-control/verifiering"))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

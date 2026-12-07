@@ -235,7 +235,7 @@ pub fn backup_card(overview: &Overview, now: u64, utc_offset: impl Fn(u64) -> i6
     if backup.count > 0 {
         card = card.row("Sparade", backup.summary());
     }
-    Some(card.row("Plats", BACKUP_DIRECTORY).note("Mio tar en kopia varje natt medan telefonen laddar. Du återställer en kopia i appen under Inställningar."))
+    Some(card.when_some(BACKUP_DIRECTORY, |card, folder| card.row("Plats", folder)).note("Mio tar en kopia varje natt medan telefonen laddar. Du återställer en kopia i appen under Inställningar."))
 }
 
 /// The local time zone's offset from UTC at a time, in seconds; 0 if the time is out of range.

@@ -148,6 +148,12 @@ mod tests {
     #[test]
     fn a_closed_port_is_refused() {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        assert_eq!(get(port, "/health", None, Duration::from_millis(500)), Err(HttpError::Refused));
+        let answer = get(port, "/health", None, Duration::from_millis(500));
+        // Windows drops the SYN for a port inside one of its reserved ranges instead of refusing
+        // it, which reads as a timeout. Nothing answered either way; only Linux can be strict.
+        #[cfg(unix)]
+        assert_eq!(answer, Err(HttpError::Refused));
+        #[cfg(windows)]
+        assert!(matches!(answer, Err(HttpError::Refused | HttpError::TimedOut)), "{answer:?}");
     }
 }

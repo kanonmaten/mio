@@ -48,10 +48,10 @@ fn open(cx: &mut TestAppContext, page: Page) -> (gpui_kit::AnyWindowHandle, Enti
         cx.set_global(ComputerBackend {
             inhibit: Arc::new(move || {
                 *inhibitions.lock().unwrap() += 1;
-                Ok(Box::new(()) as Box<dyn Any>)
+                Ok(Box::new(()) as Box<dyn Any + Send + Sync>)
             }),
             preferences: Some(folder.join("mio-control/installningar")),
-            autostart: Some(folder.join("autostart/app.mio.control.desktop")),
+            autostart: Arc::new(crate::fakes::FileLoginEntry(folder.join("autostart/app.mio.control.desktop"))),
         });
     });
     let status = cx.update(|cx| cx.new(|_| StatusModel::default()));
@@ -84,6 +84,8 @@ fn step(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle, act: impl Fn
     cx.run_until_parked();
 }
 
+/// The gateway and Pianissimo are installed by the Linux scripts; Windows has no step to click.
+#[cfg(unix)]
 #[gpui_kit::test]
 fn the_guide_starts_at_the_gateway_and_installs_it_in_the_terminal(cx: &mut TestAppContext) {
     let (handle, shell, fakes) = open(cx, Page::Setup);
