@@ -1,0 +1,16 @@
+server/tests/backup.rs
+  h_a759e5206b5e79 247-250,255-257
+server/tests/common/mod.rs
+  h_a759e5206b5e79 245-247
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ec49bcac8ad742edaebf97a60a88a27142b284ad",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
