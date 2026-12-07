@@ -155,12 +155,13 @@ fn json_bytes(value: &Value) -> Vec<u8> {
     bytes
 }
 
-/// A provider key as pasted: one line of printable ASCII without spaces.
+/// A provider key as pasted: one line of printable ASCII without spaces. Bedrock API keys are
+/// short-lived bearer keys that can be longer than 512 bytes, so the bound is 2048.
 fn provider_key(input: &[u8]) -> Result<String, String> {
     let text = std::str::from_utf8(input).map_err(|_| "Nyckeln måste vara text.".to_owned())?;
     let key = text.strip_suffix('\n').unwrap_or(text);
     let key = key.strip_suffix('\r').unwrap_or(key).trim();
-    if key.is_empty() || key.len() > 512 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+    if key.is_empty() || key.len() > 2048 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err("Nyckeln ser inte ut som en API-nyckel (en rad utan mellanslag).".to_owned());
     }
     Ok(key.to_owned())

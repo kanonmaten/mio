@@ -1,5 +1,6 @@
-//! Anthropic (reviewed), Mistral, NVIDIA NIM, OpenAI, OpenRouter and Gemini (candidates) without
-//! network: request shape, answers, refusals, cut-off and too-large requests, errors, and the per-provider budget.
+//! Anthropic (reviewed), Mistral, NVIDIA NIM, OpenAI, OpenRouter, Gemini and Bedrock (candidates)
+//! without network: request shape, answers, refusals, cut-off and too-large requests, errors, and the
+//! per-provider budget.
 
 mod common;
 
@@ -362,4 +363,41 @@ fn bedrock_uses_its_stockholm_openai_address_with_a_bearer_key() {
     assert!(lesson.reasoning.reasons());
     let request = build_for_profile(lesson, "fixture-bedrock", &create_task_request(Mode::Lesson, &payload())).unwrap();
     assert_eq!(request.body["reasoning_effort"], "medium");
+}
+
+#[test]
+fn bedrock_answers_refusals_cut_offs_and_errors() {
+    // Bedrock's OpenAI-compatible endpoint answers in the chat shape its page documents; this pins
+    // what those answers and HTTP errors become in Mio before any real trial (MIO-69).
+    let profile = candidate_profile("bedrock", "mistral.ministral-3-14b-instruct").unwrap();
+    let envelope = |finish: &str, text: &str| {
+        json!({ "id": "chatcmpl_01", "model": "mistral.ministral-3-14b-instruct",
+            "choices": [{ "finish_reason": finish, "message": { "role": "assistant", "content": text } }],
+            "usage": { "prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150 } })
+    };
+    let read = |data: &Value| normalize_provider_response(data, &profile, &|_| None);
+    let answer = read(&envelope("stop", r#"{"answer":"Uppgift 7."}"#)).unwrap();
+    assert_eq!((answer.finish, answer.text.as_deref()), (Finish::Completed, Some(r#"{"answer":"Uppgift 7."}"#)));
+    let usage = answer.usage.unwrap();
+    assert_eq!((usage.input_tokens, usage.output_tokens, usage.total_tokens), (Some(120), Some(30), Some(150)));
+    assert_eq!(read(&envelope("content_filter", "")).unwrap().finish, Finish::Refused);
+    assert_eq!(read(&envelope("length", r#"{"answ"#)).unwrap().finish, Finish::Truncated);
+    // An unknown finish reason is never passed on, and visible thinking breaks the contract.
+    assert_eq!(read(&envelope("tool_calls", "{}")).unwrap_err().0, "provider_invalid_response");
+    let mut thinking = envelope("stop", "{}");
+    thinking["choices"][0]["message"]["reasoning_content"] = json!("chain of thought");
+    assert_eq!(read(&thinking).unwrap_err().0, "provider_parameters");
+    // HTTP errors map by status like the other chat providers: the bearer key, the per-model quota
+    // and a too-large request land in Mio's categories, and provider text never leaves.
+    let error = || json!({ "error": { "message": "provider text never leaves" } });
+    let category = |status: u16| normalize_provider_error(status, Some(&error()), None, 0).category;
+    assert_eq!(category(401), "provider_authentication");
+    assert_eq!(category(403), "provider_account");
+    assert_eq!(category(404), "provider_model_unavailable");
+    assert_eq!(category(429), "provider_quota");
+    // Too large is never a reason to wait: the app shrinks or splits the work.
+    assert_eq!(category(413), "provider_request_too_large");
+    assert_eq!(category(400), "provider_parameters");
+    assert_eq!(category(560), "provider_infrastructure");
+    assert_eq!(normalize_provider_error(429, Some(&error()), Some("12"), 0).retry_after, Some(12));
 }
