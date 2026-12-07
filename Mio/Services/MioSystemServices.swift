@@ -95,17 +95,19 @@ final class MioSystemServices {
 
     /// One cancellable refresh for the health line and "Kontrollera allt". Every call below reaches a
     /// system daemon, so a sheet that closes mid-check stops the chain instead of leaving it running:
-    /// no call starts after the view is gone, and an answer that arrives late is dropped (MIO-63).
+    /// no call starts after the view is gone, and an answer that arrives late is dropped. The reads are
+    /// published together at the end, so an interrupted refresh leaves the earlier answer whole instead
+    /// of half of a new one (MIO-63).
     func refresh() async {
+        guard !Task.isCancelled else { return }
         let token = healthRefresh.begin()
         guard let status = await healthRefresh.read(token: token, {
             await notificationCenter.notificationSettings().authorizationStatus
         }) else { return }
-        notificationStatus = status
         guard let requests = await healthRefresh.read(token: token, {
             await notificationCenter.pendingNotificationRequests()
         }) else { return }
-        reminders = requests.filter { $0.identifier.hasPrefix("mio.") }.map { request in
+        let pending = requests.filter { $0.identifier.hasPrefix("mio.") }.map { request in
             let trigger = request.trigger as? UNCalendarNotificationTrigger
             let daily = MioDailyReminder.allCases.first { MioDailyDigest.belongs(request.identifier, to: $0.id) }
             return MioPendingReminder(
@@ -120,23 +122,34 @@ final class MioSystemServices {
             }
             return $0.id < $1.id
         }
-        // AlarmKit reads this synchronously on its daemon, so the check happens right before it and
-        // the value is dropped when the view has gone meanwhile.
+        // AlarmKit reads its authorization synchronously on the daemon, so it is one more read in the
+        // chain and not a write: the sheet may close while the alarm list is being fetched below.
         guard let state = await healthRefresh.read(token: token, { alarmManager.authorizationState }) else { return }
-        alarmStatus = state
+        var current: [Alarm] = []
+        var failure: String?
         if state == .authorized {
             do {
                 // The alarm list is a synchronous daemon read; keep it off the main actor.
-                let current = try await Task.detached(priority: .userInitiated) { try AlarmManager.shared.alarms }.value
-                guard healthRefresh.accepts(token) else { return }
-                alarms = current.sorted { $0.id.uuidString < $1.id.uuidString }
-                rememberAlarmIDs(Set(alarms.map(\.id)))
+                current = try await Task.detached(priority: .userInitiated) { try AlarmManager.shared.alarms }.value
+                current.sort { $0.id.uuidString < $1.id.uuidString }
             } catch {
-                guard healthRefresh.accepts(token) else { return }
-                errorMessage = "Kunde inte läsa Mios alarm. \(MioErrorText.action(for: error))"
+                failure = "Kunde inte läsa Mios alarm. \(MioErrorText.action(for: error))"
             }
+        }
+        // The one write: either every field is the newer answer and the view is still there, or nothing
+        // changes, so a view never shows one field from this refresh and another from the previous one.
+        guard !Task.isCancelled, healthRefresh.accepts(token) else { return }
+        notificationStatus = status
+        reminders = pending
+        alarmStatus = state
+        if let failure {
+            // The previous alarm list stays: a failed read keeps what the last good one showed.
+            errorMessage = failure
         } else {
-            alarms = []
+            alarms = current
+            if state == .authorized {
+                rememberAlarmIDs(Set(current.map(\.id)))
+            }
         }
     }
 
