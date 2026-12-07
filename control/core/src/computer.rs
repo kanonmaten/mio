@@ -1,31 +1,18 @@
-//! Datorn: the panel's own preferences, the login entry and keeping the computer awake.
+//! Datorn: the panel's own preferences. What it does to the computer itself — the login entry and
+//! keeping it awake — is behind [`crate::platform`].
 
 use std::path::{Path, PathBuf};
 
-use zbus::Connection;
+use crate::platform;
 
-/// The login entry `control/install.sh` installs, kept identical so the toggle can restore it.
-pub const AUTOSTART_ENTRY: &str = include_str!("../../desktop/app.mio.control-autostart.desktop");
-
-/// `$XDG_CONFIG_HOME`, or `~/.config`.
-pub fn config_home() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-}
-
-pub fn autostart_path() -> Option<PathBuf> {
-    Some(config_home()?.join("autostart/app.mio.control.desktop"))
-}
-
+/// `$XDG_CONFIG_HOME/mio-control/installningar`, or `%APPDATA%\mio-control\installningar`.
 pub fn preferences_path() -> Option<PathBuf> {
-    Some(config_home()?.join("mio-control/installningar"))
+    platform::preferences_path()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preferences {
-    /// Hold a KDE power inhibition for as long as the panel runs.
+    /// Hold sleep off for as long as the panel runs.
     pub keep_awake: bool,
     /// Show the tray icon. Without it the window opens at start and closing it quits the panel.
     pub tray: bool,
@@ -89,53 +76,6 @@ impl Preferences {
     }
 }
 
-/// Writes or removes the login entry.
-pub fn set_autostart(path: &Path, on: bool) -> Result<(), String> {
-    let result = if on {
-        path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, AUTOSTART_ENTRY))
-    } else {
-        match std::fs::remove_file(path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
-    };
-    result.map_err(|_| "Kunde inte ändra start vid inloggning.".to_owned())
-}
-
-const POWER: &str = "org.freedesktop.PowerManagement";
-const INHIBIT_PATH: &str = "/org/freedesktop/PowerManagement/Inhibit";
-const INHIBIT: &str = "org.freedesktop.PowerManagement.Inhibit";
-
-/// A held inhibition of sleep. KDE's power management (PowerDevil) keeps it until it is released
-/// or the connection closes, so a crashed panel never keeps the computer awake.
-pub struct Inhibition {
-    connection: Connection,
-    cookie: u32,
-}
-
-pub fn inhibit() -> Result<Inhibition, String> {
-    let unavailable = |_| "Skrivbordet tar inte emot begäran om att hålla datorn vaken (org.freedesktop.PowerManagement saknas).".to_owned();
-    let connection = zbus::block_on(Connection::session()).map_err(unavailable)?;
-    let cookie = zbus::block_on(async {
-        let reply = connection
-            .call_method(Some(POWER), INHIBIT_PATH, Some(INHIBIT), "Inhibit", &("Mio Kontroll", "Mio transkriberar och svarar telefonen"))
-            .await?;
-        reply.body().deserialize::<u32>()
-    })
-    .map_err(unavailable)?;
-    Ok(Inhibition { connection, cookie })
-}
-
-impl Drop for Inhibition {
-    fn drop(&mut self) {
-        // zbus 6 has no blocking API and no async drop, so the release is one `block_on` here. That
-        // still works whatever thread drops this: the connection runs on the zruntime of the thread
-        // that made `inhibit()`, and zruntime's helper thread drives it while no `block_on` runs
-        // there, so a release from the panel's thread waits for that request and no longer.
-        let _ = zbus::block_on(self.connection.call_method(Some(POWER), INHIBIT_PATH, Some(INHIBIT), "UnInhibit", &(self.cookie,)));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,16 +94,5 @@ mod tests {
         let path = temp.path().join("mio-control/installningar");
         preferences.save(&path).unwrap();
         assert_eq!(Preferences::load(&path), preferences);
-    }
-
-    #[test]
-    fn the_login_entry_is_written_and_removed() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("autostart/app.mio.control.desktop");
-        set_autostart(&path, true).unwrap();
-        assert!(std::fs::read_to_string(&path).unwrap().contains("Exec=/usr/local/bin/mio-control\n"));
-        set_autostart(&path, false).unwrap();
-        assert!(!path.exists());
-        set_autostart(&path, false).unwrap();
     }
 }

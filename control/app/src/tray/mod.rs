@@ -1,15 +1,23 @@
-//! The tray icon (StatusNotifierItem, which KDE Plasma shows): status dot, tooltip and menu.
+//! The tray icon: the status dot, the tooltip and the menu. What draws it differs — KDE's
+//! StatusNotifierItem through `ksni` on Linux, `Shell_NotifyIcon` through `tray-icon` on Windows —
+//! so [`TrayHost`] is the only thing the pages and the model know about.
+
+use std::sync::Arc;
 
 use async_channel::{Receiver, Sender};
 use gpui_kit::{App, Global};
-use ksni::blocking::{Handle, TrayMethods as _};
 use mio_control_core::command::{Command, Unit, UnitAction};
 use mio_control_core::status::{Alert, UnitState};
-use mio_control_core::tray_icon::{TrayStatus, render_argb};
+use mio_control_core::tray_icon::TrayStatus;
 
 use crate::{desktop, model, operation, window};
 
-/// What the tray asks the app to do; sent from ksni's thread to GPUI's foreground.
+#[cfg(unix)]
+mod linux;
+#[cfg(windows)]
+mod windows;
+
+/// What the tray asks the app to do; sent from the tray's own thread to GPUI's foreground.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
     Show,
@@ -22,89 +30,74 @@ pub enum TrayCommand {
     Quit,
 }
 
-pub struct MioTray {
-    status: Option<TrayStatus>,
-    summary: String,
-    gateway: UnitState,
-    commands: Sender<TrayCommand>,
+/// What the dot, the tooltip and the menu show; one value per reading of the status.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayState {
+    pub status: Option<TrayStatus>,
+    pub summary: String,
+    pub gateway: UnitState,
 }
 
-impl MioTray {
-    fn send(&self, command: TrayCommand) {
-        // The receiver lives as long as the app; a closed channel means the app is quitting.
-        let _ = self.commands.send_blocking(command);
+impl Default for TrayState {
+    fn default() -> Self {
+        Self { status: None, summary: "Läser status …".into(), gateway: UnitState::Unknown }
     }
 }
 
-impl ksni::Tray for MioTray {
-    fn id(&self) -> String {
-        "app.mio.control".into()
-    }
-
-    fn title(&self) -> String {
-        "Mio Kontroll".into()
-    }
-
-    fn activate(&mut self, _x: i32, _y: i32) {
-        self.send(TrayCommand::Show);
-    }
-
-    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        [22, 32, 48, 64]
-            .into_iter()
-            .map(|size| ksni::Icon { width: size, height: size, data: render_argb(size as u32, self.status) })
-            .collect()
-    }
-
-    fn tool_tip(&self) -> ksni::ToolTip {
-        ksni::ToolTip { title: "Mio Kontroll".into(), description: self.summary.clone(), ..Default::default() }
-    }
-
-    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        use ksni::menu::StandardItem;
-        let item = |label: &str, command: TrayCommand, enabled: bool| -> ksni::MenuItem<Self> {
-            StandardItem {
-                label: label.into(),
-                enabled,
-                activate: Box::new(move |tray: &mut Self| tray.send(command)),
-                ..Default::default()
-            }
-            .into()
-        };
+impl TrayState {
+    fn menu(&self) -> Vec<(&'static str, TrayCommand, bool)> {
         let gateway_runs = self.gateway == UnitState::Running;
         let gateway_stopped = matches!(self.gateway, UnitState::Stopped | UnitState::Failed);
         vec![
-            item("Öppna Mio Kontroll", TrayCommand::Show, true),
-            ksni::MenuItem::Separator,
-            item("Starta om gatewayen", TrayCommand::Restart(Unit::Gateway), gateway_runs),
-            item("Starta om Pianissimo", TrayCommand::Restart(Unit::Transcription), true),
+            ("Öppna Mio Kontroll", TrayCommand::Show, true),
+            ("", TrayCommand::Show, true),
+            ("Starta om gatewayen", TrayCommand::Restart(Unit::Gateway), gateway_runs),
+            ("Starta om Pianissimo", TrayCommand::Restart(Unit::Transcription), true),
             if gateway_stopped {
-                item("Starta AI på datorn", TrayCommand::ResumeAi, true)
+                ("Starta AI på datorn", TrayCommand::ResumeAi, true)
             } else {
-                item("Pausa AI på datorn", TrayCommand::PauseAi, gateway_runs)
+                ("Pausa AI på datorn", TrayCommand::PauseAi, gateway_runs)
             },
-            item("Visa parningskod …", TrayCommand::ShowPairing, true),
-            ksni::MenuItem::Separator,
-            item("Avsluta", TrayCommand::Quit, true),
+            ("Visa parningskod …", TrayCommand::ShowPairing, true),
+            ("", TrayCommand::Quit, true),
+            ("Avsluta", TrayCommand::Quit, true),
         ]
     }
 }
 
-struct TrayHandle(Handle<MioTray>);
+/// The tray icon on this platform. `update` may be called from any thread.
+pub trait TrayHost: Send + Sync {
+    /// Keeps the dot, the tooltip and the menu in step with the status.
+    fn update(&self, state: &TrayState);
+}
+
+struct TrayHandle(Arc<dyn TrayHost>);
 
 impl Global for TrayHandle {}
 
-/// Starts the tray service on its own thread. Without a tray host the app still runs and the
-/// window can be opened with `mio-control --visa`.
+/// Starts the tray on its own thread. Without a tray host the app still runs and the window can be
+/// opened with `mio-control --visa`.
 pub fn spawn(cx: &mut App) -> Receiver<TrayCommand> {
     let (sender, receiver) = async_channel::unbounded();
-    let tray = MioTray { status: None, summary: "Läser status …".into(), gateway: UnitState::Unknown, commands: sender };
-    // Plasma's tray may start after the app at login; assume it is there and let ksni wait.
-    match tray.assume_sni_available(true).spawn() {
-        Ok(handle) => cx.set_global(TrayHandle(handle)),
+    match host(cx, sender) {
+        Ok(()) => {}
         Err(error) => eprintln!("mio-control: systemfältet gick inte att starta: {error}"),
     }
     receiver
+}
+
+#[cfg(unix)]
+fn host(cx: &mut App, commands: Sender<TrayCommand>) -> Result<(), String> {
+    let host = linux::spawn(commands)?;
+    cx.set_global(TrayHandle(host));
+    Ok(())
+}
+
+#[cfg(windows)]
+fn host(cx: &mut App, commands: Sender<TrayCommand>) -> Result<(), String> {
+    let host = windows::spawn(commands)?;
+    cx.set_global(TrayHandle(host));
+    Ok(())
 }
 
 /// Keeps the dot, tooltip and menu in step with the status, and turns alerts into notifications.
@@ -113,11 +106,7 @@ pub fn follow_status(cx: &mut App) {
     cx.observe(&status, |status, cx| {
         let overview = status.read(cx).overview().clone();
         if let Some(handle) = cx.try_global::<TrayHandle>() {
-            handle.0.update(|tray| {
-                tray.status = overview.tray_status();
-                tray.summary = overview.summary();
-                tray.gateway = overview.gateway_unit.clone();
-            });
+            handle.0.update(&TrayState { status: overview.tray_status(), summary: overview.summary(), gateway: overview.gateway_unit.clone() });
         }
     })
     .detach();

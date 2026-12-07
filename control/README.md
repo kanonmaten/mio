@@ -18,6 +18,25 @@ Skriptet bygger panelen (första gången cirka tio minuter) och installerar `mio
 
 Panelen läser repot den byggdes i (för uppdateringar och verifiering), så flytta inte repot efter installationen. Flyttar du det, kör `./control/install.sh` igen från den nya platsen.
 
+## Windows
+
+Panelen går att bygga och köra på Windows. Allt som skiljer systemen ligger i `core/src/platform/`, med en implementation för Linux och en för Windows, så sidorna ser likadana ut på båda.
+
+```powershell
+.\control\install.ps1              # bygger och installerar i %LOCALAPPDATA%\Mio Kontroll
+.\control\install.ps1 -UtanAutostart
+```
+
+Skriptet bygger panelen i release och kopierar `mio-control.exe` till `%LOCALAPPDATA%\Mio Kontroll`. Det kräver inga administratörsrättigheter. Starta den med `mio-control.exe --visa` eller med posten som skapas vid inloggning.
+
+Det som fungerar: ikonen i meddelandefältet med samma meny och samma prick, att hålla datorn vaken (`SetThreadExecutionState`), start vid inloggning (värdet `Mio Kontroll` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), systemuppdateringar (`winget upgrade`), tjänsternas läge ur Windows tjänstehanterare och loggar ur tjänsternas egna loggfiler i `%ProgramData%\Mio\logs`.
+
+**Det som inte fungerar än:** allt som går genom rothjälparen, alltså att spara inställningar, byta leverantörsnyckel, byta token, styra tjänsterna och visa parningskoden. Panelen säger det rakt ut när du försöker. Skälet står under [Lösenord och rättigheter](#lösenord-och-rättigheter): Windows har ingen motsvarighet till polkit-regeln som svarar utan lösenord var femte sekund. Av samma skäl vägrar portvakten som hindrar ett annat program från att fånga en tjänstetoken. Tills den frågan är avgjord går fjärrkontrollen av datorn bara på Linux.
+
+Gatewayen och Pianissimo har inga Windows-installationer, så deras rader under Uppdateringar och stegen i Kom igång finns inte där. Fliken Verifiering kör `mio-verify verify` som på Linux.
+
+Inget av det här är provat i en riktig skrivbordssession på Windows: panelen, ikonen och alla Windows-implementationerna är bara byggda, testade och klippta.
+
 ## Sidorna
 
 Översikt har ett kort per del: gatewayen med dagens kvot, Pianissimo med modell, precision och antal egna ord, Tailscale, GPU:n, nattuppdateringen och senaste verifieringen. Tjänsterna kan startas om härifrån. Har gatewayen säkerhetskopior visar ett kort när den senaste kopian från telefonen togs ("i natt 03:12", "för 3 dagar sedan"), hur många kopior som sparas och hur mycket de tar sammanlagt, och att de ligger i `/var/lib/mio-gateway/backups/`. Kortet blir gult när senaste kopian är äldre än 48 timmar, eftersom telefonen ska ta en varje natt. En kopia återställs i appen under Inställningar, inte här. En äldre gateway utan säkerhetskopior visar inget kort.
@@ -41,6 +60,8 @@ På Datorn kan panelen hålla datorn vaken så länge den kör, starta vid inlog
 Ikonens meny har Öppna, omstart av gatewayen och Pianissimo, Pausa AI på datorn (stoppar gatewayen), Visa parningskod och Avsluta. Pricken på ikonen är grön när allt kör, bärnstensfärgad när något startar, laddar eller inte är installerat eller när dagens kvot nästan är slut eller senaste säkerhetskopian är äldre än 48 timmar, och röd när en tjänst har stannat, gatewayen inte svarar eller Tailscale inte är inloggat. Stannar en tjänst, eller startar gatewayen eller Pianissimo fler än tre gånger på tio minuter, kommer också en skrivbordsnotis. Omstarterna räknas ur systemd:s rader i journalen, så de syns bara om ditt konto får läsa den (gruppen `systemd-journal`). Samma notis kommer högst en gång på tio minuter.
 
 ## Lösenord och rättigheter
+
+Det här avsnittet gäller Linux. På Windows finns ingen förhöjd hjälpare än, se [Windows](#windows).
 
 Panelen kör som du. Det som skriver i `/etc`, styr tjänsterna eller läser hemligheter går genom rothjälparen via `pkexec`, med en fast lista av kommandon och inga sökvägar från panelen. KDE frågar efter lösenordet en gång och minns det några minuter. Parningskoden kräver alltid lösenord. Statusen som översikten läser var femte sekund kräver inget lösenord; hjälparen svarar då bara på `gateway` eller `pianissimo` och skickar tjänstens token bara till en port som tjänstens eget konto lyssnar på.
 
@@ -67,8 +88,11 @@ Gatewayen, Pianissimo och deras inställningar påverkas inte.
 | `helper/` | `mio-control-helper`, som körs som root via `pkexec` |
 | `app/` | `mio-control`: fönstret, sidorna och ikonen i systemfältet |
 | `polkit/`, `desktop/` | Polkit-regler, programmenyn, inloggningen och ikonen |
+| `install.sh`, `install.ps1` | Installation på Linux respektive Windows |
 
 ## Utveckla
+
+Samma två kommandon gäller på båda systemen.
 
 ```bash
 cd control && cargo test --locked --workspace && cargo clippy --locked --workspace --all-targets -- -D warnings

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{App, Global, Task};
 use mio_control_core::command::Command;
 use mio_control_core::helper_client::{HelperError, run_helper};
+use mio_control_core::platform;
 
 pub type HelperFn = Arc<dyn Fn(&Command, Option<&[u8]>) -> Result<Vec<u8>, HelperError> + Send + Sync>;
 pub type CatalogFn = Arc<dyn Fn() -> Result<Vec<u8>, String> + Send + Sync>;
@@ -26,15 +27,15 @@ impl Global for Backend {}
 /// Models that support structured output, the only kind the gateway could ever use.
 const OPENROUTER_MODELS: &str = "https://openrouter.ai/api/v1/models?supported_parameters=structured_outputs";
 
-/// Where `server/install.sh` puts the gateway.
-pub const GATEWAY: &str = "/opt/mio-gateway/mio-gateway";
-
 impl Backend {
     pub fn system() -> Self {
         Self {
             helper: Arc::new(|command: &Command, stdin: Option<&[u8]>| run_helper(command, stdin)),
             catalog: Arc::new(|| {
-                let output = std::process::Command::new(GATEWAY)
+                // The gateway is installed by `server/install.sh`, which has no Windows version.
+                let gateway = platform::gateway_program()
+                    .ok_or_else(|| "AI-gatewayen är inte installerad. Kör server/install.sh först.".to_owned())?;
+                let output = std::process::Command::new(gateway)
                     .arg("granskade-modeller")
                     .stdin(std::process::Stdio::null())
                     .output()

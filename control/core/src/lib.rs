@@ -1,4 +1,6 @@
 //! Mio Kontroll's core: everything that does not need a window, so it is tested on Linux and in CI.
+//!
+//! What differs between Linux and Windows sits behind [`platform`], one trait per capability.
 
 pub mod ai_settings;
 pub mod atomic;
@@ -12,11 +14,15 @@ pub mod helper_client;
 pub mod http;
 pub mod journal;
 pub mod pairing;
+pub mod platform;
 pub mod probe;
 pub mod settings;
 pub mod setup;
 pub mod socket_owner;
 pub mod status;
+// The default terminal is a freedesktop matter; Windows runs scripts through PowerShell instead
+// (`platform::windows`).
+#[cfg(unix)]
 pub mod terminal;
 pub mod token;
 pub mod transcription_settings;

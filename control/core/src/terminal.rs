@@ -15,7 +15,7 @@ use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use crate::computer::config_home;
+use crate::platform::unix::config_home;
 
 /// The program and arguments that open the default terminal running `command`.
 #[derive(Debug, PartialEq, Eq)]

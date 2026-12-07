@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! The helper against a temporary root with fake programs: no real `/etc`, systemd or Tailscale.
 
 use std::cell::RefCell;

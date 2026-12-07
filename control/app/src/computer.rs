@@ -8,18 +8,33 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, v_flex};
 use gpui_kit::{App, Context, Global, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
-use mio_control_core::computer::{Preferences, autostart_path, inhibit, preferences_path, set_autostart};
+use mio_control_core::computer::{Preferences, preferences_path};
+use mio_control_core::platform::{self, LoginEntry};
 
 use crate::parts::{page_header, section};
 
-pub type InhibitFn = Arc<dyn Fn() -> Result<Box<dyn Any>, String> + Send + Sync>;
+pub type InhibitFn = Arc<dyn Fn() -> Result<Box<dyn Any + Send + Sync>, String> + Send + Sync>;
+
+/// This computer's own login entry, behind the panel's trait.
+struct SystemLoginEntry;
+
+impl LoginEntry for SystemLoginEntry {
+    fn is_enabled(&self) -> bool {
+        platform::login_entry().is_enabled()
+    }
+
+    fn set(&self, on: bool) -> Result<(), String> {
+        platform::login_entry().set(on)
+    }
+}
 
 /// Where Datorn reads and writes; tests point it at a temporary folder and a fake inhibition.
 #[derive(Clone)]
 pub struct ComputerBackend {
     pub inhibit: InhibitFn,
     pub preferences: Option<PathBuf>,
-    pub autostart: Option<PathBuf>,
+    /// The login entry: a `.desktop` file on Linux, a value in the registry on Windows.
+    pub autostart: Arc<dyn LoginEntry + Send + Sync>,
 }
 
 impl Global for ComputerBackend {}
@@ -27,9 +42,9 @@ impl Global for ComputerBackend {}
 impl ComputerBackend {
     pub fn system() -> Self {
         Self {
-            inhibit: Arc::new(|| inhibit().map(|held| Box::new(held) as Box<dyn Any>)),
+            inhibit: Arc::new(|| platform::power().inhibit()),
             preferences: preferences_path(),
-            autostart: autostart_path(),
+            autostart: Arc::new(SystemLoginEntry),
         }
     }
 }
@@ -40,7 +55,7 @@ fn backend(cx: &App) -> ComputerBackend {
 
 /// The held inhibition; dropping it lets the computer sleep again.
 #[derive(Default)]
-struct Awake(Option<Box<dyn Any>>);
+struct Awake(Option<Box<dyn Any + Send + Sync>>);
 
 impl Global for Awake {}
 
@@ -84,7 +99,7 @@ impl Render for ComputerPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let preferences = preferences(cx);
-        let autostart = backend(cx).autostart.is_some_and(|path| path.exists());
+        let autostart = backend(cx).autostart.is_enabled();
         let muted = |text: &str| div().text_sm().text_color(theme.muted_foreground).child(text.to_owned());
         v_flex().size_full().p_4().gap_3()
             .child(page_header("Datorn", "Hur panelen och datorn beter sig medan Mio används.", cx))
@@ -98,13 +113,11 @@ impl Render for ComputerPage {
                     }
                     cx.notify();
                 })))
-            .child(muted("KDE:s energihantering låter då bli att söva datorn, så att telefonen alltid når Pianissimo och AI. Skärmen kan fortfarande släckas."))
+            .child(muted("Datorns energihantering låter då bli att söva datorn, så att telefonen alltid når Pianissimo och AI. Skärmen kan fortfarande släckas."))
             .child(section("Start"))
             .child(Switch::new("autostart").label("Starta Mio Kontroll vid inloggning").checked(autostart)
                 .on_change(cx.listener(|_, on: &bool, window, cx| {
-                    if let Some(path) = backend(cx).autostart
-                        && let Err(message) = set_autostart(&path, *on)
-                    {
+                    if let Err(message) = backend(cx).autostart.set(*on) {
                         window.push_notification(Notification::error(message), cx);
                     }
                     cx.notify();

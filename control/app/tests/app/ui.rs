@@ -4,7 +4,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions, px, size};
 use mio_control::model::StatusModel;
 use mio_control::shell::{Page, Shell};
-use mio_control_core::backup::BackupStatus;
+use mio_control_core::backup::{BACKUP_DIRECTORY, BackupStatus};
 use mio_control_core::format::now_seconds;
 use mio_control_core::status::{GatewayStatus, Overview, PianissimoHealth, TailscaleStatus, TaskStatus, UnitState};
 
@@ -148,7 +148,7 @@ fn the_latest_backup_shows_when_how_many_and_where(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(window.find("backup-state").label(), Some("Aktuell"));
         assert_eq!(window.find("backup-sparade").label(), Some("3 kopior, 4,2 MB"));
-        assert_eq!(window.find("backup-plats").label(), Some("/var/lib/mio-gateway/backups/"));
+        assert_eq!(window.find("backup-plats").label(), Some(BACKUP_DIRECTORY));
         assert!(window.find("backup-note").label().is_some_and(|note| note.contains("i appen under Inställningar")));
         // "i natt", "i dag" or "i går" depending on the time zone and hour the test runs at.
         assert!(window.find("backup-senast").label().is_some_and(|when| when.starts_with("i ")));

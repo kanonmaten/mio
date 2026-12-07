@@ -17,8 +17,6 @@ path = "src/main.rs"
 [dependencies]
 mio-control-core.workspace = true
 gpui-kit.workspace = true
-# Tray via StatusNotifierItem (KDE's protocol); async-io instead of a tokio runtime.
-ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }
 # Hands tray clicks from ksni's thread to GPUI's foreground executor.
 async-channel = "2.5.0"
 # Desktop notifications when a service goes down; the version GPUI already builds.
@@ -30,3 +28,14 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3.27.0"
+
+[target."cfg(unix)".dependencies]
+# Tray via StatusNotifierItem (KDE's protocol); async-io instead of a tokio runtime.
+ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }
+
+[target."cfg(windows)".dependencies]
+# The tray icon through `Shell_NotifyIcon`, with its menu; `windows-sys` for the message loop the
+# icon's callbacks need on its own thread.
+muda = "0.22.2"
+tray-icon = { version = "0.28.0", default-features = false, features = ["muda-common-controls-v6"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
