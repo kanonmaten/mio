@@ -9,6 +9,7 @@ use mio_gateway::adapters::{
     ANTHROPIC_VERSION, Finish, build_for_profile, build_provider_request, normalize_provider_error, normalize_provider_response,
 };
 use mio_gateway::config::{Config, load_config};
+use mio_gateway::model_profiles::key_fingerprint;
 use mio_gateway::generation::fit_to_minute_budget;
 use mio_gateway::model_profiles::{Incompatible, candidate_profile, provider_profile};
 use mio_gateway::status::gateway_status_v2;
@@ -263,11 +264,18 @@ fn a_trial_sends_one_synthetic_call_per_task_and_reports_each() {
 #[test]
 fn an_approved_candidate_runs_and_an_unknown_approval_is_refused() {
     let base = [("MIO_AI_PROVIDER", "mistral"), ("MIO_AI_MODEL", "mistral-small-2603"), ("MISTRAL_API_KEY", "fixture-mistral"), ("MIO_GATEWAY_TOKEN", TOKEN)];
-    let approved = load_config(&env(&[&base[..], &[("MIO_APPROVED_CANDIDATES", "mistral=mistral-small-2603")]].concat())).unwrap();
+    let approval = format!("mistral=mistral-small-2603@{}", key_fingerprint("fixture-mistral"));
+    let approved = load_config(&env(&[&base[..], &[("MIO_APPROVED_CANDIDATES", approval.as_str())]].concat())).unwrap();
     let resolved = resolve_task_profile(&approved, "everyday");
     assert!(resolved.configured, "{:?}", resolved.configuration_error);
     let profile = mio_gateway::config::profile(resolved.config.as_ref().unwrap()).unwrap();
     assert_eq!((profile.contract_review.status, profile.contract_review.live_tested), ("approved-after-test", true));
+    // The approval belongs to the key it was tested with (MIO-78): an entry from another key, or
+    // one written before the fingerprints existed, leaves the pair locked instead of passing it on.
+    for stale in ["mistral=mistral-small-2603", "mistral=mistral-small-2603@0000000000000000"] {
+        let config = load_config(&env(&[&base[..], &[("MIO_APPROVED_CANDIDATES", stale)]].concat())).unwrap();
+        assert!(!resolve_task_profile(&config, "everyday").configured, "{stale}");
+    }
     // Another candidate stays locked; a made-up approval stops the configuration.
     let other = load_config(&env(&[&base[..], &[("MIO_APPROVED_CANDIDATES", "nvidia=qwen/qwen3.8-27b")]].concat())).unwrap();
     assert!(!resolve_task_profile(&other, "ask").configured);
@@ -284,7 +292,7 @@ fn openai_openrouter_and_gemini_stay_candidates_until_approved() {
             ("GROQ_API_KEY", "must-not-use-groq-key"), ("MIO_GATEWAY_TOKEN", TOKEN)])).unwrap();
         assert_eq!(resolve_task_profile(&config, "ask").configuration_error, Some("provider_model_incompatible"));
         // Approved after a trial, the pair runs with its own provider's key.
-        let approval = format!("{provider}={model}");
+        let approval = format!("{provider}={model}@{}", key_fingerprint("fixture-key"));
         let approved = load_config(&env(&[("MIO_AI_PROVIDER", provider), ("MIO_AI_MODEL", model), (secret, "fixture-key"),
             ("GROQ_API_KEY", "must-not-use-groq-key"), ("MIO_GATEWAY_TOKEN", TOKEN), ("MIO_APPROVED_CANDIDATES", &approval)])).unwrap();
         let resolved = resolve_task_profile(&approved, "everyday");
@@ -427,9 +435,10 @@ fn bedrock_ministral_is_reviewed_for_ask_and_everyday_only() {
     assert_eq!(sent, ["ask", "everyday"]);
     assert_eq!(provider.count(), 2);
     // A lesson on the pair is refused instead of being sent to Bedrock.
+    let approval = format!("bedrock=mistral.ministral-3-14b-instruct@{}", key_fingerprint("fixture-bedrock"));
     let config = load_config(&env(&[("MIO_AI_PROVIDER", "bedrock"), ("MIO_AI_MODEL", "mistral.ministral-3-14b-instruct"),
         ("BEDROCK_API_KEY", "fixture-bedrock"), ("MIO_GATEWAY_TOKEN", TOKEN),
-        ("MIO_APPROVED_CANDIDATES", "bedrock=mistral.ministral-3-14b-instruct")])).unwrap();
+        ("MIO_APPROVED_CANDIDATES", &approval)])).unwrap();
     assert_eq!(resolve_task_profile(&config, "lesson").configuration_error, Some("provider_model_incompatible"));
     assert!(resolve_task_profile(&config, "ask").configured);
 }

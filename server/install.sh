@@ -214,19 +214,29 @@ if $run_trial; then
             # The root-only file goes in on stdin; the answer is synthetic text and token counts.
             # Large 4 always reasons and is tried on the lesson task only.
             if result="$(sudo cat "$config" | sudo "$app_dir/mio-gateway" prova mistral "$pair_model")"; then
+                # The approval carries the fingerprint of the key it was tested with (MIO-78), so a
+                # replaced key takes the approval with it. The gateway makes the line; the script
+                # never hashes anything.
+                entry="$(sudo cat "$config" | sudo "$app_dir/mio-gateway" godkannande mistral "$pair_model")"                     || fail "Kunde inte läsa godkännandet för mistral $pair_model."
                 echo "Godkänt: mistral $pair_model"
-                approved+=("mistral=$pair_model")
+                approved+=("$entry")
             else
                 printf '%s\n' "$result"
                 fail "Provet av mistral $pair_model gick inte igenom, så Mistral godkändes inte och AI är av. Felkoden står ovan. Fel nyckel: kör ./install.sh --ny-mistral-nyckel. Annars: kör ./install.sh --prova-mistral senare, eller tryck Prova i Mio Kontroll."
             fi
         done
         # Written only after every pair passed, like the panel's helper does it. Any other
-        # approved candidates on the line are kept.
+        # approved candidates on the line are kept. An older approval of the same pair was made
+        # with another key, so a passed trial replaces it: one entry per pair (MIO-78).
         current="$(sudo sed -n 's/^MIO_APPROVED_CANDIDATES=//p' "$config" | tail -n 1)"
         IFS=',' read -r -a entries <<<"$current"
         for entry in "${approved[@]}"; do
-            [[ ",$current," == *",$entry,"* ]] || entries+=("$entry")
+            base="${entry%%@*}"
+            kept=()
+            for existing in "${entries[@]}"; do
+                [[ "${existing%%@*}" == "$base" ]] || kept+=("$existing")
+            done
+            entries=("${kept[@]}" "$entry")
         done
         line="MIO_APPROVED_CANDIDATES=$(IFS=','; printf '%s' "${entries[*]}")"
         line="${line/=,/=}"

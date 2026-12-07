@@ -9,6 +9,7 @@ use common::{Link, MODEL, Provider, TOKEN, Upstream, env, serve, with};
 use mio_gateway::adapters::build_provider_request;
 use mio_gateway::analysis::{validate_lesson_payload, validate_lesson_v2_payload, validate_lesson_v2_result};
 use mio_gateway::config::{Config, load_config};
+use mio_gateway::model_profiles::key_fingerprint;
 use mio_gateway::generation::{Spent, execute_generation};
 use mio_gateway::prompts::{LESSON_SYSTEM, LESSON_V2_PROMPT_VERSION, lesson_v2_system};
 use mio_gateway::tasks::{Mode, create_task_request};
@@ -198,10 +199,13 @@ async fn status_publishes_lesson_notes_v2_beside_v1_without_changing_the_revisio
 /// The 180 s limit for a lesson on a profile that reasons is keyed on the task, so v2 has it too.
 #[tokio::test(start_paused = true)]
 async fn a_reasoning_v2_lesson_gets_180_seconds() {
+    // The approval carries the fingerprint of the key it was tested with (MIO-78).
+    let key = "fixturemistralkey0123456789abcdef";
+    let approvals = format!("mistral=mistral-small-2603@{0},mistral=mistral-large-4-0@{0}", key_fingerprint(key));
     let reasoning = load_config(&env(&[("MIO_AI_PROVIDER", "mistral"), ("MIO_AI_MODEL", "mistral-small-2603"),
-        ("MISTRAL_API_KEY", "fixturemistralkey0123456789abcdef"), ("MIO_GATEWAY_TOKEN", TOKEN),
+        ("MISTRAL_API_KEY", key), ("MIO_GATEWAY_TOKEN", TOKEN),
         ("MIO_AI_TASK_PROFILES", r#"{"lesson":{"model":"mistral-large-4-0"}}"#),
-        ("MIO_APPROVED_CANDIDATES", "mistral=mistral-small-2603,mistral=mistral-large-4-0")])).unwrap();
+        ("MIO_APPROVED_CANDIDATES", approvals.as_str())])).unwrap();
     for (config, limit) in [(reasoning, Duration::from_secs(180)), (config(), Duration::from_secs(40))] {
         let provider = Provider::fixed(Upstream::Hang);
         let started = tokio::time::Instant::now();

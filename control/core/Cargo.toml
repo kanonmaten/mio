@@ -11,6 +11,9 @@ license.workspace = true
 # The pairing QR code drawn in the window; no image or SVG output needed.
 qrcode = { version = "0.15.0", default-features = false }
 serde_json = "1.0.154"
+# The fingerprint that binds an approval to the key it was tested with (MIO-78). The gateway
+# computes the same value in `server/src/model_profiles.rs`, so both must stay on this version.
+sha2 = "0.11.1"
 
 [dev-dependencies]
 tempfile = "3.27.0"
