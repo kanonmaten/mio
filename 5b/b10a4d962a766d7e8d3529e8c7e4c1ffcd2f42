@@ -1,0 +1,16 @@
+control/app/src/tray/linux.rs
+  h_a759e5206b5e79 8
+control/app/src/tray/windows.rs
+  h_a759e5206b5e79 12,155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5bb10a4d962a766d7e8d3529e8c7e4c1ffcd2f42",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}

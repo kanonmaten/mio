@@ -1,0 +1,58 @@
+CHANGELOG.md
+  h_a759e5206b5e79 9
+control/README.md
+  h_a759e5206b5e79 23-25,28-29,32-36,42,44,107-114
+control/app/src/operation.rs
+  h_a759e5206b5e79 36
+control/app/src/overview.rs
+  h_a759e5206b5e79 238
+control/app/src/setup.rs
+  h_a759e5206b5e79 12-13,19,67-86,89,122-123
+control/app/src/tray/linux.rs
+  h_a759e5206b5e79 10,59-66
+control/app/src/tray/mod.rs
+  h_a759e5206b5e79 47-53,55-56,59-64,66,68,70-72
+control/app/src/tray/windows.rs
+  h_a759e5206b5e79 13,16,62-70,73,87-94,124-130,145-152,173-176,182
+control/app/src/updates.rs
+  h_a759e5206b5e79 16,152
+control/app/tests/app/ui.rs
+  h_a759e5206b5e79 151-155
+control/core/Cargo.toml
+  h_a759e5206b5e79 28
+control/core/examples/status_probe.rs
+  h_a759e5206b5e79 12,14-15
+control/core/src/atomic.rs
+  h_a759e5206b5e79 4-8,26-28,42-54,75,77,83-99
+control/core/src/backup.rs
+  h_a759e5206b5e79 9-10
+control/core/src/lib.rs
+  h_a759e5206b5e79 3-5
+control/core/src/platform/mod.rs
+  h_a759e5206b5e79 30-34,80-81,216-227,229-233
+control/core/src/platform/unix.rs
+  h_a759e5206b5e79 259-262,363-385
+control/core/src/platform/windows.rs
+  h_a759e5206b5e79 106-108,126-133,136-137,161-188,194-195,197-198,202-203,215-224,284-289,293-297,336-350,386-389
+control/core/src/token.rs
+  h_a759e5206b5e79 39
+control/core/src/updates.rs
+  h_a759e5206b5e79 243-247,388-404
+control/core/src/verification.rs
+  h_a759e5206b5e79 9-10,12-24
+control/install.ps1
+  h_a759e5206b5e79 2-7,37-41,47,51-60,71
+docs/DECISIONS.md
+  h_a759e5206b5e79 5,25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f78eb970bb5e0618f06b62d368033a6c9df1dafe",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
