@@ -2,6 +2,15 @@
 
 Aktuella beslut står först. Daterade avsnitt bevarar beslutens historia; ett senare uttryckligt beslut ersätter ett äldre där de skiljer sig. [Ändringsloggen](../CHANGELOG.md) beskriver källändringar; [status](STATUS.md) beskriver faktiskt utförda kontroller.
 
+## Talarmodellen läses med NeMo:s egen väg runt weights_only, 2026-12-06
+
+Vid första riktiga installationen av Pianissimo på `cachyos-pc` 2026-12-06 slog talarmärkningen av sig: `SortformerEncLabelModel.restore_from` går via `SaveRestoreConnector._load_state_dict_from_disk`, som anropar `torch.load` utan `weights_only`, och torch 2.14 sätter då `True` enligt sin nya standard. Den fastnålade checkpointen (`nvidia/diar_streaming_sortformer_4spk-v2 @ 84edd51`) innehåller objekt som inte går att plocka upp så, och tjänsten skrev `Talarmärkning avstängd: modellen kunde inte laddas (UnpicklingError)` ([MIO-70](https://linear.app/kanonmaten/issue/MIO-70)). NeMo 3.0.0 har en uttalad väg runt det: kommentaren i `nemo/core/connectors/save_restore_connector.py:761` säger att torchens standard gäller "so TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD is honored".
+
+| Val | Varför | Bortvalt |
+|---|---|---|
+| `weights_only_off()` i `speakers.py` sätter variabeln bara kring talarmodellens `restore_from` | Den enda inläsning som behöver den, och talarmodellen är låst till den commit `install.sh` valde: ingen uppdatering rör den. Provat på datorn 2026-12-06: med variabeln satt laddas checkpointen i samma venv (torch 2.14.0+cu130, NeMo 3.0.0) och `n_spk` blir 4; utan faller den på `UnpicklingError` | Att sätta variabeln i enheten: den gäller då hela processen, även taligenkänningens checkpoint, som nattkörningen hämtar från modellens egen gren utan granskning. En kapad revision där skulle läsas utan skydd och kunna komma åt ljud i minnet och egna ord (CodeRabbits anmärkning på #58). Att monkeypatcha `torch.load` eller bygga egen NeMo har samma problem, men osynligare |
+
+`weights_only=False` betyder att en checkpoint kan köra kod när den läses, så regeln är att bara den fastnålade talarmodellen läses så. Variabeln finns bara under den inläsningen; att den inte finns i miljön är den normala konfigurationen och inte ett fel. Går talarmodellen ändå inte att läsa skrivs en rad i journalen och märkningen stängs av, medan texten kommer fram som vanligt.
 ## Kvanttåligt TLS med aws-lc-rs, 2026-12-06
 
 rustls 0.23.48 markerar `ring` som föråldrad eftersom providern saknar de kvanttåliga nyckelutbytesgrupperna ([MIO-54](https://linear.app/kanonmaten/issue/MIO-54)). Gatewayen länkar nu `aws-lc-rs`.

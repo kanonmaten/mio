@@ -1,15 +1,19 @@
-from types import SimpleNamespace
+import os
+import sys
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
 
 from mio_transcription.speakers import (
+    SortformerDiarizer,
     SpeakerLabeler,
     SpeakerSessions,
     assign_speakers,
     segments_from_probabilities,
     strip_speakers,
     valid_segments,
+    weights_only_off,
 )
 
 
@@ -146,3 +150,69 @@ def test_failed_load_turns_labels_off():
     labeler.load()
     assert labeler.status == "off"
     assert labeler.label(chunk(), np.zeros(64_000, dtype=np.float32), WORDS) == WORDS
+
+
+def test_weights_only_off_covers_only_the_pinned_diarization_load(monkeypatch):
+    """The ASR checkpoint is replaced nightly from the model's branch and must keep torch's guard;
+    only the diarization revision that install.sh pins is read without it (MIO-70)."""
+    monkeypatch.delenv("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", raising=False)
+    with weights_only_off():
+        assert os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] == "1"
+    assert "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD" not in os.environ
+    # A value the process was started with is put back, not dropped.
+    monkeypatch.setenv("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "0")
+    with weights_only_off():
+        assert os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] == "1"
+    assert os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] == "0"
+    # Leaving through an exception still restores the variable.
+    monkeypatch.delenv("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", raising=False)
+    with pytest.raises(RuntimeError), weights_only_off():
+        raise RuntimeError("load failed")
+    assert "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD" not in os.environ
+
+
+def test_the_diarizer_loads_with_the_guard_off_and_puts_it_back(monkeypatch, tmp_path):
+    """Fails if `weights_only_off()` is dropped from `load()`: the pinned checkpoint then cannot be
+    read and speaker labels turn off silently (MIO-70). No GPU, torch or NeMo is needed."""
+    seen = []
+
+    class Modules:
+        n_spk = 4
+        def _check_streaming_parameters(self):
+            return None
+        def init_streaming_state(self, **kwargs):
+            return object()
+
+    class Model:
+        async_streaming = False
+        device = "cuda"
+        streaming_mode = False
+        sortformer_modules = Modules()
+        def eval(self):
+            return self
+        @classmethod
+        def restore_from(cls, path, map_location=None, strict=None):
+            seen.append(os.environ.get("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"))
+            return cls()
+
+    (tmp_path / "model.nemo").write_bytes(b"checkpoint")
+    fake_torch = ModuleType("torch")
+    fake_torch.cuda = SimpleNamespace(is_available=lambda: True)
+    hub = ModuleType("huggingface_hub")
+    hub.snapshot_download = lambda **kwargs: str(tmp_path)
+    chain = {"nemo": ModuleType("nemo"), "nemo.collections": ModuleType("nemo.collections"),
+             "nemo.collections.asr": ModuleType("nemo.collections.asr"),
+             "nemo.collections.asr.models": ModuleType("nemo.collections.asr.models")}
+    chain["nemo.collections.asr.models"].SortformerEncLabelModel = Model
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    for name, module in chain.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(SortformerDiarizer, "diarize", lambda self, audio, state: ([], state))
+    monkeypatch.setenv("MIO_DIARIZATION_REVISION", "a" * 40)
+    monkeypatch.delenv("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", raising=False)
+
+    SortformerDiarizer().load()
+
+    assert seen == ["1"], "the checkpoint must be read with the guard off"
+    assert "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD" not in os.environ, "the guard must be back afterwards"
