@@ -1,3 +1,38 @@
+## Mio Kontroll på Windows, 2026-12-07
+
+Användaren har gått från CachyOS till Windows 11 på samma maskin och har ingen Linux kvar, men panelen ska finnas på båda ([MIO-84](https://linear.app/kanonmaten/issue/MIO-84)). Innan det här beslutet fanns ingen `cfg` i `control/`: koden var Linux hela vägen och gick inte att bygga på Windows.
+
+Allt som skiljer plattformarna ligger nu bakom en liten egenskap per förmåga i `control/core/src/platform/`, med `unix.rs` och `windows.rs` och en funktion per egenskap i `platform/mod.rs` som väljer. Sidorna, modellen och testerna ser samma gränssnitt på båda systemen. Avböjt: `cfg`-block ute i sidorna (varje ny sida hade behövt veta om båda systemen) och två program med delad kod (dubbelt av allt som inte är plattform).
+
+| Förmåga | Linux | Windows |
+|---|---|---|
+| Ikon i systemfältet | `ksni`, StatusNotifierItem | `tray-icon`, `Shell_NotifyIcon` |
+| Tjänsternas läge | systemd över D-Bus | Windows tjänstehanterare |
+| Loggar | `journalctl -o json` | tjänsternas egna loggfiler |
+| Hålla datorn vaken | PowerDevil `Inhibit` | `SetThreadExecutionState` |
+| Start vid inloggning | `.desktop` i `$XDG_CONFIG_HOME/autostart` | värdet `Mio Kontroll` under `HKCU\…\Run` |
+| Systemuppdateringar | `checkupdates`, `pacman -Syu` | `winget upgrade`, `winget upgrade --all` |
+| Skriptet som uppdaterar | bash i standardterminalen | PowerShell i `powershell.exe` |
+| Administratörsrättigheter | `pkexec` och polkit-reglerna | **finns inte än** |
+| Portvakten för token | `/proc/net/tcp` och `/etc/passwd` | **vägrar** |
+
+- **Ikonen ligger på en egen tråd på Windows.** `tray-icon` och dess `muda`-meny kräver en Win32-meddelandeloop på den tråd som skapade ikonen, så tråden har en egen loop, och klick och statusbyten går över kanaler till och från GPUI. Avböjt: att skapa ikonen på fönstrets tråd och hoppas att GPUI:s loop delar ut ikonens meddelanden.
+- **Tjänsternas läge läses ur Windows tjänstehanterare** (`OpenServiceW`, `QueryServiceStatusEx`). En tjänst som saknas blir "Inte installerad", och ett svar som inte går att få (nekad åtkomst, ingen tjänstehanterare) blir "Okänt", eftersom panelen inte ska påstå att en tjänst är borta när den bara inte fick fråga. Ingen Windows-tjänst för Mio finns än, så sidan visar "Inte installerad" tills en sådan skrivs.
+- **Loggarna läses ur `%ProgramData%\Mio\logs\<tjänst>.log`**, en rad per händelse med tid, nivå och text. Ingen skriver den filen än, så sidan säger det i stället för att visa en tom lista. Ingen motsvarighet till PID 1:s "Starting …"-rader finns, så `recent_starts` svarar "vet inte" och notisen om en tjänst som startar om gång på gång håller tyst i stället för att gissa.
+- **Start vid inloggning skrivs i registret** under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, samma värde som `control/install.ps1` skriver, så brytaren och skriptet inte kan säga olika saker. Avböjt: en genväg i Autostart-mappen (kräver COM mot WScript.Shell för att skrivas) och Enhetshanterarens autostart (samma sak, mer kod).
+- **`winget upgrade` ersätter `checkupdates`.** Antalet paket räknas ur tabellen mellan streckraden och första tomma raden, inte ur sammanfattningen, eftersom den formuleringen ändras mellan `winget`-versioner. Gatewayen, Pianissimo och modellen installeras av bash-skripten och har ingen Windows-version, så deras rader och steg finns inte på Windows alls i stället för att erbjuda en knapp som inte kan fungera.
+- **`SetThreadExecutionState` gäller den tråd som frågar**, så panelen sätter det på tråden som GPUI:s loop kör på. Ett kraschat program släpper flaggan med processen.
+- **Hjälparen är Linux bara.** Den startas genom `pkexec`, och `control/helper` kompileras bara på Linux (`#![cfg(unix)]`); på Windows skriver binären en mening om varför och avslutar med felkod.
+- **Portvakten vägrar på Windows.** Den läser `/proc/net/tcp` och `/etc/passwd` på Linux och kontrollerar att bara tjänstens eget konto lyssnar på porten innan hjälparen skickar dit en token. Motsvarigheten på Windows är `GetExtendedTcpTable` plus den lyssnande processens SID ur dess token, och den är inte skriven. En vakt som inte kan kontrollera en port måste svara nej, för ett ja skickar token till vad som helst som lyssnar.
+
+**Öppen fråga till användaren: hur ska panelen få administratörsrättigheter på Windows?** På Linux är statusfrågan medvetet lösenordsfri, eftersom översikten frågar var femte sekund, och `read`, `write`, `service` och `pair` frågar en gång och minns svaret några minuter. Windows har ingen motsvarighet: en UAC-ruta är modal, den går inte att minnas på det sättet, och en fråga var femte sekund är oanvändbar. Tills frågan är besvarad svarar varje kommando genom hjälparen ett tydligt fel på svenska, och inget halvfärdigt försök finns i koden. Alternativen som står mot varandra:
+
+1. **En tjänst som redan kör som SYSTEM** (en Windows-tjänst för `mio-control-helper`) som panelen talar med över en lokal socket med en åtkomstkontroll, ungefär som `status`-gruppen i dag. Kräver att tjänsten installeras med administratörsrättigheter en gång, och att socketen skyddas så att bara användaren och tjänsten når den.
+2. **UAC en gång per session**, där panelen startar en förhöjd hjälpare som lever kvar så länge panelen kör och tar emot kommandon på stdin. Enklare att bygga, men en förhöjd process som lyssnar på panelen är en större yta än en fast kommandolista, och den försvinner när panelen avslutas.
+3. **Panelen startas förhöjd** när något behöver ändras, vilket ger en UAC-ruta per ändring och ingen lösenordsfri status alls. Minst kod, sämst flyt.
+
+Inget av det här är provat: panelen, ikonen och alla Windows-implementationerna är bara byggda, testade och klippta på Windows, aldrig körda i en riktig skrivbordssession. Linux beter sig som förut; GitHub CI bygger och testar `control/` på Ubuntu för varje PR.
+
 # Beslut och tekniska kontrakt
 
 Aktuella beslut står först. Daterade avsnitt bevarar beslutens historia; ett senare uttryckligt beslut ersätter ett äldre där de skiljer sig. [Ändringsloggen](../CHANGELOG.md) beskriver källändringar; [status](STATUS.md) beskriver faktiskt utförda kontroller.
