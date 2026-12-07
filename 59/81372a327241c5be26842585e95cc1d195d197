@@ -1,0 +1,32 @@
+CHANGELOG.md
+  h_a759e5206b5e79 9
+control/Cargo.lock
+  h_a759e5206b5e79 4572
+control/app/src/ai.rs
+  h_a759e5206b5e79 123-124,300-302,401,653-668
+control/app/tests/app/ai.rs
+  h_a759e5206b5e79 14,23-26,31-32,39
+control/app/tests/app/transcription.rs
+  h_a759e5206b5e79 10,29
+control/core/Cargo.toml
+  h_a759e5206b5e79 14-16
+control/core/src/ai_settings.rs
+  h_a759e5206b5e79 40,43-53,203-206,242,248-249,251-268,270,275-282,391,395-398,410,418-422,424,540-571,624,627-630,689-711,725,748,859,910-911,918,959-969,971,977-1043
+control/helper/src/lib.rs
+  h_a759e5206b5e79 15,17,21,251-253,380-404
+control/helper/tests/helper.rs
+  h_a759e5206b5e79 8,18-21,119-120,312,328-354
+docs/DECISIONS.md
+  h_a759e5206b5e79 1-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5981372a327241c5be26842585e95cc1d195d197",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
