@@ -1,0 +1,20 @@
+server/src/config.rs
+  h_a759e5206b5e79 89-90,103-108,111-120,134
+server/src/model_profiles.rs
+  h_a759e5206b5e79 393-408,411-414,416
+server/tests/lesson_v2.rs
+  h_a759e5206b5e79 12,202-204,206,208
+server/tests/new_providers.rs
+  h_a759e5206b5e79 12,267-268,273-278,295
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "49da0f136b0d0b062af20ea240a347fa25d939fc",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
