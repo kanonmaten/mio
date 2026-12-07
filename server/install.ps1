@@ -153,6 +153,11 @@ if (-not $registered) { Fail "Tjänsten $service finns inte." }
 Step 'Rättigheter på tillståndsmappen (ACL i stället för 0600)'
 & icacls.exe $stateDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "${serviceAccount}:(OI)(CI)M" > $null
 if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $stateDir." }
+# The list above replaces the grants of those three principals, but an entry someone else added by
+# hand, or one a file copied from the old, wider list when it was created, is still there. Resetting
+# every object below makes each of them inherit this list and nothing else. An empty directory makes
+# icacls report that it found nothing to do, which is not an error here.
+& icacls.exe "$stateDir\*" /reset /T /C > $null
 
 # --- Configuration ----------------------------------------------------------------------
 
@@ -323,6 +328,10 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 & tailscale serve --bg --https=$httpsPort "http://127.0.0.1:$port"
+if ($LASTEXITCODE -ne 0) {
+    # The gateway runs, but nothing reaches it over HTTPS, so pairing the phone would fail silently.
+    Fail "tailscale serve gick inte igenom. Gatewayen är installerad och svarar på 127.0.0.1:$port, men HTTPS-rutten saknas: kör tailscale serve --bg --https=$httpsPort http://127.0.0.1:$port för hand och sedan ./server/mio-pair.ps1."
+}
 & tailscale serve status
 
 # The commit this was installed from; Mio Kontroll compares it with the repo to show updates.

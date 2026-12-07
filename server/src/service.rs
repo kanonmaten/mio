@@ -76,15 +76,21 @@ fn serve_reporting_to_scm() -> std::result::Result<(), Failure> {
         _ => ServiceControlHandlerResult::NotImplemented,
     };
     let status = service_control_handler::register(SERVICE_NAME, event_handler).map_err(|_| Failure::Start)?;
-    // Running before serving, because the SCM fails the start when a service says nothing for 30
-    // seconds and serving holds this thread until the service is asked to stop.
-    status.set_service_status(status_of(ServiceState::Running, ServiceExitCode::NO_ERROR,
-        ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN)).map_err(|_| Failure::Start)?;
+    // StartPending first: the SCM fails the start when a service says nothing for 30 seconds, and
+    // Running must not be reported until the gateway actually answers. Binding takes milliseconds,
+    // so the ten seconds this asks for are ample.
+    let mut pending = status_of(ServiceState::StartPending, ServiceExitCode::NO_ERROR, ServiceControlAccept::empty());
+    pending.wait_hint = Duration::from_secs(10);
+    status.set_service_status(pending).map_err(|_| Failure::Start)?;
+    let running = || {
+        let _ = status.set_service_status(status_of(ServiceState::Running, ServiceExitCode::NO_ERROR,
+            ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN));
+    };
     let outcome = match settings() {
         Ok(variables) => {
             let lookup = Settings { text: &|name| variables.get(name).cloned(),
                 path: &|name| variables.get(name).map(OsString::from) };
-            crate::serve(&lookup, || Ok(Stop::service(Arc::clone(&stop))))
+            crate::serve(&lookup, || Ok(Stop::service(Arc::clone(&stop))), running)
         }
         Err(failure) => Err(failure),
     };
@@ -100,7 +106,8 @@ fn status_of(state: ServiceState, exit_code: ServiceExitCode, controls: ServiceC
         current_state: state,
         controls_accepted: controls,
         exit_code,
-        // Both are for pending states only, and this service never reports one.
+        // A checkpoint that never moves and a wait hint: both only matter for a pending state, and
+        // StartPending is the one this service reports.
         checkpoint: 0,
         wait_hint: Duration::default(),
         process_id: None,

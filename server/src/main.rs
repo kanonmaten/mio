@@ -46,9 +46,11 @@ impl Failure {
 /// environment file when the Windows service started the gateway. Both are the same list of
 /// `MIO_`-variables as the systemd unit's `EnvironmentFile=`.
 ///
-/// `text` answers the values that are text (provider, model, port) and `path` the three file system
-/// paths. They are apart because a Linux environment may hold a path as bytes that are not UTF-8:
-/// `var_os` keeps such a path, which the first version of this split lost.
+/// `text` answers the values that are text (provider, model, port) and `path` the file system paths
+/// — `MIO_STATE_FILE`, `MIO_USAGE_FILE`, `MIO_BACKUP_DIRECTORY` and systemd's `STATE_DIRECTORY`,
+/// which the unit sets with `Environment=` and `install.ps1` writes into the file on Windows. The two
+/// are apart because a Linux environment may hold a path as bytes that are not UTF-8: `var_os` keeps
+/// such a path, which the first version of this split lost.
 struct Settings<'a> {
     text: &'a dyn Fn(&str) -> Option<String>,
     path: &'a dyn Fn(&str) -> Option<OsString>,
@@ -109,7 +111,10 @@ impl Stop {
     }
 }
 
-fn serve(settings: &Settings, stop: impl FnOnce() -> std::io::Result<Stop>) -> Result<(), Failure> {
+/// Runs the gateway until `stop` asks it to end. `listening` runs once the listener is bound and the
+/// settings are read: the Windows service reports Running from there, so the SCM only sees a started
+/// service when it really answers.
+fn serve(settings: &Settings, stop: impl FnOnce() -> std::io::Result<Stop>, listening: impl FnOnce()) -> Result<(), Failure> {
     let config = load_config(settings.text).map_err(|_| Failure::Configuration)?;
     let port = config.port;
     let mut gateway = Gateway::new(config, Arc::new(HttpsTransport::new().map_err(|_| Failure::Start)?))
@@ -134,6 +139,7 @@ fn serve(settings: &Settings, stop: impl FnOnce() -> std::io::Result<Stop>) -> R
         // HTTPS terminates at the local reverse proxy. Never expose this HTTP listener publicly.
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|_| Failure::Start)?;
         let stop = stop().map_err(|_| Failure::Start)?;
+        listening();
         // A service has no stdout, and `println!` panics when the write fails, so the greeting is
         // only best effort: it is there for a console run and must not stop a service.
         let _ = writeln!(std::io::stdout(), "Mio-servern kör på loopback bakom din HTTPS-proxy.");
@@ -149,7 +155,7 @@ fn serve(settings: &Settings, stop: impl FnOnce() -> std::io::Result<Stop>) -> R
 /// A run from a console: settings from the environment, Ctrl+C or a signal to stop. The same on
 /// every platform, and exactly what ran before MIO-82.
 fn serve_from_environment() -> Result<(), Failure> {
-    serve(&Settings { text: &|name| std::env::var(name).ok(), path: &|name| std::env::var_os(name) }, Stop::new)
+    serve(&Settings { text: &|name| std::env::var(name).ok(), path: &|name| std::env::var_os(name) }, Stop::new, || {})
 }
 
 fn report(outcome: Result<(), String>) -> ExitCode {
