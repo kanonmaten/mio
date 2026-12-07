@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_channel::Sender;
 use ksni::blocking::{Handle, TrayMethods as _};
 use mio_control_core::status::UnitState;
-use mio_control_core::tray_icon::{TrayStatus, render_argb};
+use mio_control_core::tray_icon::render_argb;
 
 use super::{TrayCommand, TrayHost, TrayState};
 

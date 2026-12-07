@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use async_channel::{Sender, TryRecvError};
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use mio_control_core::tray_icon::render_argb;
+use mio_control_core::tray_icon::{TrayStatus, render_argb};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
 
@@ -152,7 +152,7 @@ fn id_for(command: TrayCommand) -> &'static str {
 
 /// The icon in the state's colour, from the same raster the Linux tray uses (ARGB, as
 /// StatusNotifierItem wants it), turned into the RGBA `tray-icon` wants.
-fn draw(status: Option<mio_control_core::tray_icon::TrayStatus>) -> Icon {
+fn draw(status: Option<TrayStatus>) -> Icon {
     let argb = render_argb(ICON_SIZE, status);
     let mut rgba = Vec::with_capacity(argb.len());
     for pixel in argb.as_chunks::<4>().0 {
