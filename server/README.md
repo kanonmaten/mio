@@ -1,6 +1,6 @@
 # Mios privata AI-gateway
 
-Gatewayen tar emot frågor, vardagsutdrag och lektionsdelar från appen och skickar dem till en granskad AI-modell, som standard Mistral (Groq fram till 2026-11-20). Den är ett enda Rust-program (`mio-gateway`) utan Node eller annan körmiljö. Den kör på din CachyOS-dator bredvid [Pianissimo](../transcription-server/README.md) och nås bara via Tailscale. Ljud skickas aldrig hit och ingen text från AI-anropen sparas: gatewayen skriver bara två filer med siffror, en räknare för minut och dygn och en räknare för månadens användning. Den tar också emot telefonens nattliga säkerhetskopia och sparar den krypterad (se [Säkerhetskopian](#säkerhetskopian)).
+Gatewayen tar emot frågor, vardagsutdrag och lektionsdelar från appen och skickar dem till en granskad AI-modell, som standard Mistral (Groq fram till 2026-11-20). Den är ett enda Rust-program (`mio-gateway`) utan Node eller annan körmiljö. Den kör på din dator bredvid [Pianissimo](../transcription-server/README.md) och nås bara via Tailscale: på Linux (CachyOS) som en systemd-tjänst, på Windows 11 som en Windows-tjänst ([Windows](#windows)). Ljud skickas aldrig hit och ingen text från AI-anropen sparas: gatewayen skriver bara två filer med siffror, en räknare för minut och dygn och en räknare för månadens användning. Den tar också emot telefonens nattliga säkerhetskopia och sparar den krypterad (se [Säkerhetskopian](#säkerhetskopian)).
 
 Beslut 2026-10-11: gatewayen flyttade från Cloudflare till datorn. Beslut 2026-11-17: fler leverantörer kan väljas per uppgift i [Mio Kontroll](../control/README.md), men bara granskade par av leverantör och modell (se [Leverantörer](#leverantörer)). Beslut 2026-11-16: gatewayen skrevs om från Node till Rust med samma beteende mot appen. Den gamla Cloudflare- och Node-koden finns kvar i Git-historiken.
 
@@ -50,6 +50,70 @@ Kör `./server/install.sh` igen för att uppdatera; nycklar, vald leverantör, t
 | `/usr/local/bin/mio-pair` | Visar QR-koden för parning; sparar ingenting |
 
 Felsökning: `systemctl status mio-gateway`, `journalctl -u mio-gateway -n 50` och `curl http://127.0.0.1:8787/health`. Loggen innehåller aldrig frågor, svar, nycklar eller tokens.
+
+## Windows
+
+Samma program och samma `gateway.env` som på Linux, men tjänsten startas av Windows tjänsthanterare (SCM) i stället för systemd (MIO-82). Skripten ligger bredvid de andra: `install.ps1` och `mio-pair.ps1`. Ingen bash behövs.
+
+Datorn behöver Windows 11, [Rust](https://rustup.rs) 1.88 eller senare, CMake på `PATH`, Visual Studio 2022 med "Desktop development with C++" (MSVC-länkaren) och [Tailscale](https://tailscale.com/download/windows) inloggat. CMake krävs för att TLS-biblioteket `aws-lc-rs` bygger sin C-kod (MIO-54), alltså samma kvanttåliga TLS som på Linux. Skriptet installerar ingenting själv: det kontrollerar verktygen och säger vad som saknas.
+
+1. Kör i en PowerShell **som administratör**, från repot:
+
+   ```powershell
+   ./server/install.ps1
+   ```
+
+   Windows PowerShell vägrar som standard köra skriptfiler. Säger den `running scripts is disabled on this system` kör du i stället `powershell -ExecutionPolicy Bypass -File .\server\install.ps1`.
+
+   Skriptet bygger gatewayen, lägger koden i `C:\Program Files\Mio\mio-gateway`, skapar tjänsten `mio-gateway`, sätter rättigheterna på tillståndsmappen, frågar efter Mistral-nyckeln (den syns inte när du klistrar in), startar tjänsten, kontrollerar `/health` och kör `tailscale serve --bg --https=8443 http://127.0.0.1:8787`. Sist provas Mistral-paren med ett påhittat anrop var, som på Linux; går ett prov inte igenom stannar skriptet och AI är av tills ett prov går igenom.
+2. Para telefonen i samma fönster:
+
+   ```powershell
+   ./server/mio-pair.ps1
+   ```
+
+   Skanna QR-koden i Mio under Inställningar → Parning. `-Text` visar samma värden som text. Pianissimo finns ännu bara på Linux, så koden innehåller bara AI.
+
+| Val | Gör |
+|---|---|
+| `-NyMistralNyckel` | Sätter Mistral-nyckeln. Bara raden `MISTRAL_API_KEY` ändras; token, gränser och uppgiftsprofiler står kvar. Är Mistral vald leverantör körs provet efteråt |
+| `-NyGroqNyckel` | Byter Groq-nyckeln på samma sätt. På en dator utan `gateway.env` skapas en Groq-konfiguration |
+| `-ProvaMistral` | Kör Mistral-provet igen, till exempel efter ett misslyckat |
+| `-NyckelPaStdin` | Läser nyckeln från stdin i stället för att fråga |
+| `-UtanNyckel` | En ny konfiguration får ingen nyckel och inget prov; leverantör, nyckel och modell väljs sedan i Mio Kontroll |
+
+Kör `./server/install.ps1` igen för att uppdatera; nycklar, vald leverantör, token och räknare behålls, och inget prov körs utan `-ProvaMistral`.
+
+### Var saker ligger
+
+| Sökväg | Innehåll |
+|---|---|
+| `C:\Program Files\Mio\mio-gateway\mio-gateway.exe` | Gatewayen (ett program) |
+| `%ProgramData%\mio-gateway\gateway.env` | Leverantörsnycklar, gatewaytoken, modeller, gränser och de tre sökvägarna nedan; bara tjänstekontot och administratörer kan läsa den |
+| `%ProgramData%\mio-gateway\counters.json` | Minut- och dygnsräknare (bara heltal) |
+| `%ProgramData%\mio-gateway\usage.json` | Månadens token per uppgift och modell för kreditmätaren |
+| `%ProgramData%\mio-gateway\backup.key` | Nyckeln till säkerhetskopiorna: 32 slumpade byte, skapas vid första kopian och byts aldrig ut |
+| `%ProgramData%\mio-gateway\backups\` | Telefonens nattliga säkerhetskopior, krypterade, högst 14 |
+| Tjänsten `mio-gateway` | Kör som det egna kontot `NT SERVICE\mio-gateway`, startar automatiskt och startas om tre gånger med fem sekunders mellanrum om den fallerar |
+
+### Rättigheter i stället för 0600
+
+Windows har inga modbitar. Det som skyddar `gateway.env`, räknarna och backupnyckeln är i stället **åtkomstlistan (ACL)** som `install.ps1` sätter på `%ProgramData%\mio-gateway`: ärvningen från `C:\ProgramData` tas bort, eftersom varje lokal användare kan läsa den mappen, och bara SYSTEM, Administratörer och tjänstens eget konto behåller åtkomst. Programmet sätter inga rättigheter själv och låtsas inte göra det: **startar du gatewayen för hand i en annan mapp än den installerade är filerna läsbara för andra lokala användare på samma sätt som mappen medger.** På Linux är det fortfarande filens 0600 och katalogens 0700 som gäller.
+
+### Felsökning
+
+```powershell
+sc.exe query mio-gateway                                  # läget och tjänstens exitkod
+Get-Content "$env:ProgramData\mio-gateway\gateway.env" | & "C:\Program Files\Mio\mio-gateway\mio-gateway.exe" kontrollera-konfiguration
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8787/health
+sc.exe start mio-gateway ; sc.exe stop mio-gateway
+```
+
+Tjänstens exitkod säger varför den stannade: **1** att `gateway.env` saknas eller inte går att starta med, **2** att porten, TLS eller själva starten fallerade. En tjänst har ingen konsol, så det finns ingen utskrift att läsa; `kontrollera-konfiguration` ovan svarar med samma besked som starten skulle ge, utan att skriva något.
+
+`install.ps1` kör `tailscale serve` som gör HTTPS på port 8443. Tailscale på Windows måste vara inloggat och igång; `tailscale serve status` visar vad som delas.
+
+Skillnad mot Linux: en säkerhetskopia som är större än 32 MiB nekas på båda, men på Linux läser telefonen svaret 413 medan Windows återställer en anslutning som stängs med oläst data, så telefonen får ett nätverksfel i stället. Utfallet är detsamma — kopian sparas inte — och appen försöker igen nästa natt. Mios export når normalt inte 32 MiB.
 
 ## Parningskoden
 
