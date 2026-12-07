@@ -2,8 +2,9 @@
 # granskas och går genom CI som allt annat, i stället för en bot som öppnar en PR per paket.
 # Majorversioner hålls utanför grupperingen och kommer som egen PR, eftersom de kan bryta API:er.
 # Säkerhetsuppdateringar grupperas var för sig (MIO-68): GitHub grupperar dem inte automatiskt,
-# så utan `security`-gruppen blev 30 larm 30 pull requests. Gruppen kräver `patterns` (alla namn
-# matchas) och saknar `update-types`, eftersom ett säkerhetslarm kan kräva en majorversion.
+# så utan `security`-gruppen blev 30 larm 30 pull requests. En grupp kräver minst ett av
+# `patterns`, `update-types` eller `dependency-type`; här matchar `patterns: ["*"]` alla namn, och
+# `update-types` saknas eftersom ett säkerhetslarm kan kräva en majorversion.
 # Nedkylningen väntar sju dagar innan en ny utgåva tas emot, så en kapad utgåva hinner dras
 # tillbaka först. En post kan läsa flera kataloger (`directories`), och då kan ett larm som rör
 # båda hamna i samma pull request: /tools och /server delar post av det skälet. /control står för
