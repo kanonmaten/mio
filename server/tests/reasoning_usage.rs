@@ -6,7 +6,7 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{Link, Provider, TOKEN, Upstream, authorized, env, start};
+use common::{Link, Provider, TOKEN, Upstream, assert_private, authorized, env, start};
 use mio_gateway::adapters::{Finish, build_for_profile, normalize_provider_response, response_usage};
 use mio_gateway::config::{Config, LESSON_REASONING_MAX_OUTPUT_TOKENS, LESSON_REASONING_TIMEOUT_MS, load_config};
 use mio_gateway::generation::{Spent, execute_generation, trial_call};
@@ -316,8 +316,7 @@ async fn the_usage_counter_counts_every_billed_answer_per_task_and_model() {
     for private in [THOUGHT, KEY, TOKEN, "Procent", "uppgift"] {
         assert!(!raw.contains(private), "{private}");
     }
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_private(&path);
 }
 
 #[tokio::test]

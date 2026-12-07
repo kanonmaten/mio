@@ -10,14 +10,15 @@
 //! File format, all of it written by this module: `MIOBAK01` (8 bytes, also the associated
 //! data), a 24-byte random nonce, the ciphertext (as long as the export) and the 16-byte tag.
 
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use chacha20poly1305::{AeadInOut, KeyInit, Tag, XChaCha20Poly1305, XNonce};
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::{Value, json};
+
+use crate::private_files;
 
 /// The largest export the gateway takes (32 MiB). The body is held in memory once while it is
 /// encrypted in place, and only one backup request runs at a time, so the service stays far
@@ -128,7 +129,8 @@ fn random<const N: usize>() -> Result<[u8; N], BackupError> {
     Ok(bytes)
 }
 
-/// The backups and their key in one state directory (`/var/lib/mio-gateway` under systemd).
+/// The backups and their key in one state directory: `/var/lib/mio-gateway` under systemd,
+/// `%ProgramData%\mio-gateway` under the Windows service.
 pub struct BackupStore {
     directory: PathBuf,
 }
@@ -156,8 +158,9 @@ impl BackupStore {
         }
     }
 
-    /// Creates the key on the first backup: 32 random bytes, 0600, written in full to a temporary
-    /// file and linked into place, which fails rather than overwrite a key that appeared meanwhile.
+    /// Creates the key on the first backup: 32 random bytes, written in full to a temporary file
+    /// and linked into place, which fails rather than overwrite a key that appeared meanwhile. The
+    /// file is private as far as the platform allows (see [`crate::private_files`]).
     fn key(&self) -> Result<[u8; 32], BackupError> {
         if let Some(key) = self.read_key()? {
             return Ok(key);
@@ -165,7 +168,7 @@ impl BackupStore {
         let key = random::<32>()?;
         let temporary = self.directory.join(format!("{KEY_FILE}.{}.tmp", hex(&random::<4>()?)));
         let written = (|| {
-            let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporary)?;
+            let mut file = private_files::create_new_private(&temporary)?;
             file.write_all(&key)?;
             file.sync_all()?;
             std::fs::hard_link(&temporary, self.key_path())
@@ -183,7 +186,7 @@ impl BackupStore {
     pub fn save(&self, mut export: Vec<u8>, now_ms: i64) -> Result<(Entry, usize), BackupError> {
         let cipher = XChaCha20Poly1305::new(&self.key()?.into());
         let backups = self.backups();
-        DirBuilder::new().recursive(true).mode(0o700).create(&backups).map_err(|_| BackupError::Storage)?;
+        private_files::create_directory(&backups).map_err(|_| BackupError::Storage)?;
         let id = loop {
             let id = format!("{}-{}", stamp(now_ms), hex(&random::<4>()?));
             if !backups.join(format!("{id}{EXTENSION}")).exists() {
@@ -196,7 +199,7 @@ impl BackupStore {
         let temporary = backups.join(format!(".{id}.tmp"));
         let final_path = backups.join(format!("{id}{EXTENSION}"));
         let written = (|| {
-            let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporary)?;
+            let mut file = private_files::create_new_private(&temporary)?;
             file.write_all(MAGIC)?;
             file.write_all(&nonce)?;
             file.write_all(&export)?;
@@ -204,7 +207,7 @@ impl BackupStore {
             file.sync_all()?;
             std::fs::rename(&temporary, &final_path)?;
             // The rename itself survives a power cut only once the directory is on disk.
-            File::open(&backups)?.sync_all()
+            private_files::sync_directory(&backups)
         })();
         if written.is_err() {
             let _ = std::fs::remove_file(&temporary);

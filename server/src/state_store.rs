@@ -1,13 +1,13 @@
 //! The only state the gateway keeps: five integers. No text, credential, IP or user profile.
 
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
 use crate::js::safe_integer;
+use crate::private_files;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Counters {
@@ -82,8 +82,7 @@ impl CounterStore for FileCounterStore {
         // Atomic replace: a crash mid-write leaves the previous counters, never a torn file.
         let mut temporary = self.path.clone().into_os_string();
         temporary.push(".tmp");
-        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600)
-            .open(&temporary).map_err(|_| StoreError)?;
+        let mut file = private_files::replace_private(Path::new(&temporary)).map_err(|_| StoreError)?;
         file.write_all(counters.to_json().to_string().as_bytes()).map_err(|_| StoreError)?;
         drop(file);
         std::fs::rename(&temporary, &self.path).map_err(|_| StoreError)
