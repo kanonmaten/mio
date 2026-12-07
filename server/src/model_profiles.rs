@@ -390,12 +390,30 @@ fn profile_for(provider: &'static Provider, reviewed: &'static Reviewed, model: 
             sources: reviewed.sources, live_tested: false } }
 }
 
+/// A short fingerprint of a provider key: the first 16 hex characters of its SHA-256.
+///
+/// `MIO_APPROVED_CANDIDATES` stores it after the pair, as `provider=model@fingerprint`, so an
+/// approval made with one key stops applying when the key is replaced (MIO-78). Sixteen hex
+/// characters separate any two keys this gateway will ever see, and they keep the line in
+/// `gateway.env` short enough to read. The key itself is never written anywhere.
+pub fn key_fingerprint(api_key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(api_key.as_bytes());
+    let mut text = String::with_capacity(16);
+    for byte in digest.iter().take(8) {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    text
+}
+
 /// `provider_profile`, but a candidate the user has approved after a passed test
 /// (`MIO_APPROVED_CANDIDATES`, written only by the panel's helper after `mio-gateway prova`)
-/// also resolves, marked as live tested.
-pub fn approved_profile(provider_id: &str, model: &str, adapter_options: Option<&Value>, approved: &[String]) -> Result<Profile, Incompatible> {
+/// also resolves, marked as live tested. The approval only counts for the key it was tested
+/// with: `api_key` is fingerprinted and must match the suffix of the stored entry.
+pub fn approved_profile(provider_id: &str, model: &str, adapter_options: Option<&Value>, approved: &[String], api_key: &str) -> Result<Profile, Incompatible> {
+    let approval = format!("{provider_id}={model}@{}", key_fingerprint(api_key));
     match provider_profile(provider_id, model, adapter_options) {
-        Err(Incompatible::Model) if approved.iter().any(|entry| *entry == format!("{provider_id}={model}")) => {
+        Err(Incompatible::Model) if approved.iter().any(|entry| *entry == approval) => {
             if adapter_options.is_some_and(|options| !options.as_object().is_some_and(serde_json::Map::is_empty)) {
                 return Err(Incompatible::Options);
             }

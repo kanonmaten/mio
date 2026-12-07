@@ -86,7 +86,8 @@ pub struct Config {
     pub tokens_per_minute: Option<u64>,
     /// The same budget for other providers (`MIO_TOKENS_PER_MINUTE_<PROVIDER>`); absent means none.
     pub provider_tokens_per_minute: BTreeMap<String, u64>,
-    /// Candidates the user approved after a passed `mio-gateway prova`, as `provider=model`.
+    /// Candidates the user approved after a passed `mio-gateway prova`, as
+    /// `provider=model@fingerprint`, where the fingerprint is of the key the test was made with.
     pub approved_candidates: Vec<String>,
     /// `None` means no local daily cap. The per-minute cap, the concurrency limit and the
     /// provider's own limits still apply (user decision 2026-10-05).
@@ -99,11 +100,24 @@ pub struct Config {
     pub global_configuration_invalid: bool,
 }
 
-/// `provider=model,provider=model`; every entry must name a known candidate.
+/// `provider=model@fingerprint,provider=model@fingerprint`; every entry must name a known
+/// candidate, and an entry that carries a fingerprint must carry a 16-character one (MIO-78).
+///
+/// An entry without a fingerprint is an approval from before MIO-78. It is accepted here so one
+/// stale line does not make the whole configuration invalid, but it can never match a key, so
+/// the pair stays unselectable until `Prova` writes a new entry.
 fn approved_candidates(value: Option<&str>) -> Result<Vec<String>, ConfigError> {
     let entries: Vec<String> = value.unwrap_or("").split(',').map(|entry| trim(entry).to_owned()).filter(|entry| !entry.is_empty()).collect();
-    let known = |entry: &String| CANDIDATE_MODELS.iter().any(|candidate| *entry == format!("{}={}", candidate.provider, candidate.model));
-    if entries.iter().all(known) { Ok(entries) } else { Err(ConfigError("Ogiltig godkänd kandidatmodell.")) }
+    let valid = |entry: &String| {
+        let (pair, fingerprint) = match entry.split_once('@') {
+            Some((pair, fingerprint)) => (pair, Some(fingerprint)),
+            None => (entry.as_str(), None),
+        };
+        let known = CANDIDATE_MODELS.iter().any(|candidate| pair == format!("{}={}", candidate.provider, candidate.model));
+        let shaped = fingerprint.is_none_or(|text| text.len() == 16 && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+        known && shaped
+    };
+    if entries.iter().all(valid) { Ok(entries) } else { Err(ConfigError("Ogiltig godkänd kandidatmodell.")) }
 }
 
 /// `low`, `medium` or `high`; empty or absent means the pair's reviewed level.
@@ -117,7 +131,7 @@ fn lesson_reasoning(value: Option<&str>) -> Result<Option<String>, ConfigError> 
 
 /// The profile for a config's provider and model, honouring approved candidates.
 pub fn profile(config: &Config) -> Result<Profile, Incompatible> {
-    let mut profile = approved_profile(&config.provider, &config.model, config.adapter_options.as_ref(), &config.approved_candidates)?;
+    let mut profile = approved_profile(&config.provider, &config.model, config.adapter_options.as_ref(), &config.approved_candidates, &config.api_key)?;
     // Only a pair that always reasons serves lessons alone, so the level never reaches ask or everyday.
     if let (Reasoning::Effort(_), Some(level)) = (profile.reasoning, config.lesson_reasoning.as_deref()) {
         let chosen = reasoning_levels(&config.provider, &config.model).iter().find(|each| **each == level).ok_or(Incompatible::Options)?;
