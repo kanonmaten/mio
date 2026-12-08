@@ -138,12 +138,15 @@ print(token)
         "MIO_TRANSCRIPTION_PORT=$Port"
     )
     Set-Content -Path $config -Value $lines -Encoding UTF8
-    # NTFS har ingen 0600-bit. Filen får bara läsas och skrivas av dig och SYSTEM, och ingen
-    # annan ärver rättigheter till den.
-    & icacls $config /inheritance:r /grant:r "$($env:USERNAME):(R,W)" 'SYSTEM:(F)' | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $config." }
     Write-Host 'Skapad med ny token och senaste modellversion.'
 }
+
+# NTFS har ingen 0600-bit. Filen får bara läsas och skrivas av dig och SYSTEM, och ingen annan ärver
+# rättigheter till den. Det görs vid varje körning och inte bara när filen skapas: en nekad eller
+# avbruten grant lämnar filen med rättigheterna den ärvt från %ProgramData%, och en omkörning rättar
+# det i stället för att säga att filen redan finns.
+& icacls $config /inheritance:r /grant:r "$($env:USERNAME):(R,W)" 'SYSTEM:(F)' | Out-Null
+if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $config." }
 
 $conf = @{}
 Get-Content $config -Encoding UTF8 | ForEach-Object {
@@ -163,10 +166,12 @@ if (-not (Test-Path $vocabulary)) {
         '# Rader som börjar med # hoppas över. Högst 500 rader används.'
         '# Starta om efter ändring:  Restart-ScheduledTask -TaskName "Mio Pianissimo"'
     )
-    & icacls $vocabulary /inheritance:r /grant:r "$($env:USERNAME):(R,W)" 'SYSTEM:(F)' | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $vocabulary." }
     Write-Host "Skapade $vocabulary (tom ordlista)."
 }
+
+# Samma lista på ordlistan, av samma skäl: den skrivs bara en gång, men rättigheterna sätts varje gång.
+& icacls $vocabulary /inheritance:r /grant:r "$($env:USERNAME):(R,W)" 'SYSTEM:(F)' | Out-Null
+if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $vocabulary." }
 
 # --- 6. Modellen -----------------------------------------------------------------------------
 if ($SkipModel) {
