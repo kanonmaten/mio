@@ -845,7 +845,9 @@ mod tests {
     #[test]
     fn a_listener_on_ipv6_only_is_owned_too() {
         let Ok(name) = std::env::var("USERNAME") else { return };
-        let Ok(listener) = std::net::TcpListener::bind("[::1]:0") else { return };
+        // Not a soft skip like the two tests above: a host that cannot bind `::1` cannot answer the
+        // question this test asks, and a quiet pass there would leave the byte order unproven.
+        let listener = std::net::TcpListener::bind("[::1]:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         assert!(PORT_OWNER.port_owned_by(port, &name), "{name} listens on [::1]:{port}");
     }
