@@ -353,13 +353,13 @@ impl Connection {
         if !self.allowed_for(user) {
             // Nothing is read from a client that is not the one the access list names: the command
             // is refused, and the panel says the service would not talk to it.
-            let _ = std::io::Write::write_all(self, &encode_answer(Err("Tjänsten tog inte emot anropet.".to_owned())));
+            let _ = self.answer(Err("Tjänsten tog inte emot anropet.".to_owned()));
             return Ok(());
         }
         let header = match self.read_line() {
             Ok(header) => header,
             Err(_) => {
-                let _ = std::io::Write::write_all(self, &encode_answer(Err("Kunde inte läsa kommandot.".to_owned())));
+                let _ = self.answer(Err("Kunde inte läsa kommandot.".to_owned()));
                 return Ok(());
             }
         };
@@ -373,10 +373,14 @@ impl Connection {
             }
             Err(message) => Err(message),
         };
-        let bytes = encode_answer(answer);
-        std::io::Write::write_all(self, &bytes)?;
-        // `DisconnectNamedPipe` throws away whatever the client has not read yet, so the answer is
-        // flushed first: that call returns once the client has taken it.
+        self.answer(answer)
+    }
+
+    /// Writes the answer and waits until the client has taken it. `DisconnectNamedPipe` throws away
+    /// whatever has not been read, so every path that answers goes through here.
+    fn answer(&mut self, result: Result<Vec<u8>, String>) -> std::io::Result<()> {
+        std::io::Write::write_all(self, &encode_answer(result))?;
+        // SAFETY: the handle is this connection's own and is open until it is dropped.
         if unsafe { FlushFileBuffers(self.handle) } == 0 {
             return Err(std::io::Error::last_os_error());
         }
