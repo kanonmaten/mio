@@ -1,0 +1,14 @@
+control/install.ps1
+  h_a759e5206b5e79 61-68,103-107,126-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7bc923e86cc171865d4d3b4e41857e97e071fb4a",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
