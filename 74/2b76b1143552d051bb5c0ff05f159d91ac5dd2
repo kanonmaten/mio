@@ -1,0 +1,16 @@
+control/core/src/platform/windows.rs
+  h_a759e5206b5e79 132-134
+docs/DECISIONS.md
+  h_a759e5206b5e79 39,51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "742b76b1143552d051bb5c0ff05f159d91ac5dd2",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
