@@ -61,12 +61,17 @@ function ServiceHint([int]$code) {
     }
 }
 
-# The command line the service manager stored for a service, or '' when it has none. Read through
-# CIM instead of parsed out of `sc.exe qc`, so that the path with spaces and the SID compare whole:
-# the SID is the pipe's access list, and a command line that differs has to be replaced, not kept.
-function RegisteredCommand([string]$name) {
+# The command line and the account the service manager stored for a service, or $null when it has
+# none. Read through CIM instead of parsed out of `sc.exe qc`, so that the path with spaces and the
+# SID compare whole. Both halves matter: `--anvandare` is the pipe's access list and the account is
+# what the commands may do, so a registration that differs in either has to be replaced.
+function RegisteredService([string]$name) {
     $found = Get-CimInstance Win32_Service -Filter "Name='$name'"
-    if ($found) { [string]$found.PathName } else { '' }
+    if ($found) {
+        [pscustomobject]@{ Command = [string]$found.PathName; Account = [string]$found.StartName }
+    } else {
+        $null
+    }
 }
 
 if ($Tjanst) {
@@ -103,13 +108,14 @@ if ($Tjanst) {
     # `New-Service` takes the command line as one string. `sc.exe create` takes it as arguments that
     # Windows PowerShell 5.1 re-quotes, and a path with spaces can arrive mangled there: that is what
     # left the first run on this computer with nothing but "Kunde inte skapa tjänsten".
-    $registered = RegisteredCommand $service
+    $registered = RegisteredService $service
     $replaced = $false
-    # An empty answer means the query found nothing, not that it failed: a failed query throws and
+    # A $null answer means the query found nothing, not that it failed: a failed query throws and
     # stops the script here, so a service that is there but unreadable never ends up recreated.
-    if ($registered -ne $binPath) {
+    $correct = $registered -and $registered.Command -eq $binPath -and $registered.Account -eq 'LocalSystem'
+    if (-not $correct) {
         if ($registered) {
-            # Only a new service takes a new command line, and the SID on it is the pipe's access list.
+            # Neither the command line nor the account changes on an existing service, so it goes.
             $removed = Sc @('delete', $service)
             if ($removed.Code -ne 0) {
                 Fail "Kunde inte ta bort den gamla tjänsten $service. sc.exe svarade:`n$($removed.Text)`n$(ServiceHint $removed.Code)"
@@ -127,11 +133,12 @@ if ($Tjanst) {
             Fail "Kunde inte skapa tjänsten $service. $($_.Exception.Message)`n$hint$gone"
         }
     }
-    # What the service manager stored, not what was intended: a command line it has mangled would
-    # otherwise only surface as a service that dies at start, with the log as the sole clue.
-    $stored = RegisteredCommand $service
-    if ($stored -ne $binPath) {
-        Fail "Tjänsten $service registrerades med en annan kommandorad än den avsedda:`n$stored`nDen skulle vara:`n$binPath`nsc.exe qc svarar:`n$((Sc @('qc', $service)).Text)"
+    # What the service manager stored, not what was intended: a command line it has mangled, or an
+    # account it did not take, would otherwise only surface as a service that dies at start or one
+    # that cannot do what the panel asks, with the log as the sole clue.
+    $stored = RegisteredService $service
+    if (-not $stored -or $stored.Command -ne $binPath -or $stored.Account -ne 'LocalSystem') {
+        Fail "Tjänsten $service registrerades inte som avsedd. Kommandorad:`n$($stored.Command)`nKonto: $($stored.Account)`nVäntat:`n$binPath`nsom LocalSystem. sc.exe qc svarar:`n$((Sc @('qc', $service)).Text)"
     }
     # A service registered right can still be set not to start, and `Start-Service` refuses a
     # disabled one. `sc.exe config ... start= auto` used to repair that on every run; this is that.
