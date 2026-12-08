@@ -127,6 +127,9 @@ if ($Tjanst) {
     if ($stored -ne $binPath) {
         Fail "Tjänsten $service registrerades med en annan kommandorad än den avsedda:`n$stored`nDen skulle vara:`n$binPath`nsc.exe qc svarar:`n$((Sc @('qc', $service)).Text)"
     }
+    # A service registered right can still be set not to start, and `Start-Service` refuses a
+    # disabled one. `sc.exe config ... start= auto` used to repair that on every run; this is that.
+    Set-Service -Name $service -StartupType Automatic
     & sc.exe description $service 'Kör Mio Kontrolls kommandon med SYSTEM-rättigheter: läser och skriver tjänsternas inställningar, startar om dem och hämtar parningskoden. Panelen når den bara över röret mio-control, och bara som din användare i en inloggad session.' > $null
     & sc.exe failure $service reset= 86400 actions= restart/5000/restart/5000/restart/5000 > $null
     try { Start-Service -Name $service -ErrorAction Stop } catch { Fail "Tjänsten $service startade inte. Skälet står i $serviceLog." }
