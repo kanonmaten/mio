@@ -58,6 +58,14 @@ function ServiceHint([int]$code) {
     }
 }
 
+# The command line the service manager stored for a service, or '' when it has none. Read through
+# CIM instead of parsed out of `sc.exe qc`, so that the path with spaces and the SID compare whole:
+# the SID is the pipe's access list, and a command line that differs has to be replaced, not kept.
+function RegisteredCommand([string]$name) {
+    $found = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    if ($found) { [string]$found.PathName } else { '' }
+}
+
 if ($Tjanst) {
     # Only the service: it is the one part that needs an elevated shell, so this mode does that and
     # leaves on its own. The panel is installed by a plain run, as the user.
@@ -92,19 +100,17 @@ if ($Tjanst) {
     # `New-Service` takes the command line as one string. `sc.exe create` takes it as arguments that
     # Windows PowerShell 5.1 re-quotes, and a path with spaces can arrive mangled there: that is what
     # left the first run on this computer with nothing but "Kunde inte skapa tjänsten".
-    $existing = Sc @('query', $service)
-    if ($existing.Code -eq 0) {
-        $current = (Sc @('qc', $service)).Text
-        if ($current -notmatch [regex]::Escape($serviceProgram) -or $current -notmatch [regex]::Escape($userSid)) {
+    $registered = RegisteredCommand $service
+    # An empty answer means the query found nothing, not that it failed: a failed query throws and
+    # stops the script here, so a service that is there but unreadable never ends up recreated.
+    if ($registered -ne $binPath) {
+        if ($registered) {
             # Only a new service takes a new command line, and the SID on it is the pipe's access list.
             $removed = Sc @('delete', $service)
             if ($removed.Code -ne 0) {
                 Fail "Kunde inte ta bort den gamla tjänsten $service. sc.exe svarade:`n$($removed.Text)`n$(ServiceHint $removed.Code)"
             }
-            $existing = [pscustomobject]@{ Code = 1; Text = '' }
         }
-    }
-    if ($existing.Code -ne 0) {
         try {
             New-Service -Name $service -BinaryPathName $binPath -DisplayName 'Mio Kontrolls tjänst' -StartupType Automatic -ErrorAction Stop | Out-Null
         } catch {
@@ -117,9 +123,9 @@ if ($Tjanst) {
     }
     # What the service manager stored, not what was intended: a command line it has mangled would
     # otherwise only surface as a service that dies at start, with the log as the sole clue.
-    $stored = Sc @('qc', $service)
-    if ($stored.Text -notmatch [regex]::Escape($serviceProgram)) {
-        Fail "Tjänsten $service registrerades med en annan sökväg än $serviceProgram. sc.exe qc svarar:`n$($stored.Text)"
+    $stored = RegisteredCommand $service
+    if ($stored -ne $binPath) {
+        Fail "Tjänsten $service registrerades med en annan kommandorad än den avsedda:`n$stored`nDen skulle vara:`n$binPath`nsc.exe qc svarar:`n$((Sc @('qc', $service)).Text)"
     }
     & sc.exe description $service 'Kör Mio Kontrolls kommandon med SYSTEM-rättigheter: läser och skriver tjänsternas inställningar, startar om dem och hämtar parningskoden. Panelen når den bara över röret mio-control, och bara som din användare i en inloggad session.' > $null
     & sc.exe failure $service reset= 86400 actions= restart/5000/restart/5000/restart/5000 > $null
