@@ -127,7 +127,7 @@ Röret går att prova utan att installera något: `cargo build -p mio-control-he
 Kör det här på Windows 11 och för in resultatet i [status](../docs/STATUS.md). Inget av det är provat:
 
 1. `./control/install.ps1` installerar och startar panelen, som hamnar i meddelandefältet. Att stänga fönstret lämnar ikonen kvar, menyn öppnar fönstret igen, och "Avsluta" stänger allt.
-2. Ikonen och fönstret ritas i en riktig skrivbordssession, i ljust och mörkt läge, och pricken följer gatewayens tjänst: röd när `mio-gateway` stoppas. Grön blir den inte, eftersom Pianissimo är en schemalagd aktivitet och inte en Windows-tjänst: panelen hittar den aldrig, kortet står på "Inte installerad" och raden säger `./transcription-server/install.sh` ([MIO-95](https://linear.app/kanonmaten/issue/MIO-95)).
+2. Ikonen och fönstret ritas i en riktig skrivbordssession, i ljust och mörkt läge, och pricken följer gatewayens tjänst: röd när `mio-gateway` stoppas eller Tailscale är utloggad, annars gul. Grön blir den aldrig, eftersom Pianissimo är en schemalagd aktivitet och inte en Windows-tjänst: panelen hittar den aldrig, kortet står på "Inte installerad" och raden säger `./transcription-server/install.sh` ([MIO-95](https://linear.app/kanonmaten/issue/MIO-95)).
 3. Start vid inloggning: värdet `Mio Kontroll` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` finns efter installationen, och brytaren på Översikt lägger till och tar bort det.
 4. "Håll datorn vaken" hindrar datorn från att somna, och släpper när panelen avslutas.
 5. Uppdateringar visar rader från `winget upgrade` och "Uppdatera allt" kör dem i PowerShell, stannar vid ett fel och står kvar tills du trycker Enter.

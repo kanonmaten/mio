@@ -1,4 +1,4 @@
-name: Verifiera Mio på Windows
+name: Verifiera gatewayen på Windows
 
 # MIO-82: the gateway (server/, with the verifier in tools/) runs on Windows too, as a service the
 # service control manager starts. The Linux job cannot see the Windows-only code — the SCM layer in
@@ -10,9 +10,12 @@ name: Verifiera Mio på Windows
 # must report the checks this host cannot run as SKIPPED (with the reason) and the run as PARTIAL.
 # Swift is left to the PC: the runner has no Swift toolchain.
 #
-# MIO-88: the panel's two crates without GPUI are linted here as well, because their privileged
-# side is Windows-only and the Linux job never sees it. Their tests stay on the PC: a runner works
-# in session 0, where the service's own guard refuses every client.
+# MIO-96: the control panel (control/) is built and tested here too. Its Linux job on ubuntu only
+# ever compiles platform/unix.rs, and the gate marks its checks Needs::Linux, so the Windows halves —
+# the service control manager and registry in platform/windows.rs, Shell_NotifyIcon in tray/windows.rs
+# and ReplaceFileW in atomic.rs — were compiled on one PC and nowhere else. The lint step compiles
+# every target, so it catches a broken Windows branch even if the tests below cannot run without a
+# desktop session. The job keeps its name: CI logs and docs/STATUS.md quote it.
 on:
   pull_request:
     branches: [main]
@@ -30,9 +33,9 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows (gateway, verifierare och panel)
+    name: Windows (gateway och verifierare)
     runs-on: windows-latest
-    # First run compiles aws-lc-rs' C code and the whole dependency tree for this platform.
+    # First run compiles aws-lc-rs' C code, GPUI and the rest of the tree for this platform.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,14 +72,6 @@ jobs:
       - name: Tester för gatewayen
         run: cargo test --locked --manifest-path server/Cargo.toml
         shell: bash
-      - name: Lint för Mio Kontroll på Windows
-        # MIO-88: the panel's privileged side is Windows-only — the pipe, the service and the
-        # service control manager half of `platform` — and no other job compiles a line of it. Only
-        # the two crates without GPUI, so this stays a few minutes. Their tests stay on the PC: a
-        # runner works in session 0, where the service's own guard refuses every client, so the
-        # pipe tests could only fail there for a reason that is not about the code.
-        run: cargo clippy --locked --manifest-path control/Cargo.toml -p mio-control-core -p mio-control-helper --all-targets -- -D warnings
-        shell: bash
       - name: Strukturkontrollen på Windows
         # Reads the project file, the plists, the workflows and the links. Git Bash provides the
         # bash the workflow lint pipes every run: script into.
@@ -87,4 +82,14 @@ jobs:
         # the run as PARTIAL instead of a pass. Swift is skipped by the flag here because the runner
         # has no Swift toolchain; the Swift harnesses run on the PC.
         run: ./tools/target/debug/mio-verify.exe verify --skip-swift
+        shell: bash
+      - name: Lint för Mio Kontroll
+        # --all-targets compiles the Windows-only modules and their tests, which nothing else does.
+        run: cargo clippy --locked --manifest-path control/Cargo.toml --workspace --all-targets -- -D warnings
+        shell: bash
+      - name: Tester för Mio Kontroll
+        # The interface tests need no desktop session: gpui's TestPlatform opens an in-process
+        # TestWindow, so they run headless. Both steps sit last so a failure here cannot hide the
+        # gate's SKIPPED/PARTIAL output above.
+        run: cargo test --locked --manifest-path control/Cargo.toml --workspace
         shell: bash
