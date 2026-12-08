@@ -7,7 +7,7 @@ use std::process::Stdio;
 use serde_json::Value;
 
 /// Where the panel keeps the verifier's logs and receipt: `$XDG_STATE_HOME/mio-control/verifiering`
-/// on Linux, `%LOCALAPPDATA%\mio-controlerifiering` on Windows, which has neither variable.
+/// on Linux, `%LOCALAPPDATA%\mio-control\verifiering` on Windows, which has neither variable.
 pub fn logs_dir() -> Option<PathBuf> {
     #[cfg(unix)]
     {

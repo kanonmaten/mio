@@ -1,3 +1,13 @@
+## Xcode-jobben rapporterar på varje PR, 2026-12-08
+
+Användarens beslut ([MIO-93](https://linear.app/kanonmaten/issue/MIO-93)): `main` behåller alla sex kraven, och de två Xcode-jobben slutar hoppas över. Det ersätter raden om att plan-jobbet hoppar över IPA- och testjobben i [Auto-merge, 2026-11-22](#auto-merge-2026-11-22).
+
+**Symtomet.** Varje PR natten till 2026-12-08 hade alla sex obligatoriska kontroller på `success` eller `skipped` för head-commit och auto-merge påslaget, och låg ändå kvar tills den slogs ihop för hand över API:t — en gång med svaret "base branch policy prohibits the merge" trots gröna kontroller. Sammanslagningsanropet räknar ett överhoppat jobb som godkänt, men auto-merge väntar på en riktig grön bock, så en obligatorisk kontroll som hoppas över blockerar auto-merge i all oändlighet. `plan` hoppade över båda Xcode-jobben på varje PR som inte rörde appen eller `tools/`, alltså på varje dokumentationsändring.
+
+**Ändringen.** `Xcode 27 – IPA` kör på varje PR, push, tagg och manuell körning, och `Xcode 27 – tester` kör när `plan` säger att test ska köras, så nattkörningen hoppar fortfarande över en commit som redan testats (MIO-63, MIO-65). `plan` räknar inte längre ut `app` och behöver därför varken läsa PR:ens filer eller `pull-requests: read`. Repot är publikt, så macOS-minuterna kostar inget; priset är ungefär tio minuters väntetid per PR som inte rör appen. Prövningen ligger i en egen PR som bara rör dokumentation: slår auto-merge ihop den har ändringen gjort sitt.
+
+**Bortvalt:** att ta bort de två Xcode-kontrollerna ur kravlistan, som flyttar appgrinden till `main` och nattkörningen — en appändring kunde då slås ihop före simulatortesterna, samma hål som [Auto-merge, 2026-11-22](#auto-merge-2026-11-22) stängde. Sökvägsfilter på `pull_request` har samma fel, eftersom en kontroll som aldrig startar blockerar för alltid. `cubic · AI code reviewer` är fortfarande en jokertecken: hoppar Cubic över granskningen rapporteras ingen kontroll alls, och då får man be om en med `@cubic-dev-ai review`.
+
 ## Godkännandet binds till nyckeln, 2026-12-07
 
 Ett godkänt prov är det enda som gör en kandidat valbar ([MIO-78](https://linear.app/kanonmaten/issue/MIO-78)). Fram till nu sparade `MIO_APPROVED_CANDIDATES` bara `leverantör=modell`, så bytte du `BEDROCK_API_KEY` i Mio Kontroll stod godkännandet kvar och gatewayen skickade riktig trafik med en nyckel som aldrig provats.
