@@ -1,0 +1,164 @@
+# Proves the gateway's service layer on Windows (MIO-87): the service control manager accepts the
+# registration, the service reaches Running, and /health answers after a real service start with
+# `gateway.env` read from %ProgramData%\mio-gateway. `cargo test` cannot reach any of that: the SCM
+# is the caller, and only a registered service gets a start request from it.
+#
+#   powershell -ExecutionPolicy Bypass -File .\server\service-smoke.ps1
+#
+# Build the binary first, as the CI job does:
+#
+#   cargo build --locked --manifest-path server/Cargo.toml --release
+#
+# Registering a service needs an elevated PowerShell, so the script says that and stops elsewhere.
+# The binary dispatches under the name `mio-gateway` and one name holds one service, so the script
+# refuses to run on a computer where the real gateway is registered instead of replacing it.
+#
+# What it proves, and what it does not: the registration, the state change and the first request are
+# the SCM's own answers, with the service running as LocalSystem. `server/install.ps1` registers it
+# as the per-service account `NT SERVICE\mio-gateway` and locks the state folder to that account, so
+# the access control list is not part of this proof.
+[CmdletBinding()]
+param(
+    [string]$Program,
+    [int]$Port = 18787,
+    [int]$TimeoutSeconds = 90
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Step($text) { Write-Host ''; Write-Host "==> $text" }
+
+# The name the binary's own dispatcher registers under, so it cannot be a parameter.
+$service = 'mio-gateway'
+$stateDir = Join-Path $env:ProgramData 'mio-gateway'
+$envFile = Join-Path $stateDir 'gateway.env'
+$envKept = Join-Path $stateDir 'gateway.env.före-rökprovet'
+
+if (-not $Program) { $Program = Join-Path $PSScriptRoot 'target\release\mio-gateway.exe' }
+
+# Nothing is built here: a smoke test that compiles is a smoke test that hides a broken build.
+if (-not (Test-Path -LiteralPath $Program)) {
+    Write-Host "FEL: Hittar inte $Program. Bygg den först: cargo build --locked --manifest-path server/Cargo.toml --release" -ForegroundColor Red
+    exit 1
+}
+$Program = [IO.Path]::GetFullPath($Program)
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($identity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Host 'FEL: Kör i en PowerShell som administratör: att registrera en tjänst kräver det.' -ForegroundColor Red
+    exit 1
+}
+
+$installed = Get-Service -Name $service -ErrorAction SilentlyContinue
+if ($installed) {
+    Write-Host "FEL: Tjänsten $service finns redan på den här datorn ($($installed.Status)). Rökprovet registrerar samma namn som den riktiga gatewayen och rör den inte: kör det på en dator utan gateway, som en CI-körare." -ForegroundColor Red
+    exit 1
+}
+
+# What the SCM made of the service, and why it stopped, if it did. The service cannot print: its
+# reason is the exit code the SCM stores, and the event log holds the start and the failures.
+function ShowFailure {
+    Write-Host ''
+    Write-Host 'Tjänstehanterarens svar:'
+    & sc.exe qc $service 2>&1 | Out-String | Write-Host
+    & sc.exe query $service 2>&1 | Out-String | Write-Host
+    $events = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-10) } -ErrorAction SilentlyContinue
+    if ($events) {
+        Write-Host 'Händelseloggen:'
+        $events | Select-Object -First 6 | ForEach-Object { Write-Host ("{0}: {1}" -f $_.TimeCreated, ($_.Message -split "`n")[0]) }
+    }
+}
+
+$created = $false
+$kept = $false
+$ok = $false
+$reason = ''
+try {
+    Step 'Skriver en gateway.env som bara rökprovet använder'
+    New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+    # A real installation's file is put back afterwards, so a run on a development machine does not
+    # cost its settings.
+    if (Test-Path -LiteralPath $envFile) {
+        Move-Item -LiteralPath $envFile -Destination $envKept -Force
+        $kept = $true
+    }
+    $token = 'rokprov_0123456789abcdef0123456789abcdef'
+    $lines = @(
+        '# Skriven av server/service-smoke.ps1 medan den provar tjänstelagret (MIO-87).'
+        "MIO_GATEWAY_TOKEN=$token"
+        "PORT=$Port"
+        "MIO_STATE_FILE=$(Join-Path $stateDir 'counters.json')"
+        "MIO_USAGE_FILE=$(Join-Path $stateDir 'usage.json')"
+        "MIO_BACKUP_DIRECTORY=$stateDir"
+    )
+    # No byte-order mark: the file is read with the same parser as systemd's EnvironmentFile.
+    [IO.File]::WriteAllText($envFile, (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
+
+    Step 'Registrerar tjänsten'
+    # `New-Service` takes the whole command line as one string, the way `New-Service` in
+    # control/install.ps1 had to (MIO-98): sc.exe's arguments are re-quoted by PowerShell 5.1.
+    New-Service -Name $service -BinaryPathName "`"$Program`"" -DisplayName 'Mio AI-gateway (rökprov)' -StartupType Manual | Out-Null
+    $created = $true
+
+    Step 'Startar tjänsten'
+    # The SCM takes the request at once and reports StartPending until the gateway says Running, so
+    # the state is what is waited for, not the call.
+    Start-Service -Name $service
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ($true) {
+        $status = (Get-Service -Name $service).Status
+        if ($status -eq 'Running') { break }
+        if ($status -eq 'Stopped') { throw "Tjänsten stannade innan den blev Running. Starttiden gick ut: se händelseloggen nedan." }
+        if ((Get-Date) -gt $deadline) { throw "Tjänsten blev aldrig Running inom $TimeoutSeconds sekunder (status $status)." }
+        Start-Sleep -Milliseconds 250
+    }
+    Write-Host "Tjänsten är Running."
+
+    Step "Frågar http://127.0.0.1:$Port/health"
+    # /health is the gateway's answer that it is serving, not just that a process exists: the port is
+    # bound by the service itself, so a request that arrives proves the whole start.
+    $answered = $false
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 5
+            if ($response.StatusCode -eq 200 -and $response.Content -match '"status"\s*:\s*"ok"') {
+                $answered = $true
+                break
+            }
+        } catch {
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    if (-not $answered) { throw "/health svarade inte 200 med status ok inom $TimeoutSeconds sekunder, fast tjänsten är Running." }
+
+    Step 'Klart'
+    Write-Host "Tjänstehanteraren tog emot mio-gateway, tjänsten blev Running, och /health svarade på port $Port."
+    $ok = $true
+} catch {
+    $reason = $_.Exception.Message
+    ShowFailure
+} finally {
+    if ($created) {
+        Step 'Tar bort tjänsten'
+        Stop-Service -Name $service -Force -ErrorAction SilentlyContinue
+        & sc.exe delete $service > $null 2>&1
+        # Deleting is asynchronous: the name is free only when the SCM has let go of it, and a rerun
+        # that arrives first is answered 1072 instead of creating anything.
+        for ($i = 0; $i -lt 40; $i++) {
+            if (-not (Get-Service -Name $service -ErrorAction SilentlyContinue)) { break }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    if ($kept) {
+        Move-Item -LiteralPath $envKept -Destination $envFile -Force
+    } elseif (Test-Path -LiteralPath $envFile) {
+        Remove-Item -LiteralPath $envFile -Force
+    }
+}
+
+if (-not $ok) {
+    Write-Host ''
+    Write-Host "FEL: $reason" -ForegroundColor Red
+    exit 1
+}
