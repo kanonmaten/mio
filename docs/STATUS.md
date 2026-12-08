@@ -14,6 +14,18 @@ Senast uppdaterad **2026-12-08**. Version **0.10.0, ej släppt** (hette 0.9.1 ti
 | Priserna | Amazon läst 2026-12-08 på <https://aws.amazon.com/bedrock/pricing/>. Inget `eu-north-1`-pris gick att läsa för de tre paren; det står i [DECISIONS.md](DECISIONS.md#pris-som-saknas-är-inte-noll-2026-12-08). Inget pris lades till. |
 | Panelen i ett riktigt fönster | **Inte provat.** Mätarens nya text, ikon och summa är prövade i `control/core`-testerna; ingen har sett dem i ett fönster. Listan i [MIO-6](https://linear.app/kanonmaten/issue/MIO-6) gäller. |
 | Telefonen | Inget att prova: `/v2/status` får ett fält som appen redan hoppar över (`optionalRootKeys`), och ingen Swift-kod ändrades. |
+## Portabla Swift-sviten på Windows, 2026-12-08
+
+[MIO-92](https://linear.app/kanonmaten/issue/MIO-92): `swift-core` föll på Windows med 17 underkända prov och en hängning. Orsaken var att `SessionRepositoryCore.removeTemporaryExports` och `MioContentRepositoryCore.removeTemporaryExports` läste temp-mappen med `contentsOfDirectory(at:)`: `%TEMP%` delas med alla andra program, och en enda fil som Foundation inte fick läsa (Windows fel 5) gav `NSCocoaErrorDomain 257` för hela genomgången. Varje radering avbröts då, och eftersom en avbruten radering blockerar skrivningar föll resten av sviten i samma kedja — även hängningen, eftersom `testCancelledQueuedFinalizationDoesNotRunAfterDeletionCommand` väntade på en radering som nekades. Nu läses namnen i stället. Proven nedan är körda på datorn, Windows 11 med Swift 6.4.3, på `308b8a3` om inte raden säger något annat.
+
+| Kontroll | Resultat |
+|---|---|
+| `cargo run --locked --manifest-path tools/Cargo.toml -- swift-core` | 464 tester, 0 fel, på `308b8a3`; sviten tar 16,6 s. Körningen före rättelsen gav 17 underkända prov och hängde ett tills 180-sekundstaket slog till. |
+| `cargo run --locked --manifest-path tools/Cargo.toml -- project` | 336 strukturkontroller, 0 fel, på `308b8a3`. |
+| Sviten i rad | 464 tester utan fel i åtta körningar i rad på samma källor: fem utan annan last och tre med fjorton belastningstrådar samtidigt. |
+| `MioProtectedFileWriterTests.testSharedTemporaryRootIsNeverChmoddedOrWritten` | Provet jämför rättigheterna bara där POSIX-rättigheter finns. Windows har inga, och Foundation rapporterar 0o700 för en katalog oavsett vad som satts, så där jämförs värdet före och efter det nekade skrivförsöket i stället för mot 0o755. |
+| `MioEverydayCaptureTests.testLessonKeepsListeningOnLowBatteryAndEverydayPausesAfterIt` | Föll en gång i körningen före rättelsen och har gått igenom i alla körningar efter. Inte förklarad; provet väntar 20 000 `Task.yield()`. |
+| `Xcode 27 – tester` | Inte kört med de här ändringarna: två provfiler och den portabla koden i `Mio/Services/` är ändrade, och den kontrollen är den som ser iOS-bygget. |
 
 ## Panelen och installationerna på Windows, 2026-12-08
 
