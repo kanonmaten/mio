@@ -97,7 +97,7 @@ Gatewayen, Pianissimo och deras inställningar påverkas inte.
 | Mapp | Innehåll |
 |---|---|
 | `core/` | Allt utan grafik: env-filer, inställningarnas gränser, status, uppdateringar, journalen, guiden och hjälparens kommandolista |
-| `helper/` | `mio-control-helper`, som körs som root via `pkexec` |
+| `helper/` | `mio-control-helper`, som körs som root via `pkexec`, och binären `mio-control-service`, som kör som SYSTEM på Windows |
 | `app/` | `mio-control`: fönstret, sidorna och ikonen i systemfältet |
 | `polkit/`, `desktop/` | Polkit-regler, programmenyn, inloggningen och ikonen |
 | `install.sh`, `install.ps1` | Installation på Linux respektive Windows |
@@ -120,6 +120,8 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 
 Gränssnittstesterna kör de riktiga sidorna i ett fönster utan skärm med låtsade hjälpare, och ligger som moduler i ett enda testprogram (`app/tests/app/`), eftersom varje testprogram länkar hela GPUI. Grinden i `tools/` kör stegen `control-lint` och `control-tests`.
 
+Röret går att prova utan att installera något: `cargo build -p mio-control-helper` och sedan `target\debug\mio-control-service.exe --anvandare <din SID> --utan-tjanst` kör tjänsten i konsolen med samma rör, åtkomstlista och sessionskontroll. Panelen vägrar prata med den, eftersom den inte kör som SYSTEM — det är vad kontrollen ska göra.
+
 ## Prov på datorn i Windows
 
 Kör det här på Windows 11 och för in resultatet i [status](../docs/STATUS.md). Inget av det är provat:
@@ -130,9 +132,9 @@ Kör det här på Windows 11 och för in resultatet i [status](../docs/STATUS.md
 4. "Håll datorn vaken" hindrar datorn från att somna, och släpper när panelen avslutas.
 5. Uppdateringar visar rader från `winget upgrade` och "Uppdatera allt" kör dem i PowerShell, stannar vid ett fel och står kvar tills du trycker Enter.
 6. Loggar visar tjänsternas egna loggfiler i `%ProgramData%\Mio\logs`, och säger att ingen skriver dem än.
-7. Tjänsten: `powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -Tjanst` i en förhöjd PowerShell säger att `mio-control-service` kör, och `sc.exe query mio-control-service` visar Running. Panelen kan då spara en inställning, byta leverantörsnyckel, starta om gatewayen och visa parningskoden utan att fråga om lov. `sc.exe stop mio-control-service` stannar den, och då säger panelen att tjänsten inte är installerad i stället för att hänga.
+7. Tjänsten: `powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -Tjanst` i en förhöjd PowerShell säger att `mio-control-service` kör, och `sc.exe query mio-control-service` visar Running. Panelen kan då spara en inställning, starta om gatewayen och visa parningskoden utan att fråga om lov, och inget svarar att kommandot inte stöds längre. `sc.exe stop mio-control-service` stannar den, och då säger panelen att tjänsten inte är installerad i stället för att hänga.
 8. Fliken Verifiering startar `mio-verify verify`; den går inte igenom på Windows än, och säger det i stället för att visa grönt.
-9. AI-sidan läser gatewayens modellista och visar leverantörsraderna, och Prova går att köra när tjänsten från 7 är installerad och leverantören har en nyckel.
+9. AI-sidan kan inte läsa gatewayens modellista på Windows än: `platform::gateway_program()` saknar en Windows-sökväg, så sidan säger att gatewayen inte finns och leverantörsnyckeln och Prova går inte att nå ([MIO-97](https://linear.app/kanonmaten/issue/MIO-97)). När den luckan är stängd ska sidan visa leverantörsraderna och Prova ska gå att köra med tjänsten från 7 installerad och en nyckel i `gateway.env`.
 
 ## Prov på datorn
 
