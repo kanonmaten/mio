@@ -1,0 +1,22 @@
+.github/workflows/verify-windows.yml
+  h_a759e5206b5e79 54,68-75
+control/Cargo.toml
+  h_a759e5206b5e79 3-4
+control/core/src/helper_client.rs
+  h_a759e5206b5e79 12
+control/core/src/platform/windows.rs
+  h_a759e5206b5e79 842-852
+control/core/src/socket_owner.rs
+  h_a759e5206b5e79 2-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "07b9a3a65c4d0cee1f4f1eb0feee7a79530d0271",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
