@@ -1,4 +1,4 @@
-name: Verifiera gatewayen på Windows
+name: Verifiera Mio på Windows
 
 # MIO-82: the gateway (server/, with the verifier in tools/) runs on Windows too, as a service the
 # service control manager starts. The Linux job cannot see the Windows-only code — the SCM layer in
@@ -9,6 +9,10 @@ name: Verifiera gatewayen på Windows
 # MIO-81: the verifier's own Windows halves run here too — the structure check and the gate, which
 # must report the checks this host cannot run as SKIPPED (with the reason) and the run as PARTIAL.
 # Swift is left to the PC: the runner has no Swift toolchain.
+#
+# MIO-88: the panel's two crates without GPUI are linted here as well, because their privileged
+# side is Windows-only and the Linux job never sees it. Their tests stay on the PC: a runner works
+# in session 0, where the service's own guard refuses every client.
 on:
   pull_request:
     branches: [main]
@@ -26,7 +30,7 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows (gateway och verifierare)
+    name: Windows (gateway, verifierare och panel)
     runs-on: windows-latest
     # First run compiles aws-lc-rs' C code and the whole dependency tree for this platform.
     timeout-minutes: 45
