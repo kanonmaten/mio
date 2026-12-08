@@ -42,7 +42,8 @@ pub struct Services {
     pub update_timer: Option<TimerStatus>,
 }
 
-/// The two services Mio runs on the computer: systemd units on Linux, Windows services on Windows.
+/// The two parts Mio runs on the computer: systemd units on Linux; on Windows the gateway is a
+/// service and Pianissimo a scheduled task, since its runtime is Python and has no service handler.
 pub trait ServiceControl: Sync {
     /// Reads both units and the nightly timer. Nothing here needs a password.
     fn read(&self) -> Services;
@@ -131,6 +132,19 @@ pub enum Unavailable {
     UpdateModel,
     /// The systemd timer that runs it every night.
     UpdateTimer,
+}
+
+/// The installer the overview names in a card whose part is missing, in the form this computer runs
+/// it: a shell script from the repository root on Linux, the PowerShell twin on Windows.
+pub fn install_command(unit: Unit) -> &'static str {
+    #[cfg(unix)]
+    {
+        unix::install_command(unit)
+    }
+    #[cfg(windows)]
+    {
+        windows::install_command(unit)
+    }
 }
 
 /// The programs this computer's privileged side runs.

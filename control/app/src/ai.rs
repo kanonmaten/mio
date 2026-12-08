@@ -254,7 +254,9 @@ impl AiPage {
                         let catalog = serde_json::from_slice::<Value>(&catalog).ok().and_then(|json| Catalog::parse(&json));
                         match (file, catalog) {
                             (Some(file), Some(catalog)) => Stage::Editing(Box::new(this.build_editor(file, catalog, window, cx))),
-                            (None, _) => Stage::Failed("AI-gatewayen är inte installerad. Kör server/install.sh först.".into()),
+                            (None, _) => Stage::Failed(
+                                format!("AI-gatewayen är inte installerad. Kör {} först.", mio_control_core::platform::install_command(Unit::Gateway)).into(),
+                            ),
                             (_, None) => Stage::Failed("Gatewayens modellista gick inte att läsa.".into()),
                         }
                     }

@@ -57,6 +57,8 @@ fn wide(text: &str) -> Vec<u16> {
 // ---------------------------------------------------------------- the service control manager
 
 /// The Windows service that runs a Mio unit: `mio-gateway.service` is the service `mio-gateway`.
+/// Only the gateway is a service; Pianissimo is the scheduled task [`PIANISSIMO_TASK`], and its
+/// arm stays because this takes a unit rather than a service.
 fn service_name(unit: crate::command::Unit) -> &'static str {
     match unit {
         crate::command::Unit::Gateway => "mio-gateway",
@@ -70,13 +72,70 @@ pub static SERVICE_CONTROL: ServiceManager = ServiceManager;
 
 impl ServiceControl for ServiceManager {
     fn read(&self) -> Services {
-        // No Windows service has a nightly timer equivalent of `mio-pianissimo-update.timer` yet,
-        // so the overview shows no timer here rather than an invented one.
+        // The gateway is a Windows service; Pianissimo is a scheduled task, so it is asked for by
+        // name instead of through the service control manager. A panel that only asked the manager
+        // found no `mio-transcription` and said "Inte installerad" forever while Pianissimo ran
+        // (MIO-95). No Windows timer runs the nightly model update either, so the overview shows
+        // no timer here rather than an invented one.
         Services {
             gateway: query(service_name(crate::command::Unit::Gateway)),
-            transcription: query(service_name(crate::command::Unit::Transcription)),
+            transcription: scheduled_task(PIANISSIMO_TASK),
             update_timer: None,
         }
+    }
+}
+
+/// The state of the scheduled task `name`, read with the same `schtasks.exe` that starts and stops
+/// it. A task that is not there reads as `NotInstalled`; a question that failed, or a status word
+/// this does not know, reads as `Unknown`, because the panel must not claim a service is missing or
+/// running when it only failed to ask.
+fn scheduled_task(name: &str) -> UnitState {
+    let asked = std::process::Command::new(system32("schtasks.exe"))
+        .args(["/Query", "/TN", name, "/FO", "CSV", "/NH"])
+        .stdin(Stdio::null())
+        .output();
+    match asked {
+        Ok(output) => task_state(&output),
+        // No supported Windows lacks `schtasks.exe`, so this answers "cannot ask" rather than
+        // "not installed".
+        Err(_) => UnitState::Unknown,
+    }
+}
+
+/// What `schtasks /Query /TN <name> /FO CSV /NH` answered. The task being absent is exit status 1
+/// with nothing on stdout; everything else is a question that went unanswered. `schtasks` uses the
+/// same exit status for "access is denied", but the task this asks about is the one the user's own
+/// installer registered as the user, so a denial is not a state the panel can be in.
+fn task_state(output: &std::process::Output) -> UnitState {
+    if !output.status.success() {
+        let absent = output.status.code() == Some(1) && output.stdout.is_empty();
+        return if absent { UnitState::NotInstalled } else { UnitState::Unknown };
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    match task_status_word(&text) {
+        Some(word) => task_state_from_word(word),
+        None => UnitState::Unknown,
+    }
+}
+
+/// The status column of one `schtasks /FO CSV /NH` line, which is the last quoted field:
+/// `"\Mio Pianissimo","08/12/2026 23:59:00","Ready"` answers `Ready`.
+fn task_status_word(text: &str) -> Option<&str> {
+    let line = text.lines().rev().find(|line| !line.trim().is_empty())?;
+    let without_quote = line.trim_end().strip_suffix('"')?;
+    let start = without_quote.rfind("\",\"")? + 3;
+    without_quote.get(start..)
+}
+
+/// The words the scheduler prints for a task, in the UI language of the computer it runs on. The
+/// English ones are mapped here; a Windows with another language answers `Unknown` until its words
+/// are added, which is honest rather than a guess in either direction.
+fn task_state_from_word(word: &str) -> UnitState {
+    match word.to_ascii_lowercase().as_str() {
+        "running" => UnitState::Running,
+        "queued" => UnitState::Starting,
+        "ready" | "disabled" => UnitState::Stopped,
+        _ => UnitState::Unknown,
     }
 }
 
@@ -504,6 +563,15 @@ fn system32(name: &str) -> PathBuf {
     root.join("System32").join(name)
 }
 
+/// The installer the overview names in a card whose part is missing. On Windows both installers are
+/// PowerShell scripts in the repository, run from its root.
+pub fn install_command(unit: crate::command::Unit) -> &'static str {
+    match unit {
+        crate::command::Unit::Gateway => r".\server\install.ps1",
+        crate::command::Unit::Transcription => r".	ranscription-server\install.ps1",
+    }
+}
+
 /// The programs the service runs: the gateway comes from `server/install.ps1`, Tailscale from its
 /// own installer, and Pianissimo has no Windows model updater (`update-model.sh` is bash), so the
 /// panel says that instead of naming a program that is not there.
@@ -883,5 +951,37 @@ mod tests {
         // `NT SERVICE\<name>` is what the service control manager makes, and a name without the
         // service does not resolve; the plain name is then tried instead of answering at random.
         assert_eq!(lookup_sid("NT SERVICE\\no-such-account-for-mio"), None);
+    }
+
+    /// The words `schtasks` prints, mapped to the state the card and the dot draw. A word from a
+    /// Windows in another UI language is not a state this may claim, so it answers `Unknown`.
+    #[test]
+    fn a_scheduled_task_reads_as_the_state_schtasks_reports() {
+        use std::os::windows::process::ExitStatusExt as _;
+
+        let answered = |code: u32, stdout: &str| std::process::Output {
+            status: std::process::ExitStatus::from_raw(code),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        };
+        let line = |word: &str| format!("\"\\Mio Pianissimo\",\"08/12/2026 23:59:00\",\"{word}\"\r\n");
+        assert_eq!(task_state(&answered(0, &line("Running"))), UnitState::Running);
+        assert_eq!(task_state(&answered(0, &line("Ready"))), UnitState::Stopped);
+        assert_eq!(task_state(&answered(0, &line("Disabled"))), UnitState::Stopped);
+        assert_eq!(task_state(&answered(0, &line("Queued"))), UnitState::Starting);
+        // A language whose words are not in the table, rather than a guess in either direction.
+        assert_eq!(task_state(&answered(0, &line("Klar"))), UnitState::Unknown);
+        // No such task: exit status 1 and nothing on stdout. Any other failure is unanswered, and so
+        // is a success with no status field.
+        assert_eq!(task_state(&answered(1, "")), UnitState::NotInstalled);
+        assert_eq!(task_state(&answered(2, "")), UnitState::Unknown);
+        assert_eq!(task_state(&answered(0, "\r\n")), UnitState::Unknown);
+    }
+
+    /// The real query, for a task no Mio installer makes: `schtasks.exe` is found, it answers that
+    /// the task is missing, and the panel says "not installed" rather than "unknown".
+    #[test]
+    fn a_task_mio_never_installs_reads_as_not_installed() {
+        assert_eq!(scheduled_task("no-such-task-for-mio"), UnitState::NotInstalled);
     }
 }

@@ -25,6 +25,15 @@ pub const GATEWAY: &str = "/opt/mio-gateway/mio-gateway";
 /// Where `transcription-server/install.sh` puts the model updater.
 pub const UPDATE_MODEL: &str = "/opt/mio-transcription/update-model.sh";
 
+/// The installer the overview names in a card whose part is missing: the shell scripts in the
+/// repository, run from its root, which is what the README says too.
+pub fn install_command(unit: crate::command::Unit) -> &'static str {
+    match unit {
+        crate::command::Unit::Gateway => "./server/install.sh",
+        crate::command::Unit::Transcription => "./transcription-server/install.sh",
+    }
+}
+
 /// The same programs as [`Programs`], for the privileged side.
 pub fn programs() -> super::Programs {
     super::Programs {
