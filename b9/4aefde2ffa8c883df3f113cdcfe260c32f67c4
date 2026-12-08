@@ -1,0 +1,14 @@
+control/core/src/pipe.rs
+  h_a759e5206b5e79 356,362,376-383
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b94aefde2ffa8c883df3f113cdcfe260c32f67c4",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
