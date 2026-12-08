@@ -38,6 +38,42 @@ $builtService = Join-Path $sourceDir 'target\release\mio-control-service.exe'
 function Step($text) { Write-Host ''; Write-Host "==> $text" }
 function Fail($text) { Write-Host "FEL: $text" -ForegroundColor Red; exit 1 }
 
+# Runs sc.exe and hands back its exit code and what it printed, so a refusal is shown instead of a
+# sentence that cannot be acted on. Sc.exe writes its reason to stdout, not to stderr.
+function Sc([string[]]$scArguments) {
+    $text = (& sc.exe @scArguments 2>&1 | Out-String).Trim()
+    [pscustomobject]@{ Code = $LASTEXITCODE; Text = $text }
+}
+
+# The two answers from sc.exe that need more than its own sentence.
+function ServiceHint([int]$code) {
+    switch ($code) {
+        5 {
+            'Kör raden i en PowerShell som administratör: att skapa en tjänst kräver det.'
+        }
+        1073 {
+            'Tjänsten finns redan. Ta bort den med sc.exe delete först om den ska registreras om.'
+        }
+        1072 {
+            'Tjänsten är markerad för borttagning. Stäng fönstret Tjänster (och allt annat som har det öppet) och kör om; hjälper inte det, starta om datorn.'
+        }
+        default { '' }
+    }
+}
+
+# The command line and the account the service manager stored for a service, or $null when it has
+# none. Read through CIM instead of parsed out of `sc.exe qc`, so that the path with spaces and the
+# SID compare whole. Both halves matter: `--anvandare` is the pipe's access list and the account is
+# what the commands may do, so a registration that differs in either has to be replaced.
+function RegisteredService([string]$name) {
+    $found = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    if ($found) {
+        [pscustomobject]@{ Command = [string]$found.PathName; Account = [string]$found.StartName }
+    } else {
+        $null
+    }
+}
+
 if ($Tjanst) {
     # Only the service: it is the one part that needs an elevated shell, so this mode does that and
     # leaves on its own. The panel is installed by a plain run, as the user.
@@ -69,14 +105,44 @@ if ($Tjanst) {
 
     # `--anvandare <SID>` is the whole of its access control, so it is part of the registration.
     $binPath = "`"$serviceProgram`" --anvandare $userSid"
-    & sc.exe query $service > $null 2>&1
-    if ($LASTEXITCODE -eq 0) {
-        & sc.exe config $service binPath= $binPath start= auto > $null
-        if ($LASTEXITCODE -ne 0) { Fail "Kunde inte uppdatera tjänsten $service." }
-    } else {
-        & sc.exe create $service binPath= $binPath start= auto obj= LocalSystem DisplayName= 'Mio Kontrolls tjänst' > $null
-        if ($LASTEXITCODE -ne 0) { Fail "Kunde inte skapa tjänsten $service." }
+    # `New-Service` takes the command line as one string. `sc.exe create` takes it as arguments that
+    # Windows PowerShell 5.1 re-quotes, and a path with spaces can arrive mangled there: that is what
+    # left the first run on this computer with nothing but "Kunde inte skapa tjänsten".
+    $registered = RegisteredService $service
+    $replaced = $false
+    # A $null answer means the query found nothing, not that it failed: a failed query throws and
+    # stops the script here, so a service that is there but unreadable never ends up recreated.
+    $correct = $registered -and $registered.Command -eq $binPath -and $registered.Account -eq 'LocalSystem'
+    if (-not $correct) {
+        if ($registered) {
+            # Neither the command line nor the account changes on an existing service, so it goes.
+            $removed = Sc @('delete', $service)
+            if ($removed.Code -ne 0) {
+                Fail "Kunde inte ta bort den gamla tjänsten $service. sc.exe svarade:`n$($removed.Text)`n$(ServiceHint $removed.Code)"
+            }
+            $replaced = $true
+        }
+        try {
+            New-Service -Name $service -BinaryPathName $binPath -DisplayName 'Mio Kontrolls tjänst' -StartupType Automatic -ErrorAction Stop | Out-Null
+        } catch {
+            # A failed create is usually the service still being marked for deletion from the
+            # delete above, which doesn't finish until whatever holds it (the Services window,
+            # typically) lets go. sc.exe query names that state; the message alone doesn't.
+            $hint = ServiceHint (Sc @('query', $service)).Code
+            $gone = if ($replaced) { "`nDen gamla registreringen togs bort innan den här raden; kör om så skapas tjänsten igen." } else { '' }
+            Fail "Kunde inte skapa tjänsten $service. $($_.Exception.Message)`n$hint$gone"
+        }
     }
+    # What the service manager stored, not what was intended: a command line it has mangled, or an
+    # account it did not take, would otherwise only surface as a service that dies at start or one
+    # that cannot do what the panel asks, with the log as the sole clue.
+    $stored = RegisteredService $service
+    if (-not $stored -or $stored.Command -ne $binPath -or $stored.Account -ne 'LocalSystem') {
+        Fail "Tjänsten $service registrerades inte som avsedd. Kommandorad:`n$($stored.Command)`nKonto: $($stored.Account)`nVäntat:`n$binPath`nsom LocalSystem. sc.exe qc svarar:`n$((Sc @('qc', $service)).Text)"
+    }
+    # A service registered right can still be set not to start, and `Start-Service` refuses a
+    # disabled one. `sc.exe config ... start= auto` used to repair that on every run; this is that.
+    Set-Service -Name $service -StartupType Automatic
     & sc.exe description $service 'Kör Mio Kontrolls kommandon med SYSTEM-rättigheter: läser och skriver tjänsternas inställningar, startar om dem och hämtar parningskoden. Panelen når den bara över röret mio-control, och bara som din användare i en inloggad session.' > $null
     & sc.exe failure $service reset= 86400 actions= restart/5000/restart/5000/restart/5000 > $null
     try { Start-Service -Name $service -ErrorAction Stop } catch { Fail "Tjänsten $service startade inte. Skälet står i $serviceLog." }
