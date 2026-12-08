@@ -9,7 +9,7 @@ use crate::platform;
 pub enum HelperError {
     /// The helper or the program that elevates is not installed.
     Missing,
-    /// The password dialog was closed, or the pipe refused the panel.
+    /// The password dialog was closed.
     NotAuthorized,
     /// The helper refused or the command failed; the message is the helper's, in Swedish.
     Failed(String),

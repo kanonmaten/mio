@@ -839,6 +839,17 @@ mod tests {
         assert!(!PORT_OWNER.port_owned_by(port, &format!("{name}x")));
     }
 
+    /// Both address families are read, and `dwLocalPort` is network-ordered in an IPv6 row as in an
+    /// IPv4 one. A listener on `::1` alone is the case that shows a wrong byte order there: no IPv4
+    /// row could hide the mistake, so the port would read as free while something held it.
+    #[test]
+    fn a_listener_on_ipv6_only_is_owned_too() {
+        let Ok(name) = std::env::var("USERNAME") else { return };
+        let Ok(listener) = std::net::TcpListener::bind("[::1]:0") else { return };
+        let port = listener.local_addr().unwrap().port();
+        assert!(PORT_OWNER.port_owned_by(port, &name), "{name} listens on [::1]:{port}");
+    }
+
     #[test]
     fn a_port_nobody_listens_on_is_never_owned() {
         // Bound and released, so the port is as free as a test can make it.
