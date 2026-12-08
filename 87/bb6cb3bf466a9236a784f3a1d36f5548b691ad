@@ -1,0 +1,20 @@
+control/core/src/pipe.rs
+  h_a759e5206b5e79 7-15,128,143-149,166-167,210-211,221,223-235,241,248,253,610-613,633-638,640-641,645,655,662,667,673,678-680,686,692,698-700,704-710
+control/core/src/platform/windows.rs
+  h_a759e5206b5e79 24,221,563-564,566,724-741
+control/install.ps1
+  h_a759e5206b5e79 35-36,50-54,96-114
+docs/DECISIONS.md
+  h_a759e5206b5e79 38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "87bb6cb3bf466a9236a784f3a1d36f5548b691ad",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
