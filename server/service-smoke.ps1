@@ -20,7 +20,9 @@
 [CmdletBinding()]
 param(
     [string]$Program,
-    [int]$Port = 18787,
+    # The gateway refuses anything below 8787 in PORT (server/src/config.rs), so a lower port would
+    # show up as "the service stopped" instead of as the argument it is.
+    [ValidateRange(8787, 65535)][int]$Port = 18787,
     [int]$TimeoutSeconds = 90
 )
 
@@ -72,6 +74,9 @@ function ShowFailure {
 
 $created = $false
 $kept = $false
+# Whether the smoke file was written at all. The cleanup may only remove gateway.env when it wrote
+# it: a run that never got that far must not delete the real one it found (MIO-87).
+$wrote = $false
 $ok = $false
 $reason = ''
 try {
@@ -100,6 +105,7 @@ try {
     )
     # No byte-order mark: the file is read with the same parser as systemd's EnvironmentFile.
     [IO.File]::WriteAllText($envFile, (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
+    $wrote = $true
 
     Step 'Registrerar tjänsten'
     # `New-Service` takes the whole command line as one string, the way `New-Service` in
@@ -120,12 +126,15 @@ try {
         Start-Sleep -Milliseconds 250
     }
     Write-Host "Tjänsten är Running."
+    # A deadline of its own: the start budget must not be spent twice, or a slow start leaves no time
+    # to ask and the failure reads as "health never answered" when no request was ever sent.
+    $healthDeadline = (Get-Date).AddSeconds($TimeoutSeconds)
 
     Step "Frågar http://127.0.0.1:$Port/health"
     # /health is the gateway's answer that it is serving, not just that a process exists: the port is
     # bound by the service itself, so a request that arrives proves the whole start.
     $answered = $false
-    while ((Get-Date) -lt $deadline) {
+    while ((Get-Date) -lt $healthDeadline) {
         try {
             $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 5
             $answered = $response.StatusCode -eq 200 -and $response.Content -match '"status"\s*:\s*"ok"'
@@ -153,12 +162,22 @@ try {
         if ($created) {
             Step 'Tar bort tjänsten'
             Stop-Service -Name $service -Force -ErrorAction SilentlyContinue
+            # sc.exe prints its refusal on stdout and reports it in the exit code, never as an error
+            # record, so the code is what says whether the delete was accepted at all.
             & sc.exe delete $service > $null 2>&1
+            $deleted = $LASTEXITCODE
             # Deleting is asynchronous: the name is free only when the SCM has let go of it, and a
             # rerun that arrives first is answered 1072 instead of creating anything.
             for ($i = 0; $i -lt 40; $i++) {
                 if (-not (Get-Service -Name $service -ErrorAction SilentlyContinue)) { break }
                 Start-Sleep -Milliseconds 250
+            }
+            # What is left is asked of the SCM, not of the exit code alone: the service is gone only
+            # when it no longer answers, and a service left behind must not end the run green.
+            if (Get-Service -Name $service -ErrorAction SilentlyContinue) {
+                $ok = $false
+                $cleanup = "tjänsten $service finns kvar (sc.exe delete svarade $deleted); datorn är inte återställd: sc.exe stop $service ; sc.exe delete $service"
+                $reason = if ($reason) { "$reason`n$cleanup" } else { $cleanup }
             }
         }
     } catch {
@@ -172,17 +191,33 @@ try {
     # that throws would otherwise end the script without a sentence saying what is left where. The
     # service reads gateway.env once, when it starts, so a service the cleanup could not remove keeps
     # the settings it started with either way.
-    try {
-        if ($kept) {
+    if ($kept) {
+        try {
             Copy-Item -LiteralPath $envKept -Destination $envFile -Force
-            Remove-Item -LiteralPath $envKept -Force
-        } elseif (Test-Path -LiteralPath $envFile) {
-            Remove-Item -LiteralPath $envFile -Force
+        } catch {
+            $ok = $false
+            $restore = "den riktiga gateway.env kunde inte ställas tillbaka ($($_.Exception.Message)); kopian ligger i $envKept"
+            $reason = if ($reason) { "$reason`n$restore" } else { $restore }
         }
-    } catch {
-        $ok = $false
-        $restore = "den riktiga gateway.env kunde inte ställas tillbaka ($($_.Exception.Message)); kopian ligger i $envKept"
-        $reason = if ($reason) { "$reason`n$restore" } else { $restore }
+        # The copy goes only once the file is back, and a copy that will not go is reported as what
+        # it is: the real file is restored, and the leftover is named so the next run is not refused.
+        if (Test-Path -LiteralPath $envKept) {
+            try {
+                Remove-Item -LiteralPath $envKept -Force
+            } catch {
+                Write-Host "Varning: kopian $envKept ligger kvar, men gateway.env är återställd." -ForegroundColor Yellow
+            }
+        }
+    } elseif ($wrote -and (Test-Path -LiteralPath $envFile)) {
+        # Only the smoke file is removed: a run that failed before it wrote one found a real
+        # gateway.env, and that file is not this script's to delete.
+        try {
+            Remove-Item -LiteralPath $envFile -Force
+        } catch {
+            $ok = $false
+            $remove = "rökprovets gateway.env kunde inte tas bort ($($_.Exception.Message))"
+            $reason = if ($reason) { "$reason`n$remove" } else { $remove }
+        }
     }
 }
 

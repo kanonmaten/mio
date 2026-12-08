@@ -97,8 +97,11 @@ jobs:
   tjansten:
     # MIO-87: the service layer is the one part of the gateway `cargo test` cannot reach. The SCM is
     # the caller: it takes the registration, gives the process its start and stop requests, and only
-    # a registered service ever sees them. This job builds the binary, registers it the way
-    # `server/install.ps1` does, waits for Running and asks /health over the port the service bound.
+    # a registered service ever sees them. This job builds the binary, registers the same binary
+    # under the same name as LocalSystem, waits for Running and asks /health over the port the
+    # service bound. That is the SCM's part of it, not the installer's: `server/install.ps1` uses the
+    # per-service account `NT SERVICE\mio-gateway`, sets the recovery actions and locks the state
+    # folder with an ACL, and none of that is what this proves.
     #
     # It needs administrator rights and a free port, so it does not run on pull requests: a red job
     # here never stands between a change and a merge (branch protection lists its own checks), a
