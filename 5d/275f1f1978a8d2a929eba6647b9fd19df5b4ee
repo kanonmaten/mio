@@ -1,0 +1,20 @@
+Mio/Services/MioContentRepository.swift
+  h_a759e5206b5e79 195
+Mio/Services/MioProtectedFileWriter.swift
+  h_a759e5206b5e79 63-76
+Mio/Services/SessionRepository.swift
+  h_a759e5206b5e79 272
+docs/STATUS.md
+  h_a759e5206b5e79 19,23-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5d275f1f1978a8d2a929eba6647b9fd19df5b4ee",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
