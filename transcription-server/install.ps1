@@ -141,6 +141,7 @@ print(token)
     # NTFS har ingen 0600-bit. Filen får bara läsas och skrivas av dig och SYSTEM, och ingen
     # annan ärver rättigheter till den.
     & icacls $config /inheritance:r /grant:r "$($env:USERNAME):(R,W)" 'SYSTEM:(F)' | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $config." }
     Write-Host 'Skapad med ny token och senaste modellversion.'
 }
 
@@ -163,6 +164,7 @@ if (-not (Test-Path $vocabulary)) {
         '# Starta om efter ändring:  Restart-ScheduledTask -TaskName "Mio Pianissimo"'
     )
     & icacls $vocabulary /inheritance:r /grant:r "$($env:USERNAME):(R,W)" 'SYSTEM:(F)' | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $vocabulary." }
     Write-Host "Skapade $vocabulary (tom ordlista)."
 }
 
