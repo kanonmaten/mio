@@ -1,0 +1,18 @@
+.github/workflows/build-unsigned-ipa.yml
+  h_a759e5206b5e79 6-9,13-14,77,105,111,123-126,128,280-282,284
+CLAUDE.md
+  h_a759e5206b5e79 26,61
+docs/DECISIONS.md
+  h_a759e5206b5e79 1-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1d29de77ace2029efcfd7d35be25380d3ebf23d1",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
