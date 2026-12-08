@@ -193,9 +193,12 @@ final class MioContentRepositoryCore {
     func removeTemporaryExports() throws {
         for directory in Set([exportDirectoryURL, fileManager.temporaryDirectory]) {
             guard fileManager.fileExists(atPath: directory.path) else { continue }
-            let temporaryExports = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                .filter { $0.lastPathComponent.hasPrefix("Mio-lokal-export-") && $0.pathExtension == "json" }
-            for export in temporaryExports { try fileManager.removeItem(at: export) }
+            // Names, not URLs: a shared temporary directory (Windows' %TEMP%) also holds other
+            // processes' files, and asking Foundation for an entry's attributes there fails the
+            // whole listing, which would block every deletion. The names are all this needs.
+            let temporaryExports = try fileManager.contentsOfDirectory(atPath: directory.path)
+                .filter { $0.hasPrefix("Mio-lokal-export-") && ($0 as NSString).pathExtension == "json" }
+            for export in temporaryExports { try fileManager.removeItem(at: directory.appendingPathComponent(export)) }
         }
     }
 
