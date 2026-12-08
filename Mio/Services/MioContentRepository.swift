@@ -192,13 +192,7 @@ final class MioContentRepositoryCore {
     /// Full local exports include sessions, so a session deletion removes them as well.
     func removeTemporaryExports() throws {
         for directory in Set([exportDirectoryURL, fileManager.temporaryDirectory]) {
-            guard fileManager.fileExists(atPath: directory.path) else { continue }
-            // Names, not URLs: a shared temporary directory (Windows' %TEMP%) also holds other
-            // processes' files, and asking Foundation for an entry's attributes there fails the
-            // whole listing, which would block every deletion. The names are all this needs.
-            let temporaryExports = try fileManager.contentsOfDirectory(atPath: directory.path)
-                .filter { $0.hasPrefix("Mio-lokal-export-") && ($0 as NSString).pathExtension == "json" }
-            for export in temporaryExports { try fileManager.removeItem(at: directory.appendingPathComponent(export)) }
+            try MioTemporaryExports.remove(prefixed: "Mio-lokal-export-", in: directory, fileManager: fileManager)
         }
     }
 

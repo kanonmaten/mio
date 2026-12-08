@@ -60,3 +60,17 @@ enum MioProtectedFileWriter {
                             inode: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0)
     }
 }
+
+/// Removes this app's own temporary exports before a deletion, for the session and content
+/// stores alike, so a fix for the shared temporary directory cannot land in only one of them.
+enum MioTemporaryExports {
+    /// Names, not URLs: a shared temporary directory (Windows' %TEMP%) also holds other
+    /// processes' files, and asking Foundation for an entry's attributes there fails the whole
+    /// listing, which would block every deletion. The names are all this needs.
+    static func remove(prefixed prefix: String, in directory: URL, fileManager: FileManager = .default) throws {
+        guard fileManager.fileExists(atPath: directory.path) else { return }
+        let names = try fileManager.contentsOfDirectory(atPath: directory.path)
+            .filter { $0.hasPrefix(prefix) && ($0 as NSString).pathExtension == "json" }
+        for name in names { try fileManager.removeItem(at: directory.appendingPathComponent(name)) }
+    }
+}
