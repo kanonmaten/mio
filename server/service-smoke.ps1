@@ -80,8 +80,13 @@ try {
     # A real installation's file is put back afterwards, so a run on a development machine does not
     # cost its settings. A copy, not a move: what the service reads stays in the folder until this
     # run has written its own line, and the copy is what the cleanup puts back if anything fails.
+    # A copy left behind by an earlier run is that run's evidence of what the real file held, so it
+    # is never written over: the operator moves it away and runs again.
+    if (Test-Path -LiteralPath $envKept) {
+        throw "$envKept finns redan, från en tidigare körning som inte städade. Titta i den och flytta undan den, kör sedan om; den här körningen skriver inte över den."
+    }
     if (Test-Path -LiteralPath $envFile) {
-        Copy-Item -LiteralPath $envFile -Destination $envKept -Force
+        Copy-Item -LiteralPath $envFile -Destination $envKept
         $kept = $true
     }
     $token = 'rokprov_0123456789abcdef0123456789abcdef'
@@ -157,8 +162,11 @@ try {
             }
         }
     } catch {
-        Write-Host "Varning: tjänsten kunde inte tas bort: $($_.Exception.Message)" -ForegroundColor Yellow
-        Write-Host "Ta bort den med: sc.exe stop $service ; sc.exe delete $service" -ForegroundColor Yellow
+        # The proof itself may have passed, but the machine is not as it was, so the run is not green:
+        # a service left registered would keep the next run out and quietly serve the test config.
+        $ok = $false
+        $cleanup = "tjänsten kunde inte tas bort ($($_.Exception.Message)); datorn är inte återställd: sc.exe stop $service ; sc.exe delete $service"
+        $reason = if ($reason) { "$reason`n$cleanup" } else { $cleanup }
     }
     if ($kept) {
         Copy-Item -LiteralPath $envKept -Destination $envFile -Force
