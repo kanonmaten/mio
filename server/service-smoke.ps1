@@ -78,9 +78,10 @@ try {
     Step 'Skriver en gateway.env som bara rökprovet använder'
     New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
     # A real installation's file is put back afterwards, so a run on a development machine does not
-    # cost its settings.
+    # cost its settings. A copy, not a move: what the service reads stays in the folder until this
+    # run has written its own line, and the copy is what the cleanup puts back if anything fails.
     if (Test-Path -LiteralPath $envFile) {
-        Move-Item -LiteralPath $envFile -Destination $envKept -Force
+        Copy-Item -LiteralPath $envFile -Destination $envKept -Force
         $kept = $true
     }
     $token = 'rokprov_0123456789abcdef0123456789abcdef'
@@ -122,13 +123,15 @@ try {
     while ((Get-Date) -lt $deadline) {
         try {
             $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 5
-            if ($response.StatusCode -eq 200 -and $response.Content -match '"status"\s*:\s*"ok"') {
-                $answered = $true
-                break
-            }
+            $answered = $response.StatusCode -eq 200 -and $response.Content -match '"status"\s*:\s*"ok"'
         } catch {
-            Start-Sleep -Milliseconds 250
+            # Not up yet, or the port is still closed: the answer comes when the gateway has bound.
+            $answered = $false
         }
+        if ($answered) { break }
+        # Waited here and not only in the catch: an answer that arrives but does not say ok must not
+        # spin the loop for the rest of the deadline.
+        Start-Sleep -Milliseconds 250
     }
     if (-not $answered) { throw "/health svarade inte 200 med status ok inom $TimeoutSeconds sekunder, fast tjänsten är Running." }
 
@@ -139,19 +142,27 @@ try {
     $reason = $_.Exception.Message
     ShowFailure
 } finally {
-    if ($created) {
-        Step 'Tar bort tjänsten'
-        Stop-Service -Name $service -Force -ErrorAction SilentlyContinue
-        & sc.exe delete $service > $null 2>&1
-        # Deleting is asynchronous: the name is free only when the SCM has let go of it, and a rerun
-        # that arrives first is answered 1072 instead of creating anything.
-        for ($i = 0; $i -lt 40; $i++) {
-            if (-not (Get-Service -Name $service -ErrorAction SilentlyContinue)) { break }
-            Start-Sleep -Milliseconds 250
+    # The service is cleaned up first and inside its own try: a stop or a delete that goes wrong must
+    # not keep the real gateway.env from being put back, which is the worse of the two to lose.
+    try {
+        if ($created) {
+            Step 'Tar bort tjänsten'
+            Stop-Service -Name $service -Force -ErrorAction SilentlyContinue
+            & sc.exe delete $service > $null 2>&1
+            # Deleting is asynchronous: the name is free only when the SCM has let go of it, and a
+            # rerun that arrives first is answered 1072 instead of creating anything.
+            for ($i = 0; $i -lt 40; $i++) {
+                if (-not (Get-Service -Name $service -ErrorAction SilentlyContinue)) { break }
+                Start-Sleep -Milliseconds 250
+            }
         }
+    } catch {
+        Write-Host "Varning: tjänsten kunde inte tas bort: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "Ta bort den med: sc.exe stop $service ; sc.exe delete $service" -ForegroundColor Yellow
     }
     if ($kept) {
-        Move-Item -LiteralPath $envKept -Destination $envFile -Force
+        Copy-Item -LiteralPath $envKept -Destination $envFile -Force
+        Remove-Item -LiteralPath $envKept -Force
     } elseif (Test-Path -LiteralPath $envFile) {
         Remove-Item -LiteralPath $envFile -Force
     }
