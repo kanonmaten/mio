@@ -21,7 +21,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
-use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows_sys::Win32::Security::{
     GetLengthSid, GetTokenInformation, LookupAccountNameW, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
@@ -218,7 +218,7 @@ impl Logs for LogFiles {
                 return Ok(Read {
                     entries: Vec::new(),
                     hint: Some(format!(
-                        "Ingen loggfil finns än. På Windows skriver varje tjänst sin logg till {}, och ingen Windows-tjänst för Mio är installerad än.",
+                        "Ingen loggfil finns än. På Windows skriver varje tjänst sin logg till {}, och skrivs den inte har tjänsten inte startat än.",
                         path.display()
                     )),
                 });
@@ -560,10 +560,10 @@ pub fn unavailable(command: super::Unavailable) -> &'static str {
     }
 }
 
-/// Where `control/install.ps1 -Tjanst` registers the service, which is what a missing install means
-/// here.
+/// Where `control/install.ps1 -Tjanst` registers the service. A pipe that is not there is either a
+/// service that was never installed or one that is stopped, and the two have different fixes.
 pub fn helper_missing() -> &'static str {
-    "Mio Kontrolls tjänst är inte installerad. Kör control/install.ps1 -Tjanst i en PowerShell som administratör."
+    "Mio Kontrolls tjänst är inte installerad eller inte startad. Kör control/install.ps1 -Tjanst i en PowerShell som administratör om den aldrig installerats, annars sc.exe start mio-control-service."
 }
 
 /// What to tell the user when one of the two settings files is missing: Windows installs them with
@@ -719,6 +719,24 @@ fn process_sid(pid: u32) -> Option<Vec<u8>> {
 /// `--anvandare` argument is in, so the two can be compared without copying a SID around.
 pub(crate) fn process_sid_text(pid: u32) -> Option<String> {
     with_process_sid(pid, |sid, _| sid_text(sid))
+}
+
+/// `text` read by Windows as a SID and written back out by Windows, which is the only form an
+/// access list may be built from: an argument that is not a SID has no answer here, and neither has
+/// one carrying anything besides a SID. `--anvandare "S-1-5-21-…)(A;;FA;;;WD"` is refused, where a
+/// prefix check would have let it add an entry for Everyone.
+pub(crate) fn canonical_sid(text: &str) -> Option<String> {
+    let text = wide(text);
+    let mut sid: PSID = std::ptr::null_mut();
+    // SAFETY: the string outlives the call, and the SID it allocates is freed once below.
+    unsafe {
+        if ConvertStringSidToSidW(text.as_ptr(), &mut sid) == 0 || sid.is_null() {
+            return None;
+        }
+        let canonical = sid_text(sid);
+        LocalFree(sid);
+        canonical
+    }
 }
 
 /// The SID of whoever runs this process, in text form: what `control/install.ps1 -Tjanst` puts on

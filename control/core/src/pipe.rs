@@ -4,9 +4,15 @@
 //! The service runs as SYSTEM and creates the pipe with an access list that names SYSTEM and the
 //! user from its `--anvandare <SID>` argument, which `control/install.ps1 -Tjanst` writes onto the
 //! service's command line: nobody else can open it, and an argument that is not a SID makes the
-//! service refuse to start instead of falling back to a looser list. A client must also run in an
-//! interactive session: Session 0 belongs to services and scheduled tasks, and the panel never runs
-//! there, so a client that reports Session 0 is refused even with the user's own token.
+//! service refuse to start instead of falling back to a looser list. The argument is turned into a
+//! SID by Windows itself and the access list is built from that SID's own text, so no part of the
+//! argument can add an entry of its own.
+//!
+//! The list also carries a mandatory label of Medium, which keeps a process at Low integrity — a
+//! sandboxed app, say — from writing to the pipe even when it holds the user's token. A client must
+//! also run in an interactive session: Session 0 belongs to services and scheduled tasks, and the
+//! panel never runs there, so a client that reports Session 0 is refused even with the user's own
+//! token.
 //!
 //! # Framing
 //!
@@ -119,7 +125,7 @@ pub fn encode_answer(result: Result<Vec<u8>, String>) -> Vec<u8> {
 
 /// An answer's first line: how many bytes of body follow, and whether the command worked.
 pub fn parse_answer_header(header: &[u8]) -> Result<(usize, bool), String> {
-    let invalid = || "Tjänsten svarade inte med ett svar panelen förstår.".to_owned();
+    let invalid = || "Tjänsten svarade något som panelen inte förstår.".to_owned();
     let text = std::str::from_utf8(header).map_err(|_| invalid())?;
     let (length, status) = text.split_once('\t').ok_or_else(invalid)?;
     let length: usize = length.parse().map_err(|_| invalid())?;
@@ -134,7 +140,13 @@ pub fn parse_answer_header(header: &[u8]) -> Result<(usize, bool), String> {
 
 /// Runs `command` through the service. `Err` is what the panel shows, in Swedish.
 pub fn call(command: &Command, stdin: Option<&[u8]>) -> Result<Vec<u8>, HelperError> {
-    let mut connection = connect().map_err(|error| match error.kind() {
+    call_at(PIPE_NAME, command, stdin)
+}
+
+/// [`call`] against another pipe name, which is how a test talks to a pipe of its own instead of an
+/// installed service.
+pub fn call_at(name: &str, command: &Command, stdin: Option<&[u8]>) -> Result<Vec<u8>, HelperError> {
+    let mut connection = connect(name).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => HelperError::Missing,
         // The pipe's access list names the user `install.ps1 -Tjanst` was run as, so this is a stale
         // registration rather than a password: there is no password on this side of the panel.
@@ -151,8 +163,8 @@ pub fn call(command: &Command, stdin: Option<&[u8]>) -> Result<Vec<u8>, HelperEr
 }
 
 /// Opens the pipe, waiting while the service is busy with another command.
-fn connect() -> std::io::Result<Connection> {
-    let name = wide(PIPE_NAME);
+fn connect(name: &str) -> std::io::Result<Connection> {
+    let name = wide(name);
     let (opened, deadline) = (Instant::now(), Instant::now() + CLIENT_WAIT);
     loop {
         // SAFETY: the name outlives the call, and the handle is either taken by `Connection` or
@@ -195,6 +207,8 @@ fn connect() -> std::io::Result<Connection> {
 /// The pipe the service listens on: one instance at a time, with the access list the installer's
 /// SID argument names.
 pub struct Server {
+    /// The pipe's own name, so a test can listen on one of its own.
+    name: String,
     attributes: SECURITY_ATTRIBUTES,
     descriptor: PSECURITY_DESCRIPTOR,
     /// The SID text from `--anvandare`, compared with each client's own token.
@@ -204,30 +218,39 @@ pub struct Server {
 }
 
 impl Server {
-    /// `user` is the SID the installer put on the service's command line. An argument that is not a
-    /// SID makes this fail, and the service then refuses to start rather than listen for everyone.
+    /// [`Server::at`] on the one pipe name the panel knows.
     pub fn new(user: &str, stop: HANDLE) -> Result<Self, String> {
-        // `D:P` removes inheritance from %ProgramData%, so only these two entries are left: SYSTEM,
-        // which runs the service, and the user, which runs the panel.
-        let sddl = wide(&format!("D:P(A;;FA;;;SY)(A;;FA;;;{user})"));
+        Self::at(PIPE_NAME, user, stop)
+    }
+
+    /// `user` is the SID the installer put on the service's command line. Anything Windows does not
+    /// read back as a SID makes this fail, so the service refuses to start rather than listen for
+    /// everyone: the access list is built from the SID's own text, never from the argument.
+    pub fn at(name: &str, user: &str, stop: HANDLE) -> Result<Self, String> {
+        let unreadable = || format!("Kunde inte läsa användarens SID ({user}). Kör control/install.ps1 -Tjanst igen.");
+        let sid = crate::platform::windows::canonical_sid(user).ok_or_else(unreadable)?;
+        // `D:P` removes inheritance from %ProgramData%, so only two entries are left: SYSTEM, which
+        // runs the service, and the user, which runs the panel. The mandatory label keeps a process
+        // below Medium integrity from writing to the pipe even with the user's own token.
+        let sddl = wide(&format!("D:P(A;;FA;;;SY)(A;;FA;;;{sid})S:(ML;;NW;;;ME)"));
         let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
         // SAFETY: both strings outlive the call, and the descriptor is freed on drop.
         let converted =
             unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()) };
         if converted == 0 || descriptor.is_null() {
-            return Err(format!("Kunde inte läsa användarens SID ({user}). Kör control/install.ps1 -Tjanst igen."));
+            return Err(unreadable());
         }
         let attributes = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: descriptor,
             bInheritHandle: 0,
         };
-        Ok(Self { attributes, descriptor, user: user.to_owned(), stop })
+        Ok(Self { name: name.to_owned(), attributes, descriptor, user: sid, stop })
     }
 
     /// Waits for a client. `None` means the service is stopping and the loop should end.
     pub fn accept(&self) -> std::io::Result<Option<Connection>> {
-        let name = wide(PIPE_NAME);
+        let name = wide(&self.name);
         // One instance at a time: every command is short except a gateway trial, and the panel sends
         // one at a time per action.
         let handle = unsafe {
@@ -584,6 +607,10 @@ mod tests {
         // a command either.
         assert!(parse_header(&vec![b'0'; MAX_ARGUMENTS + 1]).is_err());
         assert!(parse_header(b"0\tread\t\xff").is_err());
+        // A payload for a command that has no stdin is refused, not read and dropped: the panel
+        // never sends one, so it is a bug or something trying the protocol on.
+        assert!(parse_header(b"3\tread\tordlista").is_err());
+        assert!(parse_header(b"0\tread\tordlista").is_ok());
     }
 
     #[test]
@@ -603,12 +630,19 @@ mod tests {
         }
     }
 
+    /// A pipe name of this process's own. On a computer where `control/install.ps1 -Tjanst` has
+    /// run, the real service owns `\.\pipe\mio-control`, and no test may send it a command.
+    fn test_pipe() -> String {
+        format!(r"\\.\pipe\mio-control-test-{}", std::process::id())
+    }
+
     /// Both ends over a real pipe, with the access list and the session check `control/install.ps1`
-    /// would set up, and with the stop event. One test, because there is one pipe name: two of them
-    /// would answer each other's connections.
+    /// would set up, and with the stop event. One test, because a pipe serves one client at a time:
+    /// two of them would answer each other's connections.
     #[test]
     fn the_pipe_carries_a_command_and_says_no_to_the_wrong_caller() {
         let user = crate::platform::windows::current_user_sid().expect("the current user's SID");
+        let pipe = test_pipe();
         let handler = |command: &Command, stdin: &[u8]| -> Result<Vec<u8>, String> {
             match command {
                 // The one kind of command that carries a payload.
@@ -618,52 +652,61 @@ mod tests {
         };
 
         // A command with a payload, answered by the handler.
-        let server = Server::new(&user, stop_event()).expect("the access list");
+        let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
         let served = user.clone();
         let service = std::thread::spawn(move || {
             let mut connection = server.accept().expect("a client").expect("not stopping");
             connection.serve(&served, &handler).expect("served");
         });
         // The service thread makes the instance, so the client may be early.
-        assert_eq!(call(&Command::WriteVocabulary, Some(b"abc")).expect("an answer"), b"ord 3 write");
+        assert_eq!(call_at(&pipe, &Command::WriteVocabulary, Some(b"abc")).expect("an answer"), b"ord 3 write");
         service.join().expect("the service thread");
 
         // A command the handler refuses is an answer with the Swedish message in it, not a broken
         // pipe: that is what the panel shows when the gateway, say, says no.
-        let server = Server::new(&user, stop_event()).expect("the access list");
+        let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
         let served = user.clone();
         let service = std::thread::spawn(move || {
             let mut connection = server.accept().expect("a client").expect("not stopping");
             connection.serve(&served, &handler).expect("served");
         });
-        let error = call(&Command::TrialModel { provider: "groq", model: "fails".to_owned() }, None).expect_err("refused");
+        let error = call_at(&pipe, &Command::TrialModel { provider: "groq", model: "fails".to_owned() }, None).expect_err("refused");
         assert!(error.to_string().contains("Nej."), "{error}");
         service.join().expect("the service thread");
 
         // A client whose token is not the user the installer named is refused, and nothing it sent
-        // is read.
-        let server = Server::new(&user, stop_event()).expect("the access list");
+        // is read. This is the guard's own answer: that the access list already keeps such a client
+        // from connecting at all is the kernel's job and cannot be seen from inside this process.
+        let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
         let nobody = |_: &Command, _: &[u8]| Ok(Vec::new());
         let service = std::thread::spawn(move || {
             let mut connection = server.accept().expect("a client").expect("not stopping");
             connection.serve("S-1-5-18", &nobody).expect("served");
         });
-        assert!(call(&Command::ReadVocabulary, None).is_err());
+        assert!(call_at(&pipe, &Command::ReadVocabulary, None).is_err());
         service.join().expect("the service thread");
 
         // The stop event ends a wait for a client that never comes, which is what makes
         // `sc.exe stop` return instead of hanging.
         let stop = stop_event();
-        let server = Server::new(&user, stop).expect("the access list");
+        let server = Server::at(&pipe, &user, stop).expect("the access list");
         // SAFETY: `stop` came from `stop_event` above and is still open.
         assert!(unsafe { request_stop(stop) });
         assert!(server.accept().expect("no error").is_none());
     }
 
+    /// An argument that is not a SID, or one carrying more than a SID, has no access list here.
+    /// `S-1-5-21-1-2-3-1001)(A;;FA;;;WD` would otherwise add an entry for Everyone: the argument is
+    /// read as a SID by Windows and the list is built from the SID's own text.
     #[test]
     fn a_service_without_a_usable_sid_refuses_to_start() {
         let stop = stop_event();
-        assert!(Server::new("inte-en-sid", stop).is_err());
-        assert!(Server::new("S-1-5-21-1-2-3-1001", stop).is_ok());
+        for bad in ["inte-en-sid", "", "S-1-5-21-1-2-3-1001)(A;;FA;;;WD", "S-1-1-0)(A;;GA;;;WD"] {
+            assert!(Server::at(&test_pipe(), bad, stop).is_err(), "{bad:?} became an access list");
+        }
+        assert!(Server::at(&test_pipe(), "S-1-5-21-1-2-3-1001", stop).is_ok());
+        // The text handed back for the log is Windows' own form of the SID, not the argument.
+        let server = Server::at(&test_pipe(), "s-1-5-18", stop).expect("SYSTEM's SID");
+        assert_eq!(server.user(), "S-1-5-18");
     }
 }

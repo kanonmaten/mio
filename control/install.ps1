@@ -32,30 +32,11 @@ $service = 'mio-control-service'
 $serviceDir = Join-Path $env:ProgramFiles 'Mio Kontroll'
 $serviceProgram = Join-Path $serviceDir 'mio-control-service.exe'
 $serviceLog = Join-Path $env:ProgramData 'Mio\logs\mio-control-service.log'
+$built = Join-Path $sourceDir 'target\release\mio-control.exe'
+$builtService = Join-Path $sourceDir 'target\release\mio-control-service.exe'
 
 function Step($text) { Write-Host ''; Write-Host "==> $text" }
 function Fail($text) { Write-Host "FEL: $text" -ForegroundColor Red; exit 1 }
-
-Step 'Kontrollerar verktyg'
-$cargo = Get-Command cargo -ErrorAction SilentlyContinue
-if (-not $cargo) { Fail 'Hittar inte cargo. Installera Rust från https://rustup.rs och kör om.' }
-# gpui-kit 0.10 needs Rust 1.92; the same floor as on Linux.
-$version = (& cargo --version) -replace '^cargo ([0-9]+)\.([0-9]+).*', '$1.$2'
-if ([version]$version -lt [version]'1.92') { Fail "$((& cargo --version)) är för gammal. Mio Kontroll kräver Rust 1.92 eller senare." }
-foreach ($file in 'Cargo.toml', 'Cargo.lock') {
-    if (-not (Test-Path (Join-Path $sourceDir $file))) { Fail "Hittar inte $file bredvid install.ps1." }
-}
-
-# A running panel keeps its old file open, and the build takes minutes, so say it before, not after.
-if (Get-Process -Name 'mio-control' -ErrorAction SilentlyContinue) {
-    Fail 'Mio Kontroll kör. Välj Avsluta i ikonens meny och kör om.'
-}
-
-Step 'Bygger Mio Kontroll (första gången cirka tio minuter)'
-& cargo build --release --locked --manifest-path (Join-Path $sourceDir 'Cargo.toml') --workspace
-if ($LASTEXITCODE -ne 0) { Fail 'Bygget misslyckades.' }
-$built = Join-Path $sourceDir 'target\release\mio-control.exe'
-$builtService = Join-Path $sourceDir 'target\release\mio-control-service.exe'
 
 if ($Tjanst) {
     # Only the service: it is the one part that needs an elevated shell, so this mode does that and
@@ -66,7 +47,11 @@ if ($Tjanst) {
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         Fail 'Kör i en PowerShell som administratör: att skapa en tjänst kräver det. Högerklicka på PowerShell, välj "Kör som administratör" och kör om med -Tjanst.'
     }
-    if (-not (Test-Path $builtService)) { Fail "Hittar inte $builtService. Bygget borde ha skapat den." }
+    # Nothing is built or compiled here. An elevated build would run build scripts out of a folder
+    # your own account can write to, and the binary it then runs as SYSTEM would be that folder's.
+    if (-not (Test-Path $builtService)) {
+        Fail "Hittar inte $builtService. Kör den vanliga raden utan -Tjanst först, som du själv, så att tjänsten byggs; den här raden kopierar och registrerar bara."
+    }
     # The service asks this SID for every call, and the pipe's access list is made from it: only
     # you and SYSTEM can open the pipe, and nobody else.
     $userSid = $identity.User.Value
@@ -107,6 +92,25 @@ if ($Tjanst) {
     Write-Host "Avinstallera tjänsten:  sc.exe stop $service ; sc.exe delete $service"
     exit 0
 }
+
+Step 'Kontrollerar verktyg'
+$cargo = Get-Command cargo -ErrorAction SilentlyContinue
+if (-not $cargo) { Fail 'Hittar inte cargo. Installera Rust från https://rustup.rs och kör om.' }
+# gpui-kit 0.10 needs Rust 1.92; the same floor as on Linux.
+$version = (& cargo --version) -replace '^cargo ([0-9]+)\.([0-9]+).*', '$1.$2'
+if ([version]$version -lt [version]'1.92') { Fail "$((& cargo --version)) är för gammal. Mio Kontroll kräver Rust 1.92 eller senare." }
+foreach ($file in 'Cargo.toml', 'Cargo.lock') {
+    if (-not (Test-Path (Join-Path $sourceDir $file))) { Fail "Hittar inte $file bredvid install.ps1." }
+}
+
+# A running panel keeps its old file open, and the build takes minutes, so say it before, not after.
+if (Get-Process -Name 'mio-control' -ErrorAction SilentlyContinue) {
+    Fail 'Mio Kontroll kör. Välj Avsluta i ikonens meny och kör om.'
+}
+
+Step 'Bygger Mio Kontroll (första gången cirka tio minuter)'
+& cargo build --release --locked --manifest-path (Join-Path $sourceDir 'Cargo.toml') --workspace
+if ($LASTEXITCODE -ne 0) { Fail 'Bygget misslyckades.' }
 
 Step 'Installerar programmet och en post i Startmenyn'
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
