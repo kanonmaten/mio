@@ -73,6 +73,7 @@ function ShowFailure {
 }
 
 $created = $false
+$madeDir = $false
 $kept = $false
 # Whether the smoke file was written at all. The cleanup may only remove gateway.env when it wrote
 # it: a run that never got that far must not delete the real one it found (MIO-87).
@@ -81,6 +82,9 @@ $ok = $false
 $reason = ''
 try {
     Step 'Skriver en gateway.env som bara rökprovet använder'
+    # Whether the folder is this run's: one the installer made belongs to the installed gateway and
+    # is left alone, while an empty one this run created is removed again.
+    $madeDir = -not (Test-Path -LiteralPath $stateDir)
     New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
     # A real installation's file is put back afterwards, so a run on a development machine does not
     # cost its settings. A copy, not a move: what the service reads stays in the folder until this
@@ -218,6 +222,10 @@ try {
             $remove = "rökprovets gateway.env kunde inte tas bort ($($_.Exception.Message))"
             $reason = if ($reason) { "$reason`n$remove" } else { $remove }
         }
+    }
+    if ($madeDir -and (Test-Path -LiteralPath $stateDir) -and -not (Get-ChildItem -LiteralPath $stateDir -Force | Select-Object -First 1)) {
+        # Only when this run made it and nothing is left in it: an installed gateway's folder stays.
+        Remove-Item -LiteralPath $stateDir -Force -ErrorAction SilentlyContinue
     }
 }
 
