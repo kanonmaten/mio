@@ -595,6 +595,8 @@ impl AiPage {
             (Some(_), None) => muted("Gatewayen redovisar ingen användning. Den är äldre än kreditmätaren eller kan inte läsa sin räknarfil.").into_any_element(),
             (Some(_), Some(meter)) => {
                 let (icon, color) = match meter.level {
+                    // A row without a price makes the known sum a floor, so green would be a guess (MIO-77).
+                    CreditLevel::Normal if meter.unpriced > 0 => (IconName::TriangleAlert, theme.warning),
                     CreditLevel::Normal => (IconName::CircleCheck, theme.success),
                     CreditLevel::Warning => (IconName::TriangleAlert, theme.warning),
                     CreditLevel::Over => (IconName::CircleX, theme.danger),
@@ -612,7 +614,8 @@ impl AiPage {
                             .child(Icon::new(icon).text_color(color))
                             .child(summary),
                     )
-                    .child(Progress::new("credit-bar").value(meter.percent()).when(meter.level != CreditLevel::Normal, |bar| bar.color(color)))
+                    .child(Progress::new("credit-bar").value(meter.percent())
+                        .when(meter.level != CreditLevel::Normal || meter.unpriced > 0, |bar| bar.color(color)))
                     .when(meter.rows.is_empty(), |list| list.child(muted("Inga anrop än den här månaden.")))
                     .children(meter.rows.iter().map(|row| {
                         h_flex()
@@ -623,7 +626,7 @@ impl AiPage {
                             .child(div().text_color(theme.muted_foreground).child(row.tokens.clone()))
                             .child(div().w_20().text_right().child(row.cost.clone()))
                     }))
-                    .child(muted("Uppskattat med gatewayens granskade priser. Leverantörens faktura gäller; gratisnivåer saknar pris."))
+                    .child(muted("Uppskattat med gatewayens granskade priser. Leverantörens faktura gäller; gratisnivåer saknar pris, och då är summan en undre gräns."))
                     .into_any_element()
             }
         };

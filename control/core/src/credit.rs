@@ -34,6 +34,9 @@ pub struct CreditMeter {
     pub spent: f64,
     pub limit_cents: u64,
     pub level: CreditLevel,
+    /// Rows the price table has no reviewed price for. `spent` is then a floor, not the month's
+    /// cost, and the meter says so rather than reporting 0 (MIO-77).
+    pub unpriced: u32,
     pub rows: Vec<CreditRow>,
 }
 
@@ -59,7 +62,7 @@ impl CreditMeter {
                 cost: entry.estimated_cost.map_or_else(|| "pris saknas".to_owned(), dollars),
             })
             .collect();
-        Self { month: usage.month.clone(), spent: usage.estimated_cost, limit_cents, level, rows }
+        Self { month: usage.month.clone(), spent: usage.estimated_cost, limit_cents, level, unpriced: usage.unpriced_entries, rows }
     }
 
     /// The bar's fill, 0–100.
@@ -67,15 +70,25 @@ impl CreditMeter {
         if self.limit_cents == 0 { 0.0 } else { ((self.spent * 10_000.0 / self.limit_cents as f64) as f32).clamp(0.0, 100.0) }
     }
 
-    /// "$3,42 av $20 i 2026-11 (17 %)", what the meter says next to its color.
+    /// "$3,42 av $20 i 2026-11 (17 %)", what the meter says next to its color. A month with a row
+    /// the price table does not know reports what is priced and names the gap, so an unpriced
+    /// Bedrock pair never reads as nothing spent (MIO-77).
     pub fn summary(&self) -> String {
         let percent = if self.limit_cents == 0 { 0.0 } else { self.spent * 10_000.0 / self.limit_cents as f64 };
-        format!("{} av {} i {} ({} %)", dollars(self.spent), dollars(self.limit_cents as f64 / 100.0), self.month, percent.round() as u64)
+        let limit = dollars(self.limit_cents as f64 / 100.0);
+        if self.unpriced > 0 {
+            let rows = if self.unpriced == 1 { "rad" } else { "rader" };
+            return format!("{} av {} i {} (minst {} %), för {} {} utan pris",
+                dollars(self.spent), limit, self.month, percent.round() as u64, self.unpriced, rows);
+        }
+        format!("{} av {} i {} ({} %)", dollars(self.spent), limit, self.month, percent.round() as u64)
     }
 
-    /// The word beside the color, so that the color is never alone.
+    /// The word beside the color, so that the color is never alone. A month whose rows are not all
+    /// priced cannot claim to be inside the limit, so it names what is missing instead (MIO-77).
     pub fn level_label(&self) -> &'static str {
         match self.level {
+            CreditLevel::Normal if self.unpriced > 0 => "Pris saknas",
             CreditLevel::Normal => "Inom gränsen",
             CreditLevel::Warning => "Nära gränsen",
             CreditLevel::Over => "Över gränsen",
@@ -110,13 +123,15 @@ mod tests {
     use super::*;
     use crate::status::UsageEntry;
 
+    /// A month where every row has a reviewed price.
     fn usage(cost: f64) -> Usage {
         Usage {
             month: "2026-11".into(),
             currency: "USD".into(),
             estimated_cost: cost,
+            unpriced_entries: 0,
             entries: vec![
-                UsageEntry { task: "ask".into(), provider: "groq".into(), model: "qwen".into(), input_tokens: 900, output_tokens: 100, ..Default::default() },
+                UsageEntry { task: "ask".into(), provider: "groq".into(), model: "qwen".into(), input_tokens: 900, output_tokens: 100, estimated_cost: Some(0.0), ..Default::default() },
                 UsageEntry {
                     task: "lesson".into(),
                     provider: "mistral".into(),
@@ -128,6 +143,16 @@ mod tests {
                 },
             ],
         }
+    }
+
+    /// The same month with the first rows unpriced, as a Bedrock pair without a price reports them.
+    fn usage_without_price(cost: f64, unpriced: u32) -> Usage {
+        let mut usage = usage(cost);
+        for entry in usage.entries.iter_mut().take(unpriced as usize) {
+            entry.estimated_cost = None;
+        }
+        usage.unpriced_entries = unpriced;
+        usage
     }
 
     #[test]
@@ -142,10 +167,24 @@ mod tests {
 
     #[test]
     fn rows_name_task_model_tokens_and_cost() {
-        let meter = CreditMeter::new(&usage(3.42), DEFAULT_LIMIT_CENTS);
-        assert_eq!(meter.summary(), "$3,42 av $20,00 i 2026-11 (17 %)");
+        let meter = CreditMeter::new(&usage_without_price(3.42, 1), DEFAULT_LIMIT_CENTS);
         assert_eq!(meter.rows[0], CreditRow { task: "Frågor".into(), pair: "Groq · qwen".into(), tokens: "900 in, 100 ut".into(), cost: "pris saknas".into() });
         assert_eq!((meter.rows[1].task.as_str(), meter.rows[1].tokens.as_str(), meter.rows[1].cost.as_str()), ("Lektioner", "40\u{202F}000 in, 21\u{202F}000 ut", "$0,0721"));
+    }
+
+    #[test]
+    fn a_row_without_a_price_makes_the_month_a_floor_and_never_zero() {
+        // The priced part is reported, the missing price is named, and the share is at least that.
+        let meter = CreditMeter::new(&usage_without_price(3.42, 1), DEFAULT_LIMIT_CENTS);
+        assert_eq!((meter.level, meter.level_label()), (CreditLevel::Normal, "Pris saknas"));
+        assert_eq!(meter.summary(), "$3,42 av $20,00 i 2026-11 (minst 17 %), för 1 rad utan pris");
+        // Nothing priced yet: the cap says the price is missing instead of claiming nothing was spent.
+        let unknown = CreditMeter::new(&usage_without_price(0.0, 2), DEFAULT_LIMIT_CENTS);
+        assert_eq!((unknown.level_label(), unknown.summary().as_str()),
+            ("Pris saknas", "$0,00 av $20,00 i 2026-11 (minst 0 %), för 2 rader utan pris"));
+        // Passing a limit the priced part already exceeds stays a fact, not a guess.
+        let over = CreditMeter::new(&usage_without_price(31.0, 1), DEFAULT_LIMIT_CENTS);
+        assert_eq!((over.level, over.level_label()), (CreditLevel::Over, "Över gränsen"));
     }
 
     #[test]

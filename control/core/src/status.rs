@@ -154,6 +154,9 @@ pub struct Usage {
     pub currency: String,
     /// The sum of the entries that have a price.
     pub estimated_cost: f64,
+    /// How many rows have no reviewed price, so `estimated_cost` is a lower bound rather than the
+    /// month's cost. A gateway older than the field gets the count from its own rows.
+    pub unpriced_entries: u32,
     pub entries: Vec<UsageEntry>,
 }
 
@@ -182,10 +185,15 @@ impl Usage {
             })
             .collect::<Vec<_>>();
         let summed: f64 = entries.iter().filter_map(|entry| entry.estimated_cost).sum();
+        // `unpricedEntries` is the gateway's own count (MIO-77). The panel's own rows count too, so
+        // the meter never says "inside the limit" over a row that shows "pris saknas"; a gateway
+        // before the field sends no count at all and only the rows are left.
+        let unpriced = u32::try_from(entries.iter().filter(|entry| entry.estimated_cost.is_none()).count()).unwrap_or(u32::MAX);
         Some(Self {
             month: text(body, "month")?,
             currency: text(body, "currency").unwrap_or_else(|| "USD".to_owned()),
             estimated_cost: body.get("estimatedCost").and_then(Value::as_f64).filter(|cost| cost.is_finite() && *cost >= 0.0).unwrap_or(summed),
+            unpriced_entries: body.get("unpricedEntries").and_then(Value::as_u64).map_or(unpriced, |count| u32::try_from(count).unwrap_or(u32::MAX)).max(unpriced),
             entries,
         })
     }
@@ -564,10 +572,18 @@ mod tests {
         let usage = status.usage.unwrap();
         assert_eq!((usage.month.as_str(), usage.estimated_cost, usage.entries.len()), ("2026-11", 3.42, 2));
         assert_eq!((usage.entries[0].estimated_cost, usage.entries[1].estimated_cost, usage.entries[1].reasoning_tokens), (None, Some(0.0721), 9000));
+        // The row without a price lifts the month's count, which an older gateway leaves to the rows.
+        assert_eq!(usage.unpriced_entries, 1);
+        assert_eq!(Usage::parse(&json!({"month": "2026-11", "unpricedEntries": 2, "entries": []})).unwrap().unpriced_entries, 2);
+        // A gateway that undercounts never gets the meter to claim a complete month: a visible row
+        // without a price still counts, and a count above the rows is kept.
+        let undercounted = json!({"month": "2026-11", "estimatedCost": 0.0, "unpricedEntries": 0, "entries": [
+            {"task": "lesson", "provider": "bedrock", "model": "openai.gpt-oss-20b-1:0", "estimatedCost": null}]});
+        assert_eq!(Usage::parse(&undercounted).unwrap().unpriced_entries, 1);
         // `usage: null` (an unknown counter file) and a missing total.
         assert_eq!(GatewayStatus::parse(&json!({"usage": null})).usage, None);
         let summed = Usage::parse(&json!({"month": "2026-11", "entries": [{"task": "ask", "provider": "p", "model": "m", "estimatedCost": 0.5}]})).unwrap();
-        assert_eq!((summed.estimated_cost, summed.currency.as_str()), (0.5, "USD"));
+        assert_eq!((summed.estimated_cost, summed.currency.as_str(), summed.unpriced_entries), (0.5, "USD", 0));
     }
 
     fn healthy() -> Overview {

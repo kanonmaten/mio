@@ -158,9 +158,14 @@ impl Ledger {
     }
 
     /// The `usage` object of `/v2/status` for `month`.
+    ///
+    /// `estimatedCost` sums the entries that have a reviewed price, so it is exact only while
+    /// `unpricedEntries` is 0; with any other value the total is a lower bound and neither the
+    /// status page nor the panel may present it as the month's cost (MIO-77).
     pub fn report(&self, month: &str) -> Value {
         let round = |value: f64| (value * 10_000.0).round() / 10_000.0;
         let mut total = 0.0;
+        let mut unpriced = 0;
         let entries: Vec<Value> = self.months.get(month).map(Vec::as_slice).unwrap_or_default().iter().map(|entry| {
             let mut value = entry.to_json();
             let priced = price(&entry.provider, &entry.model);
@@ -170,11 +175,13 @@ impl Ledger {
                     + entry.output_tokens as f64 * price.output) / 1_000_000.0
             });
             total += cost.unwrap_or(0.0);
+            unpriced += u64::from(cost.is_none());
             value["estimatedCost"] = json!(cost.map(round));
             value["pricesAsOf"] = json!(priced.map(|price| price.as_of));
             value
         }).collect();
-        json!({ "month": month, "currency": "USD", "estimatedCost": round(total), "entries": entries })
+        json!({ "month": month, "currency": "USD", "estimatedCost": round(total), "unpricedEntries": unpriced,
+            "entries": entries })
     }
 }
 

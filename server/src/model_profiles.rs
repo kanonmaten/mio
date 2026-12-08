@@ -313,7 +313,8 @@ const OPENROUTER_SOURCES: &[&str] = &["https://openrouter.ai/docs/features/struc
     "https://openrouter.ai/docs/features/privacy-and-logging"];
 
 /// A reviewed price in USD per million tokens. Only pairs listed here get a cost in `/v2/status`;
-/// any other (Groq's free tier) gets `estimatedCost: null`.
+/// any other (Groq's free tier, the Bedrock candidates) gets `estimatedCost: null` and lifts the
+/// month's `unpricedEntries`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Price {
     pub provider: &'static str,
@@ -341,6 +342,14 @@ pub const PRICES: [Price; 5] = [
         as_of: "2026-11-22", source: "https://developers.openai.com/api/docs/pricing" },
     Price { provider: "openai", model: "gpt-6.2-sol", input: 2.00, cached_input: 0.10, output: 10.00,
         as_of: "2026-11-22", source: "https://developers.openai.com/api/docs/pricing" },
+    // Bedrock has none (read 2026-12-08 on https://aws.amazon.com/bedrock/pricing/): the Mistral
+    // table prices the Ministral pairs for US East, Ohio, Oregon, Mumbai, Sao Paulo, Tokyo,
+    // Ireland, Milan, London and Sydney, but its Stockholm group holds only Devstral 2 123B, so
+    // there is no `eu-north-1` price for `mistral.ministral-3-8b-instruct` or `-14b-instruct`. The
+    // page's OpenAI table sits past the part that could be read, so `openai.gpt-oss-20b-1:0` has
+    // none either and its Stockholm price is unread, not published-and-rejected. A pair without a
+    // price reports its cost as unknown (MIO-77), never as zero, and a US price is never used as
+    // an approximation for this gateway's Stockholm address.
 ];
 
 pub fn price(provider: &str, model: &str) -> Option<&'static Price> {

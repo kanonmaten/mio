@@ -2,6 +2,19 @@
 
 Senast uppdaterad **2026-12-08**. Version **0.10.0, ej släppt** (hette 0.9.1 till 2026-11-21) (0.9.0 är revisionen `8f90ddc`, ej taggad). Den här filen innehåller bara vad som faktiskt är kontrollerat. Äldre poster finns i Git-historiken (`git log -- docs/STATUS.md`). [Ändringsloggen](../CHANGELOG.md) beskriver vad koden gör; [helhetstestet](TESTPLAN_HELHET.md) beskriver acceptansproven.
 
+## Bedrocks priser och kreditmätaren, 2026-12-08
+
+[MIO-77](https://linear.app/kanonmaten/issue/MIO-77) i PR [#92](https://github.com/kanonmaten/mio/pull/92): priset för de tre Bedrock-paren saknas fortfarande, och mätaren säger nu det i stället för 0. Körningarna är gjorda på utvecklardatorn, Windows 11 med Rust 1.100.1 MSVC, på arbetskopian som blev `e03060b` (koden) och `f5ac0f0` (dokumentationen).
+
+| Kontroll | Resultat |
+|---|---|
+| `server/` | `cargo test --locked`: 18 testprogram, 177 tester godkända, 0 misslyckade. `cargo clippy --locked --all-targets -- -D warnings` utan fynd. |
+| `control/` | `cargo test --locked --manifest-path control/Cargo.toml --workspace`: 9 testprogram, 149 tester godkända, 0 misslyckade. `cargo clippy --locked --manifest-path control/Cargo.toml --workspace --all-targets -- -D warnings` utan fynd. Inget `cargo fmt` i `control/`. |
+| Strukturkontrollen | `mio-verify project` 337 kontroller, 0 fel. |
+| Priserna | Amazon läst 2026-12-08 på <https://aws.amazon.com/bedrock/pricing/>. Inget `eu-north-1`-pris gick att läsa för de tre paren; det står i [DECISIONS.md](DECISIONS.md#pris-som-saknas-är-inte-noll-2026-12-08). Inget pris lades till. |
+| Panelen i ett riktigt fönster | **Inte provat.** Mätarens nya text, ikon och summa är prövade i `control/core`-testerna; ingen har sett dem i ett fönster. Listan i [MIO-6](https://linear.app/kanonmaten/issue/MIO-6) gäller. |
+| Telefonen | Inget att prova: `/v2/status` får ett fält som appen redan hoppar över (`optionalRootKeys`), och ingen Swift-kod ändrades. |
+
 ## Panelen och installationerna på Windows, 2026-12-08
 
 Nattens ändringar efter porten: [MIO-88](https://linear.app/kanonmaten/issue/MIO-88) (Windows-tjänsten för panelen), [MIO-96](https://linear.app/kanonmaten/issue/MIO-96) (CI bygger panelen), [MIO-95](https://linear.app/kanonmaten/issue/MIO-95) (pricken och README), [MIO-94](https://linear.app/kanonmaten/issue/MIO-94) (installerns åtkomstlista) och [MIO-93](https://linear.app/kanonmaten/issue/MIO-93) (städning efter den gamla appgrinden). Körningarna nedan är gjorda på utvecklardatorn, Windows 11 med Rust 1.100.1 MSVC, om inte raden säger något annat.

@@ -298,7 +298,7 @@ async fn the_usage_counter_counts_every_billed_answer_per_task_and_model() {
     let gateway = Gateway::new(config, Arc::new(Link(provider.clone()))).unwrap()
         .with_clock(|| NOVEMBER).with_usage_store(Arc::new(FileUsageStore::new(&path)));
     let server = start(gateway).await;
-    assert_eq!(server.status_v2().await["usage"], json!({ "month": "2026-11", "currency": "USD", "estimatedCost": 0.0, "entries": [] }));
+    assert_eq!(server.status_v2().await["usage"], json!({ "month": "2026-11", "currency": "USD", "estimatedCost": 0.0, "unpricedEntries": 0, "entries": [] }));
     let notes = server.post("/v1/lesson-notes", &lesson_payload()).await;
     assert_eq!(notes.status, 200, "{}", notes.body);
     assert!(!notes.body.contains(THOUGHT));
@@ -311,7 +311,7 @@ async fn the_usage_counter_counts_every_billed_answer_per_task_and_model() {
     assert!(!status.body.contains(THOUGHT));
     let usage = status.json()["usage"].clone();
     // Lesson: (1500 - 100) × 0.7 + 100 × 0.07 + 3200 × 2.1 = 7707 per million ≈ 0.0077.
-    assert_eq!(usage, json!({ "month": "2026-11", "currency": "USD", "estimatedCost": 0.0078, "entries": [
+    assert_eq!(usage, json!({ "month": "2026-11", "currency": "USD", "estimatedCost": 0.0078, "unpricedEntries": 0, "entries": [
         { "task": "ask", "provider": "mistral", "model": SMALL, "requests": 1, "inputTokens": 300, "cachedInputTokens": 0,
           "outputTokens": 20, "reasoningTokens": 0, "estimatedCost": 0.0001, "pricesAsOf": "2026-11-20" },
         { "task": "lesson", "provider": "mistral", "model": LARGE, "requests": 2, "inputTokens": 1_500, "cachedInputTokens": 100,
@@ -360,11 +360,13 @@ fn the_ledger_keeps_this_month_and_the_one_before_and_prices_only_known_models()
     assert_eq!(ledger.months.keys().collect::<Vec<_>>(), ["2026-11", "2026-12"]);
     let november = ledger.report("2026-11");
     assert_eq!((november["estimatedCost"].clone(), november["entries"][0]["estimatedCost"].clone()), (json!(0.75), json!(0.75)));
+    assert_eq!(november["unpricedEntries"], json!(0));
     let december = ledger.report("2026-12");
     // Groq's free tier has no price; an answer without usage counts as a request only.
     assert_eq!((december["entries"][0]["estimatedCost"].clone(), december["entries"][0]["pricesAsOf"].clone()), (Value::Null, Value::Null));
     assert_eq!((december["entries"][1]["requests"].clone(), december["entries"][1]["inputTokens"].clone()), (json!(1), json!(0)));
-    assert_eq!(december["estimatedCost"], json!(0.0));
+    // Only the Groq row lacks a price; the priced Mistral row with no token counts still has one.
+    assert_eq!((december["estimatedCost"].clone(), december["unpricedEntries"].clone()), (json!(0.0), json!(1)));
     ledger.record("2027-01", "ask", "mistral", SMALL, "chat", None);
     assert_eq!(ledger.months.keys().collect::<Vec<_>>(), ["2026-12", "2027-01"]);
     assert_eq!(month_of(1_798_934_400_000), "2027-01");
