@@ -153,7 +153,9 @@ mod service {
         }
     }
 
-    /// The user the installer named, from `--anvandare <SID>`.
+    /// The user the installer named, from `--anvandare <SID>`. The prefix check only decides which
+    /// message a bad argument gets: `Server::new` parses the SID with Windows and refuses anything
+    /// that is not one, so nothing is trusted from here on.
     fn user() -> Result<String, String> {
         let mut arguments = std::env::args().skip(1);
         while let Some(argument) = arguments.next() {
@@ -184,6 +186,9 @@ mod service {
             }
         };
         let server = Server::new(&user, stop)?;
+        // The access list holds Windows' own form of the SID, so the clients are compared with that
+        // rather than with the argument.
+        let allowed = server.user().to_owned();
         let programs = platform::programs();
         let handler = |command: &mio_control_core::command::Command, stdin: &[u8]| {
             let system = System { root: root.clone(), programs: programs.clone(), runner: &SystemRunner, http: &real_http };
@@ -194,7 +199,7 @@ mod service {
                 Ok(Some(mut connection)) => {
                     // One command per connection, and a client that is not the user the installer
                     // named gets a refusal and nothing else.
-                    if let Err(error) = connection.serve(&user, &handler) {
+                    if let Err(error) = connection.serve(&allowed, &handler) {
                         log(&format!("En anslutning avbröts: {error}"));
                     }
                 }
