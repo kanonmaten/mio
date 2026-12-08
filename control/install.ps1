@@ -38,6 +38,26 @@ $builtService = Join-Path $sourceDir 'target\release\mio-control-service.exe'
 function Step($text) { Write-Host ''; Write-Host "==> $text" }
 function Fail($text) { Write-Host "FEL: $text" -ForegroundColor Red; exit 1 }
 
+# Runs sc.exe and hands back its exit code and what it printed, so a refusal is shown instead of a
+# sentence that cannot be acted on. Sc.exe writes its reason to stdout, not to stderr.
+function Sc([string[]]$scArguments) {
+    $text = (& sc.exe @scArguments 2>&1 | Out-String).Trim()
+    [pscustomobject]@{ Code = $LASTEXITCODE; Text = $text }
+}
+
+# The two answers from sc.exe that need more than its own sentence.
+function ServiceHint([int]$code) {
+    switch ($code) {
+        { $_ -eq 5 -or $_ -eq 1073 } {
+            'Kör raden i en PowerShell som administratör: att skapa en tjänst kräver det.'
+        }
+        1072 {
+            'Tjänsten är markerad för borttagning. Stäng fönstret Tjänster (och allt annat som har det öppet) och kör om; hjälper inte det, starta om datorn.'
+        }
+        default { '' }
+    }
+}
+
 if ($Tjanst) {
     # Only the service: it is the one part that needs an elevated shell, so this mode does that and
     # leaves on its own. The panel is installed by a plain run, as the user.
@@ -69,13 +89,33 @@ if ($Tjanst) {
 
     # `--anvandare <SID>` is the whole of its access control, so it is part of the registration.
     $binPath = "`"$serviceProgram`" --anvandare $userSid"
-    & sc.exe query $service > $null 2>&1
-    if ($LASTEXITCODE -eq 0) {
-        & sc.exe config $service binPath= $binPath start= auto > $null
-        if ($LASTEXITCODE -ne 0) { Fail "Kunde inte uppdatera tjänsten $service." }
-    } else {
-        & sc.exe create $service binPath= $binPath start= auto obj= LocalSystem DisplayName= 'Mio Kontrolls tjänst' > $null
-        if ($LASTEXITCODE -ne 0) { Fail "Kunde inte skapa tjänsten $service." }
+    # `New-Service` takes the command line as one string. `sc.exe create` takes it as arguments that
+    # Windows PowerShell 5.1 re-quotes, and a path with spaces can arrive mangled there: that is what
+    # left the first run on this computer with nothing but "Kunde inte skapa tjänsten".
+    $existing = Sc @('query', $service)
+    if ($existing.Code -eq 0) {
+        $current = (Sc @('qc', $service)).Text
+        if ($current -notmatch [regex]::Escape($serviceProgram) -or $current -notmatch [regex]::Escape($userSid)) {
+            # Only a new service takes a new command line, and the SID on it is the pipe's access list.
+            $removed = Sc @('delete', $service)
+            if ($removed.Code -ne 0) {
+                Fail "Kunde inte ta bort den gamla tjänsten $service. sc.exe svarade:`n$($removed.Text)`n$(ServiceHint $removed.Code)"
+            }
+            $existing = [pscustomobject]@{ Code = 1; Text = '' }
+        }
+    }
+    if ($existing.Code -ne 0) {
+        try {
+            New-Service -Name $service -BinaryPathName $binPath -DisplayName 'Mio Kontrolls tjänst' -StartupType Automatic -ErrorAction Stop | Out-Null
+        } catch {
+            Fail "Kunde inte skapa tjänsten $service. $($_.Exception.Message)"
+        }
+    }
+    # What the service manager stored, not what was intended: a command line it has mangled would
+    # otherwise only surface as a service that dies at start, with the log as the sole clue.
+    $stored = Sc @('qc', $service)
+    if ($stored.Text -notmatch [regex]::Escape($serviceProgram)) {
+        Fail "Tjänsten $service registrerades med en annan sökväg än $serviceProgram. sc.exe qc svarar:`n$($stored.Text)"
     }
     & sc.exe description $service 'Kör Mio Kontrolls kommandon med SYSTEM-rättigheter: läser och skriver tjänsternas inställningar, startar om dem och hämtar parningskoden. Panelen når den bara över röret mio-control, och bara som din användare i en inloggad session.' > $null
     & sc.exe failure $service reset= 86400 actions= restart/5000/restart/5000/restart/5000 > $null
