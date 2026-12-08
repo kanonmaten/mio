@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{App, Global, Task};
-use mio_control_core::command::Command;
+use mio_control_core::command::{Command, Unit};
 use mio_control_core::helper_client::{HelperError, run_helper};
 use mio_control_core::platform;
 
@@ -32,21 +32,25 @@ impl Backend {
         Self {
             helper: Arc::new(|command: &Command, stdin: Option<&[u8]>| run_helper(command, stdin)),
             catalog: Arc::new(|| {
-                // The gateway is installed by `server/install.sh`, which has no Windows version.
+                // The gateway is installed by the platform's installer: `server/install.sh` on Linux, the
+                // PowerShell twin on Windows.
                 let gateway = platform::gateway_program().ok_or_else(|| platform::gateway_missing_hint().to_owned())?;
                 let output = std::process::Command::new(gateway)
                     .arg("granskade-modeller")
                     .stdin(std::process::Stdio::null())
                     .output()
-                    .map_err(|_| "AI-gatewayen är inte installerad. Kör server/install.sh först.".to_owned())?;
+                    .map_err(|_| format!("AI-gatewayen är inte installerad. Kör {} först.", platform::install_command(Unit::Gateway)))?;
                 if output.status.success() {
                     Ok(output.stdout)
                 } else {
-                    Err("Gatewayen på datorn är för gammal för panelen. Kör server/install.sh.".to_owned())
+                    Err(format!(
+                        "Gatewayen på datorn är för gammal för panelen. Kör {} och försök igen.",
+                        platform::install_command(Unit::Gateway)
+                    ))
                 }
             }),
             openrouter_models: Arc::new(|| {
-                // curl is installed with the gateway (server/install.sh). HTTPS only, ten seconds.
+                // curl is installed with the gateway, by the same installer. HTTPS only, ten seconds.
                 let output = std::process::Command::new("curl")
                     .args(["--silent", "--fail", "--proto", "=https", "--max-time", "10", OPENROUTER_MODELS])
                     .stdin(std::process::Stdio::null())

@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 use mio_control_core::ai_settings::GatewayFile;
 use mio_control_core::command::{Command, Unit, UnitAction};
+use mio_control_core::platform;
 use mio_control_core::settings::SettingsFile;
 use mio_control_core::transcription_settings::TranscriptionForm;
 use serde_json::Value;
@@ -61,7 +62,9 @@ impl TranscriptionPage {
                 this.stage = match result {
                     Err(error) => Stage::Failed(error.to_string().into()),
                     Ok(bytes) => match serde_json::from_slice::<Value>(&bytes).ok().and_then(|json| GatewayFile::parse(&json)) {
-                        None => Stage::Failed("Pianissimo är inte installerat. Kör transcription-server/install.sh först.".into()),
+                        None => Stage::Failed(
+                            format!("Pianissimo är inte installerat. Kör {} först.", platform::install_command(Unit::Transcription)).into(),
+                        ),
                         Some(file) => Stage::Editing(Box::new(Self::build_editor(file, window, cx))),
                     },
                 };

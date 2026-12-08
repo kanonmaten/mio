@@ -1,3 +1,15 @@
+## Pianissimo läses som den schemalagda aktivitet den är, 2026-12-08
+
+Panelen frågade tjänstehanteraren efter `mio-transcription` och hittade aldrig något, eftersom `transcription-server/install.ps1` registrerar Pianissimo som den schemalagda aktiviteten `Mio Pianissimo` ([MIO-95](https://linear.app/kanonmaten/issue/MIO-95)). Kortet stod på "Inte installerad" med `./transcription-server/install.sh` som rad, och `Overview::tray_status_at` räknar `NotInstalled` som busy, så pricken stod still på gult.
+
+**Valet:** läsa aktiviteten med `schtasks.exe /Query /TN "Mio Pianissimo" /FO CSV /NH`, samma program som `unit_runs` redan startar och stoppar den med. `Running` blir `Running` (grön prick), `Ready` och `Disabled` blir `Stopped` (röd), ingen aktivitet blir `NotInstalled`, och ett ord som inte känns igen blir `Unknown` — hellre "Okänt" än en gissning. Statusordet skrivs ut i datorns UI-språk, så tabellen i `task_state_from_word` har de engelska och svenska orden, eftersom panelen är svensk; en Windows med annat språk visar "Okänt" tills dess ord läggs till.
+
+**Bortvalt:** att göra Pianissimo till en Windows-tjänst — Python har ingen service handler, så det kräver en wrapper (NSSM eller en egen binär) och en tjänst som kör GPU-koden under ett tjänstekonto med egen modellcache; en statusfil som installern skriver — den ljuger när aktiviteten stoppas utan att filen skrivs om; att bara lita på `/health` — den säger att servern svarar, inte att aktiviteten finns, och kortet behöver skillnaden för att kunna erbjuda "Installera".
+
+**Följd:** korten och de svenska meddelandena namnger nu installeraren för rätt plattform (`platform::install_command`), så en Windows-användare får `.\server\install.ps1` i stället för `./server/install.sh`.
+
+**Inte provat:** i en skrivbordssession. Enhetstesterna täcker tabellen och frånvaron, och ett av dem kör den riktiga `schtasks`-frågan för en aktivitet som inte finns.
+
 ## Xcode-jobben rapporterar på varje PR, 2026-12-08
 
 Användarens beslut ([MIO-93](https://linear.app/kanonmaten/issue/MIO-93)): `main` behåller alla sex kraven, och de två Xcode-jobben slutar hoppas över. Det ersätter raden om att plan-jobbet hoppar över IPA- och testjobben i [Auto-merge, 2026-11-22](#auto-merge-2026-11-22).

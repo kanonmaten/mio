@@ -16,6 +16,7 @@ use gpui_kit::TestSupportExt as _;
 use mio_control_core::backup::BACKUP_DIRECTORY;
 use mio_control_core::command::{Command, Unit, UnitAction};
 use mio_control_core::format::{ago, count, now_seconds};
+use mio_control_core::platform;
 use mio_control_core::status::{Overview, UnitState};
 use mio_control_core::verification::Receipt;
 
@@ -363,13 +364,13 @@ impl Render for OverviewPage {
         if installed(&overview.gateway_unit) {
             gateway = gateway.action(self.unit_button(Unit::Gateway, &overview.gateway_unit, cx));
         } else if overview.gateway_unit == UnitState::NotInstalled {
-            gateway = gateway.row("Installera", "./server/install.sh");
+            gateway = gateway.row("Installera", platform::install_command(Unit::Gateway));
         }
         let mut pianissimo = pianissimo_card(&overview);
         if installed(&overview.transcription_unit) {
             pianissimo = pianissimo.action(self.unit_button(Unit::Transcription, &overview.transcription_unit, cx));
         } else if overview.transcription_unit == UnitState::NotInstalled {
-            pianissimo = pianissimo.row("Installera", "./transcription-server/install.sh");
+            pianissimo = pianissimo.row("Installera", platform::install_command(Unit::Transcription));
         }
         let summary = if has_read { overview.summary() } else { "Läser status …".to_owned() };
         v_flex()
