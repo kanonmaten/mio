@@ -6,8 +6,10 @@ use serde_json::Value;
 
 use crate::format::{ago, iso_seconds};
 
-/// Where the gateway keeps the encrypted copies, on this computer; `None` where no gateway runs.
-pub const BACKUP_DIRECTORY: Option<&str> = crate::platform::BACKUP_DIRECTORY;
+/// Where the gateway keeps the encrypted copies, on this computer; `None` where the path cannot be
+/// named (`%ProgramData%` unset on Windows). Whether any copy exists is the gateway's answer in
+/// `/v2/status`, not this path: the row names a folder, it does not claim that one is there.
+pub use crate::platform::backup_directory;
 
 /// The app takes a copy every night while charging, so a copy older than two days means a night
 /// was missed twice and someone should look.
@@ -126,6 +128,17 @@ mod tests {
         assert_eq!(backup.when(NIGHT + 3 * 24 * HOUR, cet), "för 3 dagar sedan");
         assert_eq!(backup.when(NIGHT - HOUR, cet), "i natt 04:12");
         assert_eq!(BackupStatus { count: 1, ..Default::default() }.summary(), "1 kopia, 0 byte");
+    }
+
+    #[test]
+    fn the_named_folder_is_the_backups_directory_under_the_state_folder() {
+        // The overview names this path, so it has to be the folder the gateway writes to: the state
+        // directory plus "backups", on both platforms (server/src/backup.rs, BackupStore::backups).
+        let folder = backup_directory().expect("bada systemen kan namnge mappen");
+        assert!(folder.ends_with(['/', '\\']), "saknar avslutande snedstreck: {folder}");
+        let trimmed = folder.trim_end_matches(['/', '\\']);
+        assert!(trimmed.ends_with("backups"), "namnger inte backups: {folder}");
+        assert!(trimmed.contains("mio-gateway"), "namnger inte gatewayens mapp: {folder}");
     }
 
     #[test]

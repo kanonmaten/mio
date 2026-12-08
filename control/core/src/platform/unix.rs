@@ -43,6 +43,17 @@ pub fn programs() -> super::Programs {
     }
 }
 
+/// The gateway's binary, as `server/install.sh` left it; `None` until it has run.
+pub fn gateway_program() -> Option<PathBuf> {
+    let program = PathBuf::from(GATEWAY);
+    program.is_file().then_some(program)
+}
+
+/// Where the systemd unit's `StateDirectory` puts the nightly backups: one folder under it.
+pub fn backup_directory() -> Option<String> {
+    Some("/var/lib/mio-gateway/backups/".to_owned())
+}
+
 /// `systemctl <verb> <unit>`: one call, because systemd has a verb for each of the three.
 pub fn unit_runs(action: crate::command::UnitAction, unit: crate::command::Unit) -> Vec<super::ProgramRun> {
     vec![super::ProgramRun { program: PathBuf::from(SYSTEMCTL), arguments: vec![action.verb(), unit.name()] }]
