@@ -14,6 +14,16 @@ Senast uppdaterad **2026-12-08**. Version **0.10.0, ej släppt** (hette 0.9.1 ti
 | Priserna | Amazon läst 2026-12-08 på <https://aws.amazon.com/bedrock/pricing/>. Inget `eu-north-1`-pris gick att läsa för de tre paren; det står i [DECISIONS.md](DECISIONS.md#pris-som-saknas-är-inte-noll-2026-12-08). Inget pris lades till. |
 | Panelen i ett riktigt fönster | **Inte provat.** Mätarens nya text, ikon och summa är prövade i `control/core`-testerna; ingen har sett dem i ett fönster. Listan i [MIO-6](https://linear.app/kanonmaten/issue/MIO-6) gäller. |
 | Telefonen | Inget att prova: `/v2/status` får ett fält som appen redan hoppar över (`optionalRootKeys`), och ingen Swift-kod ändrades. |
+## Tjänstelagret på Windows, 2026-12-08
+
+[MIO-87](https://linear.app/kanonmaten/issue/MIO-87): ett rökprov av det enda `cargo test` inte når — tjänstehanterarens egen registrering, start och första svar. Jobbet är nytt och står inte bland kontrollerna som krävs för sammanslagning.
+
+| Kontroll | Resultat |
+|---|---|
+| Registrering, start och `/health` | Jobbet `Tjänsten mio-gateway (rökprov)` i `.github/workflows/verify-windows.yml` byggde `mio-gateway.exe` i release, registrerade tjänsten med `New-Service`, väntade tills den var `Running` och fick `200` med `{"status":"ok"}` från `http://127.0.0.1:18787/health`. Grönt i [körning 48161364461](https://github.com/kanonmaten/mio/actions/runs/48161364461) på `1ff7fb6`, 2 m 36 s, och skriptets `finally` tog bort tjänsten igen. Det första försöket, [48160130190](https://github.com/kanonmaten/mio/actions/runs/48160130190) på `85d3ab2`, gick också igenom men skrev den svenska texten fel eftersom skriptet saknade BOM; rättat i `1ff7fb6`. |
+| Skriptet för hand | `server/service-smoke.ps1` parsas av Windows PowerShell 5.1 utan fel. **Inte provat** på datorn: det vägrar köra där `mio-gateway` redan är registrerad, och att registrera en tjänst kräver en förhöjd PowerShell. |
+| Åtkomstlistan | **Inte provad här.** Rökprovet registrerar tjänsten som LocalSystem, medan `install.ps1` använder kontot `NT SERVICE\mio-gateway` och sätter åtkomstlistan på `%ProgramData%\mio-gateway`. Det provet står kvar i [MIO-83](https://linear.app/kanonmaten/issue/MIO-83) och i listan i [MIO-6](https://linear.app/kanonmaten/issue/MIO-6). |
+
 ## Portabla Swift-sviten på Windows, 2026-12-08
 
 [MIO-92](https://linear.app/kanonmaten/issue/MIO-92): `swift-core` föll på Windows med 17 underkända prov och en hängning. Orsaken var att `SessionRepositoryCore.removeTemporaryExports` och `MioContentRepositoryCore.removeTemporaryExports` läste temp-mappen med `contentsOfDirectory(at:)`: `%TEMP%` delas med alla andra program, och en enda fil som Foundation inte fick läsa (Windows fel 5) gav `NSCocoaErrorDomain 257` för hela genomgången. Varje radering avbröts då, och eftersom en avbruten radering blockerar skrivningar föll resten av sviten i samma kedja — även hängningen, eftersom `testCancelledQueuedFinalizationDoesNotRunAfterDeletionCommand` väntade på en radering som nekades. Nu läses namnen i stället. Proven nedan är körda på datorn, Windows 11 med Swift 6.4.3, på `23a8063` om inte raden säger något annat.

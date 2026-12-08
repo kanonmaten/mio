@@ -100,6 +100,17 @@ Kör `./server/install.ps1` igen för att uppdatera; nycklar, vald leverantör, 
 
 Windows har inga modbitar. Det som skyddar `gateway.env`, räknarna och backupnyckeln är i stället **åtkomstlistan (ACL)** som `install.ps1` sätter på `%ProgramData%\mio-gateway`: ärvningen från `C:\ProgramData` tas bort, eftersom varje lokal användare kan läsa den mappen, och bara SYSTEM, Administratörer och tjänstens eget konto behåller åtkomst. Programmet sätter inga rättigheter själv och låtsas inte göra det: **startar du gatewayen för hand i en annan mapp än den installerade är filerna läsbara för andra lokala användare på samma sätt som mappen medger.** På Linux är det fortfarande filens 0600 och katalogens 0700 som gäller.
 
+### Rökprov av tjänstelagret
+
+`cargo test` når inte tjänstelagret: det är tjänstehanteraren som tar emot registreringen och som ger processen dess start- och stoppanrop. `service-smoke.ps1` gör det i stället, i en förhöjd PowerShell, och CI-jobbet `Tjänsten mio-gateway (rökprov)` kör samma skript ([MIO-87](https://linear.app/kanonmaten/issue/MIO-87)):
+
+```powershell
+cargo build --locked --manifest-path server/Cargo.toml --release
+powershell -ExecutionPolicy Bypass -File .\server\service-smoke.ps1
+```
+
+Det skriver en tillfällig `gateway.env`, registrerar `mio-gateway`, väntar tills tjänsten är `Running` och frågar `/health` på den port tjänsten själv band. Sedan tar det bort tjänsten och ställer tillbaka `gateway.env` som den var. Det registrerar tjänsten som LocalSystem, så **åtkomstlistan** som `install.ps1` sätter, med kontot `NT SERVICE\mio-gateway`, är inte en del av provet. Skriptet vägrar köra där `mio-gateway` redan är registrerad, eftersom ett tjänstenamn bara håller en tjänst.
+
 ### Felsökning
 
 ```powershell
