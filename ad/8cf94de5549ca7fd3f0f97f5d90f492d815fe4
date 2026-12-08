@@ -1,0 +1,14 @@
+server/service-smoke.ps1
+  h_a759e5206b5e79 171-185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ad8cf94de5549ca7fd3f0f97f5d90f492d815fe4",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
