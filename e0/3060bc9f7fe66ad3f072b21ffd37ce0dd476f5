@@ -1,0 +1,24 @@
+control/app/src/ai.rs
+  h_a759e5206b5e79 598-599,617-618,629
+control/core/src/credit.rs
+  h_a759e5206b5e79 37-39,65,73-75,78-84,87-88,91,126,132,134,148-157,170,175-189
+control/core/src/status.rs
+  h_a759e5206b5e79 157-159,188-190,195,574-576,580
+server/src/model_profiles.rs
+  h_a759e5206b5e79 316-317,345-352
+server/src/usage.rs
+  h_a759e5206b5e79 161-164,168,178,183-184
+server/tests/reasoning_usage.rs
+  h_a759e5206b5e79 301,314,363,368-369
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e03060bc9f7fe66ad3f072b21ffd37ce0dd476f5",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
