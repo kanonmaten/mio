@@ -93,3 +93,48 @@ jobs:
         # gate's SKIPPED/PARTIAL output above.
         run: cargo test --locked --manifest-path control/Cargo.toml --workspace
         shell: bash
+
+  tjansten:
+    # MIO-87: the service layer is the one part of the gateway `cargo test` cannot reach. The SCM is
+    # the caller: it takes the registration, gives the process its start and stop requests, and only
+    # a registered service ever sees them. This job builds the binary, registers the same binary
+    # under the same name as LocalSystem, waits for Running and asks /health over the port the
+    # service bound. That is the SCM's part of it, not the installer's: `server/install.ps1` uses the
+    # per-service account `NT SERVICE\mio-gateway`, sets the recovery actions and locks the state
+    # folder with an ACL, and none of that is what this proves.
+    #
+    # It needs administrator rights and a free port, so it does not run on pull requests: a red job
+    # here never stands between a change and a merge (branch protection lists its own checks), a
+    # regression shows on the next push to main, and the run can be repeated by hand. A service goes
+    # by one name, so a job that registered `mio-gateway` on a runner also serving something else
+    # would take it over; on a fresh runner it is the only one.
+    name: Tjänsten mio-gateway (rökprov)
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Installera Rust 1.100.1
+        # The same pinned toolchain as the other jobs, so a failure here is not a toolchain
+        # difference. No clippy: this job compiles and runs, it does not lint.
+        shell: bash
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          cargo --version
+      - name: Återanvänd Rust-byggena
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: server -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Bygg gatewayen i release
+        # The same profile `server/install.ps1` builds, so the service runs the binary users get.
+        shell: bash
+        run: cargo build --locked --manifest-path server/Cargo.toml --release
+      - name: Registrera, starta och fråga tjänsten
+        # The proof itself lives in a script, PowerShell 5.1, so it can be run by hand on a computer
+        # without a gateway. This step is one command, which is what the workflow check can read.
+        shell: bash
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File server/service-smoke.ps1
