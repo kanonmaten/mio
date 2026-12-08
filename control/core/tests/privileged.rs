@@ -1,17 +1,38 @@
-#![cfg(unix)]
-
-//! The helper against a temporary root with fake programs: no real `/etc`, systemd or Tailscale.
+//! What the privileged side does with each command, against a temporary root and fake programs: no
+//! real `/etc` or `%ProgramData%`, no systemd, no service control manager and no Tailscale. Both
+//! platforms run this, because `mio_control_core::privileged` is what the Linux helper started by
+//! `pkexec` and the Windows service both call.
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mio_control_core::ai_settings::key_fingerprint;
 use mio_control_core::atomic::backup_path;
 use mio_control_core::command::{Command, Unit, UnitAction};
 use mio_control_core::http::{HttpError, Response};
-use mio_control_core::settings::SettingsFile;
-use mio_control_helper::{GATEWAY, Output, Runner, SYSTEMCTL, System, TAILSCALE, UPDATE_MODEL, execute};
+use mio_control_core::platform::Programs;
+use mio_control_core::privileged::{Output, Runner, System, execute};
+use mio_control_core::settings::{SettingsFile, VOCABULARY_PATH};
 use serde_json::{Value, json};
+
+/// The programs the fixtures pretend to run. These are the Linux ones because a program is only
+/// ever compared with what the platform asked for; the Windows side asserts its own below.
+const GATEWAY: &str = "/opt/mio-gateway/mio-gateway";
+const TAILSCALE: &str = "/usr/bin/tailscale";
+#[cfg(unix)]
+const SYSTEMCTL: &str = "/usr/bin/systemctl";
+#[cfg(unix)]
+const UPDATE_MODEL: &str = "/opt/mio-transcription/update-model.sh";
+
+fn programs() -> Programs {
+    // The fixture follows the platform the way `platform::programs()` does: Windows has no model
+    // updater, Linux has one.
+    #[cfg(unix)]
+    let update_model = Some(PathBuf::from(UPDATE_MODEL));
+    #[cfg(windows)]
+    let update_model = None;
+    Programs { gateway: PathBuf::from(GATEWAY), tailscale: PathBuf::from(TAILSCALE), update_model }
+}
 
 const TOKEN: &str = "fixture_gateway_token_01234567890123456789";
 const KEY: &str = "gsk_fixture0123456789abcdefghij";
@@ -35,10 +56,11 @@ struct FakePrograms {
 }
 
 impl Runner for FakePrograms {
-    fn run(&self, program: &str, arguments: &[&str], stdin: Option<&[u8]>) -> std::io::Result<Output> {
-        self.calls.borrow_mut().push((program.to_owned(), arguments.iter().map(|word| (*word).to_owned()).collect(), stdin.map(<[u8]>::to_vec)));
+    fn run(&self, program: &Path, arguments: &[&str], stdin: Option<&[u8]>) -> std::io::Result<Output> {
+        let program = program.to_string_lossy().into_owned();
+        self.calls.borrow_mut().push((program.clone(), arguments.iter().map(|word| (*word).to_owned()).collect(), stdin.map(<[u8]>::to_vec)));
         let ok = |stdout: &str| Ok(Output { success: true, stdout: stdout.as_bytes().to_vec(), stderr: Vec::new() });
-        match (program, arguments) {
+        match (program.as_str(), arguments) {
             (GATEWAY, ["kontrollera-konfiguration"]) => {
                 let (success, stdout, stderr) = self.gateway_check.borrow().unwrap_or((true, "{\"valid\":true}", ""));
                 Ok(Output { success, stdout: stdout.as_bytes().to_vec(), stderr: stderr.as_bytes().to_vec() })
@@ -68,10 +90,15 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("etc/mio-gateway")).unwrap();
+        // The folder names differ per platform; the fixture follows the one this build installs.
+        for relative in [SettingsFile::Gateway.path(), SettingsFile::Transcription.path(), VOCABULARY_PATH] {
+            if let Some(parent) = root.path().join(relative).parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+        }
         std::fs::write(root.path().join(SettingsFile::Gateway.path()), GATEWAY_ENV).unwrap();
         std::fs::write(root.path().join(SettingsFile::Transcription.path()), TRANSCRIPTION_CONF).unwrap();
-        std::fs::write(root.path().join("etc/mio-transcription-vocabulary.txt"), "# Egna ord\n").unwrap();
+        std::fs::write(root.path().join(VOCABULARY_PATH), "# Egna ord\n").unwrap();
         Self { root, programs: FakePrograms::default() }
     }
 
@@ -91,7 +118,7 @@ impl Fixture {
                 _ => Err(HttpError::Refused),
             }
         };
-        let system = System { root: self.root.path().to_owned(), runner: &self.programs, http: &http };
+        let system = System { root: self.root.path().to_owned(), programs: programs(), runner: &self.programs, http: &http };
         execute(&system, &command, stdin)
     }
 
@@ -151,7 +178,7 @@ fn nothing_is_written_when_the_gateway_refuses() {
     // A gateway from before the check existed.
     *fixture.programs.gateway_check.borrow_mut() = Some((false, "", "FEL: Okänt kommando.\n"));
     let error = fixture.run(Command::WriteSettings(SettingsFile::Gateway), br#"{"set":{"MIO_REQUESTS_PER_MINUTE":"5"}}"#).unwrap_err();
-    assert!(error.contains("server/install.sh"), "{error}");
+    assert!(error.contains("för gammal"), "{error}");
     assert_eq!(fixture.file(SettingsFile::Gateway.path()), GATEWAY_ENV);
     assert!(!backup_path(&fixture.root.path().join(SettingsFile::Gateway.path())).exists());
 }
@@ -225,12 +252,15 @@ fn the_vocabulary_is_read_and_replaced_within_pianissimos_limits() {
     let fixture = Fixture::new();
     assert_eq!(fixture.run(Command::ReadVocabulary, b"").unwrap(), b"# Egna ord\n");
     fixture.run(Command::WriteVocabulary, "# Egna ord\nÅsa Lindqvist\n".as_bytes()).unwrap();
-    assert_eq!(fixture.file("etc/mio-transcription-vocabulary.txt"), "# Egna ord\nÅsa Lindqvist\n");
+    assert_eq!(fixture.file(VOCABULARY_PATH), "# Egna ord\nÅsa Lindqvist\n");
     assert!(fixture.run(Command::WriteVocabulary, b"\xff").is_err());
-    std::fs::remove_file(fixture.root.path().join("etc/mio-transcription-vocabulary.txt")).unwrap();
+    std::fs::remove_file(fixture.root.path().join(VOCABULARY_PATH)).unwrap();
     assert!(fixture.run(Command::WriteVocabulary, b"ord\n").unwrap_err().contains("inte installerat"));
 }
 
+/// Linux answers a unit action, the nightly timer and the model update with `systemctl` and the
+/// updater script: one run each, and nothing else.
+#[cfg(unix)]
 #[test]
 fn services_and_updates_run_only_the_fixed_programs() {
     let fixture = Fixture::new();
@@ -243,6 +273,34 @@ fn services_and_updates_run_only_the_fixed_programs() {
         (SYSTEMCTL.to_owned(), words(&["disable", "--now", "mio-pianissimo-update.timer"])),
         (UPDATE_MODEL.to_owned(), Vec::new()),
     ]);
+}
+
+/// Windows has no systemd and no updater: a restart is a stop and a start through the service
+/// control manager, Pianissimo is a scheduled task, and the two commands only the Linux installers
+/// provide say why in Swedish instead of naming a program that is not there.
+#[cfg(windows)]
+#[test]
+fn services_use_the_service_manager_and_the_rest_says_why_it_cannot() {
+    let fixture = Fixture::new();
+    fixture.run(Command::Unit(UnitAction::Restart, Unit::Gateway), b"").unwrap();
+    fixture.run(Command::Unit(UnitAction::Restart, Unit::Transcription), b"").unwrap();
+    let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+    let ran: Vec<(String, Vec<String>)> = fixture
+        .calls()
+        .into_iter()
+        .map(|(program, arguments)| (Path::new(&program).file_name().unwrap_or_default().to_string_lossy().into_owned(), arguments))
+        .collect();
+    assert_eq!(ran, [
+        ("sc.exe".to_owned(), words(&["stop", "mio-gateway"])),
+        ("sc.exe".to_owned(), words(&["start", "mio-gateway"])),
+        ("schtasks.exe".to_owned(), words(&["/End", "/TN", "Mio Pianissimo"])),
+        ("schtasks.exe".to_owned(), words(&["/Run", "/TN", "Mio Pianissimo"])),
+    ]);
+    assert!(fixture.run(Command::UpdateTimer(true), b"").unwrap_err().contains("Nattuppdateringen"));
+    assert!(fixture.run(Command::UpdateModel, b"").unwrap_err().contains("modelluppdatering"));
+    assert_eq!(fixture.calls().len(), 4, "neither of the two ran a program");
+    // The fixture above mirrors this, and this is what the service itself would use.
+    assert!(mio_control_core::platform::programs().update_model.is_none(), "Windows has no updater");
 }
 
 #[test]
@@ -283,7 +341,8 @@ fn missing_installations_are_named() {
     let fixture = Fixture::new();
     std::fs::remove_file(fixture.root.path().join(SettingsFile::Gateway.path())).unwrap();
     let error = fixture.run(Command::WriteSettings(SettingsFile::Gateway), br#"{"set":{"MIO_REQUESTS_PER_MINUTE":"5"}}"#).unwrap_err();
-    assert!(error.contains("server/install.sh"), "{error}");
+    // The installer this platform actually runs is the one the message names.
+    assert_eq!(error, mio_control_core::platform::not_installed(SettingsFile::Gateway));
     assert!(!Path::new(&fixture.root.path().join(SettingsFile::Gateway.path())).exists());
 }
 

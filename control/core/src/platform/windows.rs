@@ -1,18 +1,30 @@
 //! The Windows side of [`super`]: the service control manager instead of systemd, the services' own
 //! log files instead of `journalctl`, `SetThreadExecutionState` instead of PowerDevil, a value
-//! under `HKCU\…\Run` instead of a `.desktop` file, and `winget` instead of `pacman`.
+//! under `HKCU\…\Run` instead of a `.desktop` file, `winget` instead of `pacman`, and the service
+//! behind `\\.\pipe\mio-control` instead of `pkexec`.
 //!
-//! Two capabilities are deliberately missing rather than half-built, and both say so in Swedish:
-//! [`Elevation`] (Windows has no passwordless equivalent of the `status` polkit rule the overview
-//! polls every few seconds) and [`PortOwner`] (a guard that cannot verify a port must refuse, not
-//! pass).
+//! Both capabilities that used to be gaps answer now that a Windows service runs the privileged
+//! side ([MIO-88](https://linear.app/kanonmaten/issue/MIO-88)): [`crate::platform::Elevation`]
+//! asks that service instead of prompting, and [`PortOwner`] reads the listening process's SID from
+//! the kernel's socket table instead of `/proc/net/tcp`. A guard that cannot check a port still
+//! refuses, which is what the pipe's access list does too.
 
 use std::any::Any;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GetLastError};
+use std::os::windows::ffi::OsStringExt as _;
+
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, GetLastError, LocalFree};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+};
+use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
+use windows_sys::Win32::Security::{
+    GetLengthSid, GetTokenInformation, LookupAccountNameW, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ, RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -21,6 +33,7 @@ use windows_sys::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS,
     SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS_PROCESS, SERVICE_STOP_PENDING, SERVICE_STOPPED,
 };
+use windows_sys::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
 
 use super::{Logs, LoginEntry, PortOwner, Power, ServiceControl, Services, Updates};
 use crate::journal::{Entry, LogUnit, Read};
@@ -116,8 +129,9 @@ fn query(name: &str) -> UnitState {
 // ---------------------------------------------------------------- the services' own log files
 
 /// Where a service writes its log: `%ProgramData%\Mio\logs\<unit>.log`, one line per entry,
-/// oldest first, `2026-11-20T03:12:00Z<TAB>level<TAB>message`. Nothing on Windows writes this file
-/// yet, so the page says so instead of showing an empty list.
+/// oldest first, `2026-11-20T03:12:00Z<TAB>level<TAB>message`. Neither unit the page shows writes it
+/// on Windows yet, so the page says so instead of showing an empty list. `mio-control-service` does
+/// write `mio-control-service.log` here, which the page does not show.
 pub fn log_path(unit: LogUnit) -> Option<PathBuf> {
     let name = unit.unit().trim_end_matches(".service");
     Some(program_data()?.join("Mio/logs").join(format!("{name}.log")))
@@ -205,7 +219,7 @@ impl Logs for LogFiles {
                 return Ok(Read {
                     entries: Vec::new(),
                     hint: Some(format!(
-                        "Ingen loggfil finns än. På Windows skriver varje tjänst sin logg till {}, och ingen Windows-tjänst för Mio är installerad än.",
+                        "Ingen loggfil finns än. På Windows skriver varje tjänst sin logg till {}, och skrivs den inte har tjänsten inte startat än.",
                         path.display()
                     )),
                 });
@@ -471,33 +485,403 @@ fn write_script(script: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+// ---------------------------------------------------------------- the privileged side
+
+/// `%ProgramFiles%`, where the gateway and Tailscale are installed.
+fn program_files() -> PathBuf {
+    std::env::var_os("ProgramFiles")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
+}
+
+/// A program in `%SystemRoot%\System32`, by absolute path, so a service's `PATH` chooses nothing.
+fn system32(name: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    root.join("System32").join(name)
+}
+
+/// The programs the service runs: the gateway comes from `server/install.ps1`, Tailscale from its
+/// own installer, and Pianissimo has no Windows model updater (`update-model.sh` is bash), so the
+/// panel says that instead of naming a program that is not there.
+pub fn programs() -> super::Programs {
+    super::Programs {
+        gateway: program_files().join("Mio").join("mio-gateway").join("mio-gateway.exe"),
+        tailscale: program_files().join("Tailscale").join("tailscale.exe"),
+        update_model: None,
+    }
+}
+
+/// The task `transcription-server/install.ps1` runs Pianissimo as: a scheduled task, not a service,
+/// so it is started and stopped with `schtasks.exe` instead of the service control manager.
+const PIANISSIMO_TASK: &str = "Mio Pianissimo";
+
+/// `sc.exe` has no restart verb, so a restart is a stop followed by a start. Both return as soon as
+/// the service manager has taken the request; they do not wait for the state to be reached.
+pub fn unit_runs(action: crate::command::UnitAction, unit: crate::command::Unit) -> Vec<super::ProgramRun> {
+    use crate::command::UnitAction;
+    let run = |program: PathBuf, arguments: Vec<&'static str>| super::ProgramRun { program, arguments };
+    match unit {
+        crate::command::Unit::Gateway => {
+            let sc = |verb| run(system32("sc.exe"), vec![verb, service_name(unit)]);
+            match action {
+                UnitAction::Start => vec![sc("start")],
+                UnitAction::Stop => vec![sc("stop")],
+                UnitAction::Restart => vec![sc("stop"), sc("start")],
+            }
+        }
+        crate::command::Unit::Transcription => {
+            let schtasks = |verb| run(system32("schtasks.exe"), vec![verb, "/TN", PIANISSIMO_TASK]);
+            match action {
+                UnitAction::Start => vec![schtasks("/Run")],
+                UnitAction::Stop => vec![schtasks("/End")],
+                UnitAction::Restart => vec![schtasks("/End"), schtasks("/Run")],
+            }
+        }
+    }
+}
+
+/// Windows has no timer that runs Pianissimo's updater at night: there is no updater to run.
+pub fn timer_runs(_on: bool) -> Option<Vec<super::ProgramRun>> {
+    None
+}
+
+/// Why a command that only the Linux installers provide cannot run here.
+pub fn unavailable(command: super::Unavailable) -> &'static str {
+    match command {
+        super::Unavailable::UpdateModel => {
+            "Pianissimo har ingen modelluppdatering på Windows: uppdatera med transcription-server/install.ps1."
+        }
+        super::Unavailable::UpdateTimer => {
+            "Nattuppdateringen finns inte på Windows. Modellen uppdateras när du kör transcription-server/install.ps1."
+        }
+    }
+}
+
+/// Where `control/install.ps1 -Tjanst` registers the service. A pipe that is not there is either a
+/// service that was never installed or one that is stopped, and the two have different fixes.
+pub fn helper_missing() -> &'static str {
+    "Mio Kontrolls tjänst är inte installerad eller inte startad. Kör control/install.ps1 -Tjanst i en PowerShell som administratör om den aldrig installerats, annars sc.exe start mio-control-service."
+}
+
+/// What to tell the user when one of the two settings files is missing: Windows installs them with
+/// the PowerShell scripts, from a shell that has to be elevated.
+pub fn not_installed(file: crate::settings::SettingsFile) -> &'static str {
+    match file {
+        crate::settings::SettingsFile::Gateway => {
+            "AI-gatewayen är inte installerad. Kör server/install.ps1 i en PowerShell som administratör först."
+        }
+        crate::settings::SettingsFile::Transcription => {
+            "Pianissimo är inte installerat. Kör transcription-server/install.ps1 i en PowerShell som administratör först."
+        }
+    }
+}
+
 // ---------------------------------------------------------------- administrator rights
 
-pub struct Uac;
+pub struct ControlService;
 
-pub static ELEVATION: Uac = Uac;
+pub static ELEVATION: ControlService = ControlService;
 
-impl crate::platform::Elevation for Uac {
-    /// Windows has no equivalent of the password-free `status` group: every UAC prompt is a modal
-    /// dialog the user has to answer, and the overview asks for the status every five seconds.
-    /// Rather than prompt on a timer, or run the helper without asking, this reports the gap.
-    fn run(&self, _command: &crate::command::Command, _stdin: Option<&[u8]>) -> Result<Vec<u8>, crate::helper_client::HelperError> {
-        Err(crate::helper_client::HelperError::Unsupported)
+impl crate::platform::Elevation for ControlService {
+    /// Runs `command` through the service that already has the rights, over `\\.\pipe\mio-control`;
+    /// the payload travels in the pipe and never in argv. [`crate::pipe`] documents the framing,
+    /// which both ends share, and refuses a caller the service did not expect.
+    fn run(&self, command: &crate::command::Command, stdin: Option<&[u8]>) -> Result<Vec<u8>, crate::helper_client::HelperError> {
+        crate::pipe::call(command, stdin)
     }
 }
 
 // ---------------------------------------------------------------- the socket table
 
-pub struct NoSocketTable;
+pub struct ServiceSid;
 
-pub static PORT_OWNER: NoSocketTable = NoSocketTable;
+pub static PORT_OWNER: ServiceSid = ServiceSid;
 
-impl PortOwner for NoSocketTable {
-    /// The Linux guard reads `/proc/net/tcp` and `/etc/passwd`. The Windows equivalent needs
-    /// `GetExtendedTcpTable` and the owning process's token SID, which is not written yet; a guard
-    /// that cannot verify a port must answer `false`, never `true`, because `true` would send a
-    /// service's token to whatever is listening on that port.
-    fn port_owned_by(&self, _port: u16, _account: &str) -> bool {
-        false
+impl PortOwner for ServiceSid {
+    /// Whether `port` is listened on, and only by the process that runs as `account`.
+    ///
+    /// The Windows counterpart of reading `/proc/net/tcp` and `/etc/passwd`: `GetExtendedTcpTable`
+    /// names the listening process, and that process's token names its account. A port it cannot
+    /// check answers `false`, because a `true` hands a service's token to whatever is listening.
+    fn port_owned_by(&self, port: u16, account: &str) -> bool {
+        let Some(expected) = account_sid(account) else { return false };
+        // A table that could not be read is not an empty one: without both address families there is
+        // no answer, and no answer is "no".
+        let Some(listeners) = listening_pids(port) else { return false };
+        !listeners.is_empty() && listeners.iter().all(|pid| process_sid(*pid).as_deref() == Some(expected.as_slice()))
+    }
+}
+
+/// The SID of `account`. A Mio service runs as the virtual account `NT SERVICE\<name>` on Windows,
+/// so that name is tried first; the plain name covers a computer where the account is a user.
+fn account_sid(account: &str) -> Option<Vec<u8>> {
+    lookup_sid(&format!("NT SERVICE\\{account}")).or_else(|| lookup_sid(account))
+}
+
+/// One account name as a SID in binary form, or `None` when this computer does not know the name.
+fn lookup_sid(name: &str) -> Option<Vec<u8>> {
+    let name = wide(name);
+    let (mut size, mut domain_size, mut kind) = (0u32, 0u32, 0i32);
+    // SAFETY: a null SID buffer with a zero size asks for the length only. The second call below
+    // fills buffers of exactly the sizes this one reported.
+    unsafe {
+        LookupAccountNameW(std::ptr::null(), name.as_ptr(), std::ptr::null_mut(), &mut size, std::ptr::null_mut(), &mut domain_size, &mut kind);
+    }
+    if size == 0 {
+        return None;
+    }
+    let mut sid = vec![0u8; size as usize];
+    let mut domain = vec![0u16; domain_size as usize];
+    // SAFETY: `sid` and `domain` are as large as the sizes the call above wrote.
+    let found = unsafe {
+        LookupAccountNameW(std::ptr::null(), name.as_ptr(), sid.as_mut_ptr().cast(), &mut size, domain.as_mut_ptr(), &mut domain_size, &mut kind)
+    };
+    // A SID is at least 8 bytes: revision, sub-authority count and the identifier authority.
+    (found != 0 && size >= 8).then(|| {
+        sid.truncate(size as usize);
+        sid
+    })
+}
+
+/// The processes listening on `port`, over IPv4 and IPv6, from the kernel's own table. `None` when
+/// either family could not be read, because half a table cannot answer for the port.
+fn listening_pids(port: u16) -> Option<Vec<u32>> {
+    let mut pids = tcp_table(AF_INET as u32, port)?;
+    pids.extend(tcp_table(AF_INET6 as u32, port)?);
+    Some(pids)
+}
+
+/// One address family's listening sockets, asking the table for its size first.
+fn tcp_table(family: u32, port: u16) -> Option<Vec<u32>> {
+    let mut size = 0u32;
+    // SAFETY: a null buffer asks for the size the table needs and writes nothing else.
+    let asked = unsafe { GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0) };
+    if asked != ERROR_INSUFFICIENT_BUFFER || size == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u8; size as usize];
+    // SAFETY: the buffer is as large as the call above said the table needs.
+    let filled = unsafe { GetExtendedTcpTable(buffer.as_mut_ptr().cast(), &mut size, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0) };
+    if filled != 0 {
+        return None;
+    }
+    if family == AF_INET as u32 {
+        Some(
+            rows::<MIB_TCPROW_OWNER_PID>(&buffer)
+                .into_iter()
+                .filter(|row| local_port(row.dwLocalPort) == port)
+                .map(|row| row.dwOwningPid)
+                .collect(),
+        )
+    } else {
+        Some(
+            rows::<MIB_TCP6ROW_OWNER_PID>(&buffer)
+                .into_iter()
+                .filter(|row| local_port(row.dwLocalPort) == port)
+                .map(|row| row.dwOwningPid)
+                .collect(),
+        )
+    }
+}
+
+/// The rows of a `MIB_*TABLE_OWNER_PID`: a count of `u32`, then that many rows. The buffer is not
+/// aligned for the rows, so each one is read out of place rather than borrowed.
+fn rows<T: Copy>(buffer: &[u8]) -> Vec<T> {
+    let Some(count) = buffer.get(..4).and_then(|head| head.try_into().ok()).map(u32::from_ne_bytes) else {
+        return Vec::new();
+    };
+    let size = std::mem::size_of::<T>();
+    let mut found = Vec::with_capacity(count as usize);
+    for index in 0..count as usize {
+        let Some(row) = buffer.get(4 + index * size..4 + (index + 1) * size) else { break };
+        // SAFETY: `row` is exactly one row, read as bytes, with the alignment the read allows.
+        found.push(unsafe { std::ptr::read_unaligned(row.as_ptr().cast::<T>()) });
+    }
+    found
+}
+
+/// The port in a TCP row's `dwLocalPort`, which the kernel stores in network byte order in the low
+/// half of the word.
+fn local_port(field: u32) -> u16 {
+    (field as u16).to_be()
+}
+
+/// The session this process belongs to. Services and scheduled tasks run in session 0, where nobody
+/// is signed in, and that is the session the pipe refuses: a process there is not a person at the
+/// keyboard, so it is not served even when its token carries the user's SID.
+///
+/// Only the pipe's test asks: the guard itself reads the client's session from the pipe handle.
+#[cfg(test)]
+pub(crate) fn current_session() -> Option<u32> {
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+
+    let mut session = 0u32;
+    // SAFETY: writes one `u32` into a local that outlives the call.
+    (unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) } != 0).then_some(session)
+}
+
+/// The user of `pid`'s token, as a SID in binary form. Most processes cannot be asked, and then
+/// there is no answer to compare, which is not the same as "it is the service".
+fn process_sid(pid: u32) -> Option<Vec<u8>> {
+    with_process_sid(pid, sid_bytes)
+}
+
+/// The user of `pid`'s token in its text form (`S-1-5-21-…`), which is the form the service's own
+/// `--anvandare` argument is in, so the two can be compared without copying a SID around.
+pub(crate) fn process_sid_text(pid: u32) -> Option<String> {
+    with_process_sid(pid, |sid, _| sid_text(sid))
+}
+
+/// `text` read by Windows as a SID and written back out by Windows, which is the only form an
+/// access list may be built from: an argument that is not a SID has no answer here, and neither has
+/// one carrying anything besides a SID. `--anvandare "S-1-5-21-…)(A;;FA;;;WD"` is refused, where a
+/// prefix check would have let it add an entry for Everyone.
+pub(crate) fn canonical_sid(text: &str) -> Option<String> {
+    let text = wide(text);
+    let mut sid: PSID = std::ptr::null_mut();
+    // SAFETY: the string outlives the call, and the SID it allocates is freed once below.
+    unsafe {
+        if ConvertStringSidToSidW(text.as_ptr(), &mut sid) == 0 || sid.is_null() {
+            return None;
+        }
+        let canonical = sid_text(sid);
+        LocalFree(sid);
+        canonical
+    }
+}
+
+/// The SID of whoever runs this process, in text form: what `control/install.ps1 -Tjanst` puts on
+/// the service's command line, and what the pipe's access list names. The test of the pipe needs
+/// the same value the installer would write.
+#[cfg(test)]
+pub(crate) fn current_user_sid() -> Option<String> {
+    process_sid_text(std::process::id())
+}
+
+/// Runs `ask` on the SID of `pid`'s token, inside the buffer that owns it. Every handle opened here
+/// is closed before it returns, so `ask` never sees one.
+fn with_process_sid<T>(pid: u32, ask: impl FnOnce(PSID, &[u8]) -> Option<T>) -> Option<T> {
+    // SAFETY: the token and process handles are closed on every path, and `ask` runs while the
+    // buffer the SID points into is still alive.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut token = std::ptr::null_mut();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+        CloseHandle(process);
+        if opened == 0 {
+            return None;
+        }
+        let mut size = 0u32;
+        // A null buffer asks for the size of the token's user answer.
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut size);
+        let mut buffer = vec![0u8; size as usize];
+        let asked = GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), size, &mut size);
+        CloseHandle(token);
+        if asked == 0 || size == 0 {
+            return None;
+        }
+        let user: TOKEN_USER = std::ptr::read_unaligned(buffer.as_ptr().cast::<TOKEN_USER>());
+        ask(user.User.Sid, &buffer)
+    }
+}
+
+/// A copy of the SID at `sid`, which points into `buffer`, or `None` when it does not.
+fn sid_bytes(sid: PSID, buffer: &[u8]) -> Option<Vec<u8>> {
+    if sid.is_null() {
+        return None;
+    }
+    // SAFETY: the SID points into `buffer`, which outlives this call.
+    let length = unsafe { GetLengthSid(sid) } as usize;
+    let start = (sid as usize).checked_sub(buffer.as_ptr() as usize)?;
+    buffer.get(start..start.checked_add(length)?).map(<[u8]>::to_vec)
+}
+
+/// A SID in the text form Windows' own tools print: `S-1-5-21-…`.
+fn sid_text(sid: PSID) -> Option<String> {
+    if sid.is_null() {
+        return None;
+    }
+    let mut text = std::ptr::null_mut();
+    // SAFETY: the SID is valid, and the string the call allocates is freed once below.
+    unsafe {
+        if ConvertSidToStringSidW(sid, &mut text) == 0 || text.is_null() {
+            return None;
+        }
+        let owned = std::ffi::OsString::from_wide(std::slice::from_raw_parts(text, length_of(text)));
+        LocalFree(text.cast());
+        owned.into_string().ok()
+    }
+}
+
+/// How many UTF-16 units a NUL-terminated string has, not counting the terminator.
+///
+/// # Safety
+///
+/// `text` must point at a NUL-terminated UTF-16 string.
+unsafe fn length_of(text: *const u16) -> usize {
+    let mut length = 0;
+    // SAFETY: the caller guarantees the terminator, which is what ends the loop.
+    unsafe {
+        while *text.add(length) != 0 {
+            length += 1;
+        }
+    }
+    length
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The guard against a real listener and a real token: this computer's own user listens on a
+    /// port this test just bound.
+    #[test]
+    fn a_real_listener_is_owned_by_whoever_bound_it() {
+        let Ok(name) = std::env::var("USERNAME") else { return };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(PORT_OWNER.port_owned_by(port, &name), "{name} listens on {port}");
+        assert!(!PORT_OWNER.port_owned_by(port, "no-such-account-for-mio"));
+        // A name nobody has never owns anything, and neither does a wrong case of a real one.
+        assert!(!PORT_OWNER.port_owned_by(port, &format!("{name}x")));
+    }
+
+    /// Both address families are read, and `dwLocalPort` is network-ordered in an IPv6 row as in an
+    /// IPv4 one. A listener on `::1` alone is the case that shows a wrong byte order there: no IPv4
+    /// row could hide the mistake, so the port would read as free while something held it.
+    #[test]
+    fn a_listener_on_ipv6_only_is_owned_too() {
+        let Ok(name) = std::env::var("USERNAME") else { return };
+        // Not a soft skip like the two tests above: a host that cannot bind `::1` cannot answer the
+        // question this test asks, and a quiet pass there would leave the byte order unproven.
+        let listener = std::net::TcpListener::bind("[::1]:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(PORT_OWNER.port_owned_by(port, &name), "{name} listens on [::1]:{port}");
+    }
+
+    #[test]
+    fn a_port_nobody_listens_on_is_never_owned() {
+        // Bound and released, so the port is as free as a test can make it.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").map(|listener| listener.local_addr().unwrap().port()).unwrap();
+        let name = std::env::var("USERNAME").unwrap_or_default();
+        assert!(!PORT_OWNER.port_owned_by(port, &name));
+    }
+
+    #[test]
+    fn an_account_this_computer_does_not_know_never_owns_a_port() {
+        assert!(lookup_sid("SYSTEM").is_some());
+        assert_eq!(lookup_sid("no-such-account-for-mio"), None);
+        assert_eq!(account_sid("no-such-account-for-mio"), None);
+        // `NT SERVICE\<name>` is what the service control manager makes, and a name without the
+        // service does not resolve; the plain name is then tried instead of answering at random.
+        assert_eq!(lookup_sid("NT SERVICE\\no-such-account-for-mio"), None);
     }
 }

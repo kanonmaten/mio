@@ -29,6 +29,8 @@ Kör en av de två raderna, inte båda: den första registrerar start vid inlogg
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\control\install.ps1
 powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -UtanAutostart
+# En gång, i en PowerShell som administratör: tjänsten som kör det som kräver rättigheter.
+powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -Tjanst
 ```
 
 Skriptet bygger panelen i release, kopierar `mio-control.exe` till `%LOCALAPPDATA%\Mio Kontroll`, lägger en post i Startmenyn och skriver start vid inloggning om du inte valt bort den. Det kräver inga administratörsrättigheter. Starta panelen från Startmenyn, eller med hela sökvägen:
@@ -39,9 +41,11 @@ Skriptet bygger panelen i release, kopierar `mio-control.exe` till `%LOCALAPPDAT
 
 Det som fungerar: ikonen i meddelandefältet med samma meny och samma prick, att hålla datorn vaken (`SetThreadExecutionState`), start vid inloggning (värdet `Mio Kontroll` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), systemuppdateringar (`winget upgrade`), tjänsternas läge ur Windows tjänstehanterare och loggar ur tjänsternas egna loggfiler i `%ProgramData%\Mio\logs`.
 
-**Det som inte fungerar än:** allt som går genom rothjälparen, alltså att spara inställningar, byta leverantörsnyckel, byta token, styra tjänsterna och visa parningskoden. Panelen säger det rakt ut när du försöker. Skälet står under [Lösenord och rättigheter](#lösenord-och-rättigheter): Windows har ingen motsvarighet till polkit-regeln som svarar utan lösenord var femte sekund. Av samma skäl vägrar portvakten som hindrar ett annat program från att fånga en tjänstetoken. Tills den frågan är avgjord går fjärrkontrollen av datorn bara på Linux.
+**Administratörsrättigheter:** allt som behöver dem går genom tjänsten `mio-control-service`, som kör som SYSTEM och som panelen når över `\.\pipe\mio-control` — ingen UAC-ruta, och panelen startar som vanligt utan rättigheter. Registrera den en gång med `-Tjanst` (raden ovan), och kör om den raden när tjänsten ändrats. Röret är öppet för din SID och SYSTEM, ingen annan, och bara i en inloggad session; utan `--anvandare <SID>` på tjänstens kommandorad startar den inte alls.
 
-Gatewayen och Pianissimo har egna Windows-installationer sedan [#72](https://github.com/kanonmaten/mio/pull/72) (`server/install.ps1`) och [#73](https://github.com/kanonmaten/mio/pull/73) (`transcription-server/install.ps1`), men panelens rader under Uppdateringar och steg i Kom igång för dem finns fortfarande inte: de är byggda kring `install.sh` och systemd, och de körs genom rothjälparen som inte finns på Windows än. Fliken Verifiering startar samma `mio-verify verify` som på Linux. Verifierarens egen kod bygger och testas på Windows sedan #72, men hela grinden är skriven för Linux-datorn (Swift, `uv` och systemd) och går inte igenom här än, så lita inte på den fliken på Windows.
+**Kvar på Windows:** Pianissimos hälsa går inte att hämta, eftersom portvakten inte hittar något tjänstekonto att jämföra med och vägrar (se [Lösenord och rättigheter](#lösenord-och-rättigheter)), och modelluppdateringen och nattuppdateringen finns bara som bash-skript, så panelen säger det i stället för att göra något. Tjänsten själv är inte provad på en dator: att skapa en tjänst kräver administratörsrättigheter. Röret, åtkomstlistan, sessionskontrollen och att en klient som inte är du nekas är provade i `cargo test` utan förhöjning.
+
+Gatewayen och Pianissimo har egna Windows-installationer sedan [#72](https://github.com/kanonmaten/mio/pull/72) (`server/install.ps1`) och [#73](https://github.com/kanonmaten/mio/pull/73) (`transcription-server/install.ps1`), men panelens rader under Uppdateringar och steg i Kom igång för dem finns fortfarande inte: de är byggda kring `install.sh` och systemd, och stegen finns bara som bash-skript. Fliken Verifiering startar samma `mio-verify verify` som på Linux. Verifierarens egen kod bygger och testas på Windows sedan #72, men hela grinden är skriven för Linux-datorn (Swift, `uv` och systemd) och går inte igenom här än, så lita inte på den fliken på Windows.
 
 Inget av det här är provat i en riktig skrivbordssession på Windows: panelen, ikonen och alla Windows-implementationerna är bara byggda, testade och Clippy-granskade. Listan att gå igenom står under [Prov på datorn i Windows](#prov-på-datorn-i-windows) nedan.
 
@@ -69,9 +73,9 @@ Ikonens meny har Öppna, omstart av gatewayen och Pianissimo, Pausa AI på dator
 
 ## Lösenord och rättigheter
 
-Det här avsnittet gäller Linux. På Windows finns ingen förhöjd hjälpare än, se [Windows](#windows).
+På Windows finns ingen `pkexec` och inget lösenord att fråga efter: tjänsten `mio-control-service` kör som SYSTEM, och panelen skickar samma kommandon till den över `\.\pipe\mio-control`. Röret skapas med en åtkomstlista som bara namnger din SID och SYSTEM, och en klient som inte är du, eller som kör i session 0, får inget svar. Utan `--anvandare <SID>` startar tjänsten inte alls, så det finns ingen lista att råka göra vid. Portvakten som hindrar ett annat program från att fånga en tjänstetoken läser `GetExtendedTcpTable` och den lyssnande processens SID, och svarar nej när den inte kan kontrollera porten — det är därför Pianissimos hälsa inte kan hämtas där än.
 
-Panelen kör som du. Det som skriver i `/etc`, styr tjänsterna eller läser hemligheter går genom rothjälparen via `pkexec`, med en fast lista av kommandon och inga sökvägar från panelen. KDE frågar efter lösenordet en gång och minns det några minuter. Parningskoden kräver alltid lösenord. Statusen som översikten läser var femte sekund kräver inget lösenord; hjälparen svarar då bara på `gateway` eller `pianissimo` och skickar tjänstens token bara till en port som tjänstens eget konto lyssnar på.
+På Linux kör panelen som du. Det som skriver i `/etc`, styr tjänsterna eller läser hemligheter går genom rothjälparen via `pkexec`, med en fast lista av kommandon och inga sökvägar från panelen. KDE frågar efter lösenordet en gång och minns det några minuter. Parningskoden kräver alltid lösenord. Statusen som översikten läser var femte sekund kräver inget lösenord; hjälparen svarar då bara på `gateway` eller `pianissimo` och skickar tjänstens token bara till en port som tjänstens eget konto lyssnar på.
 
 Nycklar och token visas aldrig i klartext, skrivs aldrig i en kommandorad eller logg och sparas inte av panelen.
 
@@ -93,7 +97,7 @@ Gatewayen, Pianissimo och deras inställningar påverkas inte.
 | Mapp | Innehåll |
 |---|---|
 | `core/` | Allt utan grafik: env-filer, inställningarnas gränser, status, uppdateringar, journalen, guiden och hjälparens kommandolista |
-| `helper/` | `mio-control-helper`, som körs som root via `pkexec` |
+| `helper/` | `mio-control-helper`, som körs som root via `pkexec`, och binären `mio-control-service`, som kör som SYSTEM på Windows |
 | `app/` | `mio-control`: fönstret, sidorna och ikonen i systemfältet |
 | `polkit/`, `desktop/` | Polkit-regler, programmenyn, inloggningen och ikonen |
 | `install.sh`, `install.ps1` | Installation på Linux respektive Windows |
@@ -116,6 +120,8 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 
 Gränssnittstesterna kör de riktiga sidorna i ett fönster utan skärm med låtsade hjälpare, och ligger som moduler i ett enda testprogram (`app/tests/app/`), eftersom varje testprogram länkar hela GPUI. Grinden i `tools/` kör stegen `control-lint` och `control-tests`.
 
+Röret går att prova utan att installera något: `cargo build -p mio-control-helper` och sedan `target\debug\mio-control-service.exe --anvandare <din SID> --utan-tjanst` kör tjänsten i konsolen med samma rör, åtkomstlista och sessionskontroll. Panelen vägrar prata med den, eftersom den inte kör som SYSTEM — det är vad kontrollen ska göra. Röret har ett enda namn och den som tar det först behåller det, så kör det i stället för tjänsten, inte samtidigt med den: `sc.exe stop mio-control-service` först.
+
 ## Prov på datorn i Windows
 
 Kör det här på Windows 11 och för in resultatet i [status](../docs/STATUS.md). Inget av det är provat:
@@ -126,9 +132,9 @@ Kör det här på Windows 11 och för in resultatet i [status](../docs/STATUS.md
 4. "Håll datorn vaken" hindrar datorn från att somna, och släpper när panelen avslutas.
 5. Uppdateringar visar rader från `winget upgrade` och "Uppdatera allt" kör dem i PowerShell, stannar vid ett fel och står kvar tills du trycker Enter.
 6. Loggar visar tjänsternas egna loggfiler i `%ProgramData%\Mio\logs`, och säger att ingen skriver dem än.
-7. Allt som går genom rothjälparen — spara inställningar, byta leverantörsnyckel, byta token, styra tjänsterna, visa parningskoden — svarar med den svenska förklaringen i stället för att hänga eller krascha. Frågan om hur panelen ska få administratörsrättigheter är [MIO-88](https://linear.app/kanonmaten/issue/MIO-88).
+7. Tjänsten: `powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -Tjanst` i en förhöjd PowerShell säger att `mio-control-service` kör, och `sc.exe query mio-control-service` visar Running. Panelen kan då spara en inställning, starta om gatewayen och visa parningskoden utan att fråga om lov, och inget svarar att kommandot inte stöds längre. `sc.exe stop mio-control-service` stannar den, och då säger panelen att tjänsten inte är installerad i stället för att hänga.
 8. Fliken Verifiering startar `mio-verify verify`; den går inte igenom på Windows än, och säger det i stället för att visa grönt.
-9. AI-sidan läser gatewayens modellista och visar leverantörsraderna, men Prova kan inte köras förrän 7 är löst.
+9. AI-sidan kan inte läsa gatewayens modellista på Windows än: `platform::gateway_program()` saknar en Windows-sökväg, så sidan säger att gatewayen inte finns och leverantörsnyckeln och Prova går inte att nå ([MIO-97](https://linear.app/kanonmaten/issue/MIO-97)). När den luckan är stängd ska sidan visa leverantörsraderna och Prova ska gå att köra med tjänsten från 7 installerad och en nyckel i `gateway.env`.
 
 ## Prov på datorn
 

@@ -1,6 +1,6 @@
 [package]
 name = "mio-control-helper"
-description = "Mio Kontroll's root helper, run through pkexec with a fixed command list"
+description = "Mio Kontroll's privileged side: the helper pkexec starts on Linux, and the service on Windows"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,11 +11,18 @@ license.workspace = true
 name = "mio-control-helper"
 path = "src/main.rs"
 
-# The helper is a Linux program: it is started through pkexec, and Windows has no equivalent yet
-# (see `Elevation` in mio-control-core's platform module).
+# The Windows service the panel reaches over `\\.\pipe\mio-control` (MIO-88). Linux has no
+# equivalent: there, pkexec starts a fresh helper process per command.
+[[bin]]
+name = "mio-control-service"
+path = "src/service.rs"
+
 [target."cfg(unix)".dependencies]
 mio-control-core.workspace = true
-serde_json = "1.0.154"
 
-[dev-dependencies]
-tempfile = "3.27.0"
+[target."cfg(windows)".dependencies]
+mio-control-core.workspace = true
+# The service control manager layer, the same crate `server/` uses (MIO-82): it does
+# `StartServiceCtrlDispatcher` and the stop handler without hand-written FFI, which
+# `docs/DECISIONS.md` rejected.
+windows-service = "0.8.1"

@@ -1,33 +1,37 @@
-#![cfg(unix)]
-
-//! What `mio-control-helper` does for each command. It runs as root through pkexec, so:
+//! What the privileged side does for each command, shared by both entry points: Linux's
+//! `mio-control-helper`, which `pkexec` starts as root, and Windows's `mio-control-service`, which
+//! the service control manager starts as SYSTEM and the panel reaches over `\\.\pipe\mio-control`.
+//! Both call [`execute`], so a command means the same thing on either platform.
 //!
-//! - commands come only from [`Command::parse`]: no paths, program names or shell words from the panel;
+//! The rules are the helper's, and they hold whichever program calls this:
+//!
+//! - commands come only from [`Command::parse`]: no paths, program names or shell words from the
+//!   panel;
 //! - secrets arrive on stdin and are never printed, logged or put in argv or the environment;
 //! - files are written atomically with a `.bak` copy, keeping their owner and mode;
 //! - the gateway checks its own file (`mio-gateway kontrollera-konfiguration`) before it is written.
 //!
-//! Programs and HTTP go through [`System`] so the tests can run against a temporary root.
+//! Programs and HTTP go through [`System`] so the tests can run against a temporary root and fake
+//! programs. What differs between the platforms is behind [`crate::platform`]: where the programs
+//! are, which folder the settings files sit below, and what starts and stops a unit.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mio_control_core::ai_settings::key_fingerprint;
-use mio_control_core::atomic::write_atomic;
-use mio_control_core::command::{Command, PROVIDER_IDS, UPDATE_TIMER};
-use mio_control_core::env_file::{EnvFile, is_valid_value};
-use mio_control_core::http::{HttpError, Response};
-use mio_control_core::settings::{
+use crate::ai_settings::key_fingerprint;
+use crate::atomic::write_atomic;
+use crate::command::{Command, PROVIDER_IDS};
+use crate::env_file::{EnvFile, is_valid_value};
+use crate::http::{HttpError, Response};
+use crate::platform::{self, ProgramRun, Programs, Unavailable};
+use crate::settings::{
     PROVIDER_SECRET_KEYS, SettingsFile, VOCABULARY_PATH, check_transcription_value, is_secret_key, vocabulary_is_writable,
 };
-use mio_control_core::token::fresh_token;
+use crate::token::fresh_token;
 use serde_json::{Map, Value, json};
 
-/// The programs below are the Linux paths `control/install.sh` installs them at; they live in the
-/// platform boundary so the panel and the helper cannot disagree about where a program is.
-pub use mio_control_core::platform::unix::{GATEWAY, SYSTEMCTL, TAILSCALE, UPDATE_MODEL};
-
-/// Largest stdin the helper reads: settings, a key or the vocabulary.
+/// Largest stdin one command reads: settings, a key, the vocabulary, or a whole request on the
+/// Windows pipe.
 pub const MAX_INPUT: usize = 256 * 1024;
 
 pub struct Output {
@@ -38,7 +42,7 @@ pub struct Output {
 
 /// Runs one of the fixed programs above. Arguments are separate words, never a shell line.
 pub trait Runner {
-    fn run(&self, program: &str, arguments: &[&str], stdin: Option<&[u8]>) -> std::io::Result<Output>;
+    fn run(&self, program: &Path, arguments: &[&str], stdin: Option<&[u8]>) -> std::io::Result<Output>;
 }
 
 /// Loopback HTTP GET: `(port, path, bearer, account)`. The bearer token goes only to a port that
@@ -46,8 +50,10 @@ pub trait Runner {
 pub type HttpGet<'a> = &'a dyn Fn(u16, &str, Option<&str>, &str) -> Result<Response, HttpError>;
 
 pub struct System<'a> {
-    /// `/` in production; a temporary directory in tests.
+    /// `/` on Linux and `%ProgramData%` on Windows in production; a temporary directory in tests.
     pub root: PathBuf,
+    /// The programs this computer runs, by absolute path.
+    pub programs: Programs,
     pub runner: &'a dyn Runner,
     pub http: HttpGet<'a>,
 }
@@ -56,14 +62,15 @@ pub struct System<'a> {
 pub struct SystemRunner;
 
 impl Runner for SystemRunner {
-    fn run(&self, program: &str, arguments: &[&str], stdin: Option<&[u8]>) -> std::io::Result<Output> {
+    fn run(&self, program: &Path, arguments: &[&str], stdin: Option<&[u8]>) -> std::io::Result<Output> {
         use std::io::Write as _;
         use std::process::Stdio;
-        let mut child = std::process::Command::new(program)
-            .args(arguments)
-            .env_clear()
-            .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/bin")
-            .env("LANG", "C.UTF-8")
+        let mut command = std::process::Command::new(program);
+        command.args(arguments).env_clear();
+        for (name, value) in environment() {
+            command.env(name, value);
+        }
+        let mut child = command
             .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -76,13 +83,32 @@ impl Runner for SystemRunner {
     }
 }
 
+/// The environment a privileged program gets: nothing from whoever called the helper, only what a
+/// program needs to start. On Windows that is `SystemRoot`, which the loader and `sc.exe` read.
+fn environment() -> Vec<(&'static str, String)> {
+    #[cfg(unix)]
+    {
+        vec![("PATH", "/usr/local/sbin:/usr/local/bin:/usr/bin".to_owned()), ("LANG", "C.UTF-8".to_owned())]
+    }
+    #[cfg(windows)]
+    {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
+        vec![
+            ("SystemRoot", root.clone()),
+            ("windir", root.clone()),
+            ("PATH", format!("{root}\\System32;{root}")),
+        ]
+    }
+}
+
+/// The production HTTP answer. The status group needs no password on Linux, so without the port
+/// check a program running as the user could listen on a stopped service's port and receive its
+/// token.
 pub fn real_http(port: u16, path: &str, bearer: Option<&str>, account: &str) -> Result<Response, HttpError> {
-    // The status group needs no password: without this check, a program running as the user
-    // could listen on a stopped service's port and receive its token.
-    if bearer.is_some() && !mio_control_core::platform::port_owner().port_owned_by(port, account) {
+    if bearer.is_some() && !platform::port_owner().port_owned_by(port, account) {
         return Err(HttpError::Untrusted);
     }
-    mio_control_core::http::get(port, path, bearer, Duration::from_secs(5))
+    crate::http::get(port, path, bearer, Duration::from_secs(5))
 }
 
 type Answer = Result<Vec<u8>, String>;
@@ -95,7 +121,7 @@ impl System<'_> {
     fn read_env(&self, file: SettingsFile) -> Result<EnvFile, String> {
         match std::fs::read(self.path(file.path())) {
             Ok(bytes) => Ok(EnvFile::parse(&bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(not_installed(file).to_owned()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(platform::not_installed(file).to_owned()),
             Err(_) => Err("Kunde inte läsa inställningarna.".to_owned()),
         }
     }
@@ -104,7 +130,7 @@ impl System<'_> {
         write_atomic(&self.path(file.path()), &env.to_bytes(), 0o600).map_err(|_| "Kunde inte spara inställningarna.".to_owned())
     }
 
-    fn run(&self, program: &str, arguments: &[&str], stdin: Option<&[u8]>) -> Result<Output, String> {
+    fn run(&self, program: &Path, arguments: &[&str], stdin: Option<&[u8]>) -> Result<Output, String> {
         self.runner.run(program, arguments, stdin).map_err(|_| format!("Kunde inte köra {}.", short_name(program)))
     }
 
@@ -112,10 +138,12 @@ impl System<'_> {
     /// every task to have a reviewed model and its provider's key (the panel's lock against
     /// saving an unreviewed pair).
     fn check_gateway(&self, contents: &[u8], strict: bool) -> Result<Value, String> {
-        if !self.path(GATEWAY.trim_start_matches('/')).exists() && self.root == Path::new("/") {
-            return Err("AI-gatewayen är inte installerad. Kör server/install.sh först.".to_owned());
+        // Only the real system can be asked whether the gateway is installed: a test runs against
+        // a temporary root and fake programs, which are never on disk.
+        if !self.programs.gateway.exists() && platform::system_root().is_some_and(|root| root == self.root) {
+            return Err(platform::not_installed(SettingsFile::Gateway).to_owned());
         }
-        let output = self.run(GATEWAY, &["kontrollera-konfiguration"], Some(contents))?;
+        let output = self.run(&self.programs.gateway, &["kontrollera-konfiguration"], Some(contents))?;
         let answer: Option<Value> = serde_json::from_slice(&output.stdout).ok();
         if output.success {
             return answer.ok_or_else(|| "Gatewayen gav ett oväntat svar.".to_owned());
@@ -129,22 +157,16 @@ impl System<'_> {
     }
 }
 
-fn short_name(program: &str) -> &str {
-    program.rsplit('/').next().unwrap_or(program)
-}
-
-fn not_installed(file: SettingsFile) -> &'static str {
-    match file {
-        SettingsFile::Gateway => "AI-gatewayen är inte installerad. Kör server/install.sh först.",
-        SettingsFile::Transcription => "Pianissimo är inte installerat. Kör transcription-server/install.sh först.",
-    }
+fn short_name(program: &Path) -> String {
+    program.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| program.display().to_string())
 }
 
 fn gateway_message(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     // A gateway installed before 2026-11-17 lacks the check; it must be reinstalled first.
     if text.contains("Okänt kommando") {
-        return "Gatewayen på datorn är för gammal för panelen. Kör server/install.sh och försök igen. Inget sparades.".to_owned();
+        return "Gatewayen på datorn är för gammal för panelen. Kör installeraren för server/ och försök igen. Inget sparades."
+            .to_owned();
     }
     let line = text.lines().find(|line| !line.trim().is_empty()).unwrap_or("Gatewayen godkände inte inställningarna.");
     let line = line.strip_prefix("FEL: ").unwrap_or(line);
@@ -167,13 +189,13 @@ fn provider_key(input: &[u8]) -> Result<String, String> {
     if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err("Nyckeln ser inte ut som en API-nyckel (en rad utan mellanslag).".to_owned());
     }
-    if key.len() > mio_control_core::env_file::MAX_VALUE_BYTES {
+    if key.len() > crate::env_file::MAX_VALUE_BYTES {
         return Err("Nyckeln är för lång för att sparas i gatewayens fil.".to_owned());
     }
     Ok(key.to_owned())
 }
 
-/// Runs `command`. `Ok` is what the helper prints on stdout.
+/// Runs `command`. `Ok` is what the privileged side prints or writes back on success.
 pub fn execute(system: &System, command: &Command, stdin: &[u8]) -> Answer {
     match command {
         Command::ReadSettings(file) => read_settings(system, *file),
@@ -210,32 +232,52 @@ pub fn execute(system: &System, command: &Command, stdin: &[u8]) -> Answer {
             let text = vocabulary_is_writable(stdin)?;
             let path = system.path(VOCABULARY_PATH);
             if !path.exists() {
-                return Err(not_installed(SettingsFile::Transcription).to_owned());
+                return Err(platform::not_installed(SettingsFile::Transcription).to_owned());
             }
             write_atomic(&path, text.as_bytes(), 0o640).map_err(|_| "Kunde inte spara ordlistan.".to_owned())?;
             Ok(json_bytes(&json!({ "saved": "ordlista" })))
         }
-        Command::Unit(action, unit) => run_checked(system, SYSTEMCTL, &[action.verb(), unit.name()]),
-        Command::UpdateTimer(on) => {
-            let verb = if *on { "enable" } else { "disable" };
-            run_checked(system, SYSTEMCTL, &[verb, "--now", UPDATE_TIMER])
-        }
-        Command::UpdateModel => run_checked(system, UPDATE_MODEL, &[]),
+        Command::Unit(action, unit) => runs_checked(system, &platform::unit_runs(*action, *unit)),
+        Command::UpdateTimer(on) => match platform::timer_runs(*on) {
+            Some(runs) => runs_checked(system, &runs),
+            None => Err(platform::unavailable(Unavailable::UpdateTimer).to_owned()),
+        },
+        Command::UpdateModel => match &system.programs.update_model {
+            Some(program) => run_checked(system, program, &[]),
+            None => Err(platform::unavailable(Unavailable::UpdateModel).to_owned()),
+        },
         Command::SetupServe => setup_serve(system),
         Command::TrialModel { provider, model } => trial_model(system, provider, model),
         Command::PairingData => pairing_data(system),
     }
 }
 
-fn run_checked(system: &System, program: &str, arguments: &[&str]) -> Answer {
+/// Runs one of the fixed programs and returns what it printed, or what it said when it failed.
+fn run_checked(system: &System, program: &Path, arguments: &[&str]) -> Answer {
     let output = system.run(program, arguments, None)?;
     let mut text = output.stdout;
     text.extend_from_slice(&output.stderr);
     if output.success {
         Ok(text)
     } else {
-        Err(format!("{} misslyckades:\n{}", short_name(program), String::from_utf8_lossy(&text).trim()))
+        Err(format!("{} misslyckades: {}", short_name(program), String::from_utf8_lossy(&text).trim()))
     }
+}
+
+/// Runs each of `runs` in order and stops at the first that fails. Linux answers a unit action with
+/// one call; Windows needs a stop and a start for a restart, and a scheduled task for Pianissimo.
+fn runs_checked(system: &System, runs: &[ProgramRun]) -> Answer {
+    let mut text = Vec::new();
+    for run in runs {
+        let arguments: Vec<&str> = run.arguments.clone();
+        let output = system.run(&run.program, &arguments, None)?;
+        text.extend_from_slice(&output.stdout);
+        text.extend_from_slice(&output.stderr);
+        if !output.success {
+            return Err(format!("{} misslyckades:\n{}", short_name(&run.program), String::from_utf8_lossy(&text).trim()));
+        }
+    }
+    Ok(text)
 }
 
 fn read_settings(system: &System, file: SettingsFile) -> Answer {
@@ -248,8 +290,8 @@ fn read_settings(system: &System, file: SettingsFile) -> Answer {
     for key in env.keys() {
         let value = env.get(&key).unwrap_or_default();
         if is_secret_key(&key) {
-            // Only the fingerprint: the value never leaves the helper, and the panel needs the
-            // fingerprint to tell which key an approval was made with (MIO-78).
+            // Only the fingerprint: the value never leaves the privileged side, and the panel needs
+            // the fingerprint to tell which key an approval was made with (MIO-78).
             secrets.insert(key, Value::String(if value.is_empty() { String::new() } else { key_fingerprint(&value) }));
         } else {
             values.insert(key, Value::String(value));
@@ -329,9 +371,9 @@ fn write_settings(system: &System, file: SettingsFile, stdin: &[u8]) -> Answer {
     Ok(json_bytes(&json!({ "changed": changed, "check": check })))
 }
 
-/// The installers' `tailscale serve` setup: Pianissimo on 443, the gateway on 8443. Like
-/// `transcription-server/install.sh`, it does not replace a 443 mapping that serves something
-/// else, and it never turns on funnel.
+/// `tailscale serve` setup: Pianissimo on 443, the gateway on 8443, as the installers do it. Like
+/// `transcription-server/install.sh`, it does not replace a 443 mapping that serves something else,
+/// and it never turns on funnel.
 fn setup_serve(system: &System) -> Answer {
     let gateway_port = system
         .read_env(SettingsFile::Gateway)
@@ -339,18 +381,19 @@ fn setup_serve(system: &System) -> Answer {
         .and_then(|env| env.get("PORT"))
         .and_then(|port| port.parse::<u16>().ok())
         .unwrap_or(8_787);
-    let status = system.run(TAILSCALE, &["serve", "status"], None)?;
+    let tailscale = &system.programs.tailscale;
+    let status = system.run(tailscale, &["serve", "status"], None)?;
     let current = String::from_utf8_lossy(&status.stdout).into_owned();
     let mut output = Vec::new();
     if system.path(SettingsFile::Transcription.path()).exists() {
         if serve_target(&current, 443).is_some_and(|target| target != "http://127.0.0.1:8765") {
             return Err("Tailscale serve används redan för något annat på port 443. Inget ändrades.".to_owned());
         }
-        output.extend(run_checked(system, TAILSCALE, &["serve", "--bg", "http://127.0.0.1:8765"])?);
+        output.extend(run_checked(system, tailscale, &["serve", "--bg", "http://127.0.0.1:8765"])?);
     }
     if system.path(SettingsFile::Gateway.path()).exists() {
         let target = format!("http://127.0.0.1:{gateway_port}");
-        output.extend(run_checked(system, TAILSCALE, &["serve", "--bg", "--https=8443", &target])?);
+        output.extend(run_checked(system, tailscale, &["serve", "--bg", "--https=8443", &target])?);
     }
     Ok(output)
 }
@@ -360,13 +403,13 @@ fn setup_serve(system: &System) -> Answer {
 /// setting is written (user's choice 2026-11-17: a passed test is the approval).
 fn trial_model(system: &System, provider: &str, model: &str) -> Answer {
     let path = system.path(SettingsFile::Gateway.path());
-    let contents = std::fs::read(&path).map_err(|_| not_installed(SettingsFile::Gateway).to_owned())?;
-    let output = system.run(GATEWAY, &["prova", provider, model], Some(&contents))?;
+    let contents = std::fs::read(&path).map_err(|_| platform::not_installed(SettingsFile::Gateway).to_owned())?;
+    let output = system.run(&system.programs.gateway, &["prova", provider, model], Some(&contents))?;
     if !output.stdout.starts_with(b"{") {
         return Err(gateway_message(&output.stderr));
     }
     if output.success {
-        let catalog = system.run(GATEWAY, &["granskade-modeller"], None)?;
+        let catalog = system.run(&system.programs.gateway, &["granskade-modeller"], None)?;
         let catalog: Value = serde_json::from_slice(&catalog.stdout).unwrap_or(Value::Null);
         let candidate = catalog.get("candidates").and_then(Value::as_array).is_some_and(|candidates| {
             candidates.iter().any(|entry| entry["provider"] == provider && entry["model"] == model)
@@ -375,7 +418,7 @@ fn trial_model(system: &System, provider: &str, model: &str) -> Answer {
             // `prova` takes time, and the file may change while it runs: a key replaced in Mio
             // Kontroll during the trial must not be overwritten by the snapshot the trial started
             // from. The approval is therefore merged into what the file holds now (MIO-75).
-            let current = std::fs::read(&path).map_err(|_| not_installed(SettingsFile::Gateway).to_owned())?;
+            let current = std::fs::read(&path).map_err(|_| platform::not_installed(SettingsFile::Gateway).to_owned())?;
             let mut env = EnvFile::parse(&current);
             // The approval is bound to the key it was tested with (MIO-78), so replacing the key
             // takes the approval with it. That is the key in the file the trial read, not the one
@@ -433,26 +476,26 @@ pub fn serve_target(status: &str, port: u16) -> Option<String> {
 
 fn pairing_data(system: &System) -> Answer {
     let gateway = std::fs::read(system.path(SettingsFile::Gateway.path()))
-        .map_err(|_| not_installed(SettingsFile::Gateway).to_owned())?;
+        .map_err(|_| platform::not_installed(SettingsFile::Gateway).to_owned())?;
     let mut files = gateway;
     if let Ok(transcription) = std::fs::read(system.path(SettingsFile::Transcription.path())) {
         files.push(b'\n');
         files.extend(transcription);
     }
-    let status = system.run(TAILSCALE, &["status", "--json"], None)?;
+    let status = system.run(&system.programs.tailscale, &["status", "--json"], None)?;
     if !status.success {
         return Err("Tailscale är inte inloggat.".to_owned());
     }
-    let host = system.run(GATEWAY, &["tailscale-host"], Some(&status.stdout))?;
+    let host = system.run(&system.programs.gateway, &["tailscale-host"], Some(&status.stdout))?;
     let host = String::from_utf8_lossy(&host.stdout).trim().to_owned();
     let valid_host = host.split('.').count() >= 2
         && host.split('.').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'));
     if !valid_host {
         return Err("Hittar inte datorns Tailscale-namn. Är MagicDNS och HTTPS på i Tailscale?".to_owned());
     }
-    let payload = system.run(GATEWAY, &["pairing-payload", &host], Some(&files))?;
+    let payload = system.run(&system.programs.gateway, &["pairing-payload", &host], Some(&files))?;
     if !payload.success {
-        return Err("Hittar ingen gatewaytoken. Kör server/install.sh först.".to_owned());
+        return Err("Hittar ingen gatewaytoken. Kör installeraren för server/ först.".to_owned());
     }
     Ok(payload.stdout)
 }

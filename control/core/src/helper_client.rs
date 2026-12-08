@@ -1,5 +1,6 @@
-//! How the panel calls the root helper: `pkexec <helper> <group> …` on Linux, with the payload on
-//! stdin. On Windows there is no equivalent yet — see [`crate::platform::Elevation`].
+//! How the panel calls the privileged side: `pkexec <helper> <group> …` on Linux, and the service
+//! over `\.\pipe\mio-control` on Windows, with the payload on stdin either way. What runs behind
+//! it is [`crate::platform::Elevation`].
 
 use crate::command::Command;
 use crate::platform;
@@ -8,11 +9,8 @@ use crate::platform;
 pub enum HelperError {
     /// The helper or the program that elevates is not installed.
     Missing,
-    /// The password dialog was closed or the user is not allowed.
+    /// The password dialog was closed.
     NotAuthorized,
-    /// This platform has no way to run the helper yet. Loud on purpose: the panel must not look
-    /// like it saved something when it did not.
-    Unsupported,
     /// The helper refused or the command failed; the message is the helper's, in Swedish.
     Failed(String),
 }
@@ -20,13 +18,8 @@ pub enum HelperError {
 impl std::fmt::Display for HelperError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            HelperError::Missing => formatter.write_str("Mio Kontrolls hjälpare är inte installerad. Kör control/install.sh."),
+            HelperError::Missing => formatter.write_str(platform::helper_missing()),
             HelperError::NotAuthorized => formatter.write_str("Avbrutet: lösenordet godkändes inte."),
-            HelperError::Unsupported => formatter.write_str(
-                "Mio Kontroll kan ännu inte köra något som kräver administratörsrättigheter på Windows. \
-                 På Linux frågar panelen om lov via polkit; Windows har ingen motsvarighet som går att \
-                 fråga var femte sekund för statusen. Inget ändrades.",
-            ),
             HelperError::Failed(message) => formatter.write_str(message),
         }
     }

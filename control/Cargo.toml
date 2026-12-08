@@ -1,6 +1,7 @@
 [workspace]
 # Three crates so the root helper and the tested core never link GPUI:
-# core (no GUI), helper (runs as root via pkexec) and app (the GPUI window and tray).
+# core (no GUI), helper (runs as root via pkexec, and builds the Windows service binary) and app
+# (the GPUI window and tray).
 members = ["core", "helper", "app"]
 resolver = "3"
 

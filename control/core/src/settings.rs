@@ -26,11 +26,22 @@ impl SettingsFile {
         Self::ALL.into_iter().find(|file| file.id() == id)
     }
 
-    /// The path below the system root.
+    /// The path below the system root: `/` on Linux, `%ProgramData%` on Windows, which is where
+    /// each platform's installer keeps them. The panel never names a path of its own.
     pub fn path(self) -> &'static str {
-        match self {
-            SettingsFile::Gateway => "etc/mio-gateway/gateway.env",
-            SettingsFile::Transcription => "etc/mio-transcription.conf",
+        #[cfg(unix)]
+        {
+            match self {
+                SettingsFile::Gateway => "etc/mio-gateway/gateway.env",
+                SettingsFile::Transcription => "etc/mio-transcription.conf",
+            }
+        }
+        #[cfg(windows)]
+        {
+            match self {
+                SettingsFile::Gateway => "mio-gateway/gateway.env",
+                SettingsFile::Transcription => "Mio/transcription.conf",
+            }
         }
     }
 
@@ -87,8 +98,13 @@ pub fn is_secret_key(key: &str) -> bool {
 /// `server/src/model_profiles.rs`; a test keeps them in step.
 pub const PROVIDER_SECRET_KEYS: &[&str] = &["GROQ_API_KEY", "ANTHROPIC_API_KEY", "MISTRAL_API_KEY", "NVIDIA_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "BEDROCK_API_KEY"];
 
-/// The vocabulary file below the system root (`root:mio-transcription 0640`).
+/// The vocabulary file below the system root, which only the service's account and the user read
+/// (`root:mio-transcription 0640` on Linux, an access list naming both on Windows).
+#[cfg(unix)]
 pub const VOCABULARY_PATH: &str = "etc/mio-transcription-vocabulary.txt";
+/// `%ProgramData%\Mio\vocabulary.txt`, where `transcription-server/install.ps1` puts it.
+#[cfg(windows)]
+pub const VOCABULARY_PATH: &str = "Mio/vocabulary.txt";
 /// Pianissimo uses at most this many phrases (`MAX_VOCABULARY`).
 pub const VOCABULARY_MAX_PHRASES: usize = 500;
 /// Longer phrases are skipped by Pianissimo.

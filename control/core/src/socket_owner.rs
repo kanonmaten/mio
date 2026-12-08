@@ -1,5 +1,7 @@
 //! Who listens on a loopback port, from the kernel's socket tables. This is the Linux guard; on
-//! Windows there are no `/proc` tables, and `platform::windows` refuses instead of guessing.
+//! Windows there are no `/proc` tables, so `platform::windows::ServiceSid` asks the kernel the same
+//! question through `GetExtendedTcpTable` and the listening process's own SID. Both refuse when
+//! they cannot tell: a guard that answers yes on a guess hands a token to whatever is listening.
 //!
 //! The root helper sends a service's token to `127.0.0.1:<port>`. If the service is stopped,
 //! another program running as the user could listen there and catch the token through the

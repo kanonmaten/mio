@@ -1,7 +1,9 @@
 //! `mio-control-helper`: Mio Kontroll's root helper, started only through pkexec.
 //!
 //! Usage: `pkexec /usr/local/lib/mio-control/mio-control-helper <read|write|service|pair> …`.
-//! The command list is in `mio_control_core::command`; everything else is refused.
+//! The command list is in `mio_control_core::command`; everything else is refused. What each
+//! command does is in `mio_control_core::privileged`, which the Windows service runs too
+//! ([MIO-88](https://linear.app/kanonmaten/issue/MIO-88)).
 
 use std::process::ExitCode;
 
@@ -11,7 +13,8 @@ mod unix {
     use std::process::ExitCode;
 
     use mio_control_core::command::Command;
-    use mio_control_helper::{MAX_INPUT, System, SystemRunner, execute, real_http};
+    use mio_control_core::platform;
+    use mio_control_core::privileged::{MAX_INPUT, System, SystemRunner, execute, real_http};
 
     fn running_as_root() -> bool {
         std::fs::read_to_string("/proc/self/status")
@@ -41,7 +44,7 @@ mod unix {
                 return ExitCode::from(2);
             }
         }
-        let system = System { root: "/".into(), runner: &SystemRunner, http: &real_http };
+        let system = System { root: "/".into(), programs: platform::programs(), runner: &SystemRunner, http: &real_http };
         match execute(&system, &command, &input) {
             Ok(output) => {
                 let _ = std::io::stdout().write_all(&output);
@@ -61,9 +64,9 @@ mod other {
 
     pub fn main() -> ExitCode {
         eprintln!(
-            "mio-control-helper finns bara för Linux än. På Windows skulle varje kommando behöva en \
-             UAC-ruta, och panelens statusfråga var femte sekund kan inte vänta på en sådan. Se \
-             avsnittet om rättigheter i control/README.md."
+            "mio-control-helper finns bara för Linux: den startas genom pkexec. På Windows är det \
+             mio-control-service som har rättigheterna, och panelen når den över \\\\.\\pipe\\mio-control. \
+             Se avsnittet om rättigheter i control/README.md."
         );
         ExitCode::from(2)
     }
