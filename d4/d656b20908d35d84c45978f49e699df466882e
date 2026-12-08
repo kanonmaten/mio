@@ -1,0 +1,16 @@
+CHANGELOG.md
+  h_a759e5206b5e79 12
+transcription-server/install.ps1
+  h_a759e5206b5e79 144-150,172-175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d4d656b20908d35d84c45978f49e699df466882e",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
