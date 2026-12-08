@@ -1,0 +1,14 @@
+.github/workflows/verify-windows.yml
+  h_a759e5206b5e79 38,86-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0e65185671245dfd25fdda479eff110c41b5588f",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
