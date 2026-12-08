@@ -1,4 +1,4 @@
-# Proves the gateway's service layer on Windows (MIO-87): the service control manager accepts the
+﻿# Proves the gateway's service layer on Windows (MIO-87): the service control manager accepts the
 # registration, the service reaches Running, and /health answers after a real service start with
 # `gateway.env` read from %ProgramData%\mio-gateway. `cargo test` cannot reach any of that: the SCM
 # is the caller, and only a registered service gets a start request from it.
