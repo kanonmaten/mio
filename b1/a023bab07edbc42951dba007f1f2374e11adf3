@@ -1,0 +1,20 @@
+CHANGELOG.md
+  h_a759e5206b5e79 9-10
+control/README.md
+  h_a759e5206b5e79 32-33,44-46,76,78,133,135
+control/install.ps1
+  h_a759e5206b5e79 6,10-16,19-20,30-34,58-109
+docs/DECISIONS.md
+  h_a759e5206b5e79 34-35,43-44,46,48-54,56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b1a023bab07edbc42951dba007f1f2374e11adf3",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
