@@ -1,0 +1,16 @@
+.github/workflows/verify-windows.yml
+  h_a759e5206b5e79 96-137
+server/service-smoke.ps1
+  h_a759e5206b5e79 1-164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "85d3ab2fa53ae5860d71da69757d10ceec0614fd",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
