@@ -1,0 +1,20 @@
+CHANGELOG.md
+  h_a759e5206b5e79 9,11
+control/app/tests/app/ui.rs
+  h_a759e5206b5e79 151-153
+control/core/src/backup.rs
+  h_a759e5206b5e79 9-11,133-143
+docs/DECISIONS.md
+  h_a759e5206b5e79 76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fca4085baf8612f23f55826b9013f8cbfed189e4",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
