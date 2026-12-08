@@ -3,14 +3,21 @@
 # Windows 11 blocks .ps1 files by default, so run it like this from the repo:
 #   powershell -ExecutionPolicy Bypass -File .\control\install.ps1
 #   powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -UtanAutostart
+#   powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -Tjanst   (as administrator)
 #
 # -UtanAutostart leaves out the login entry; the panel then starts only from the Start menu.
 #
-# Windows has no root helper yet: everything here installs under your own profile, so it needs no
-# administrator rights. See avsnittet om rättigheter i control/README.md.
+# -Tjanst registers mio-control-service, which is what does everything that needs administrator
+# rights on Windows: the panel asks it over \\.\pipe\mio-control instead of prompting (MIO-88).
+# Creating a service needs an elevated PowerShell, so this switch does that one thing and stops;
+# everything else here installs under your own profile and needs no administrator rights. Run it
+# once, when the service is new or after a change to it, and run the plain script for the panel.
+#
+# See avsnittet om rättigheter i control/README.md.
 [CmdletBinding()]
 param(
-    [switch]$UtanAutostart
+    [switch]$UtanAutostart,
+    [switch]$Tjanst
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +27,11 @@ $installDir = Join-Path $env:LOCALAPPDATA 'Mio Kontroll'
 $program = Join-Path $installDir 'mio-control.exe'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $runValue = 'Mio Kontroll'
+# The service is a SYSTEM program, so it goes where SYSTEM can read it, not under a profile.
+$service = 'mio-control-service'
+$serviceDir = Join-Path $env:ProgramFiles 'Mio Kontroll'
+$serviceProgram = Join-Path $serviceDir 'mio-control-service.exe'
+$serviceLog = Join-Path $env:ProgramData 'Mio\logs\mio-control-service.log'
 
 function Step($text) { Write-Host ''; Write-Host "==> $text" }
 function Fail($text) { Write-Host "FEL: $text" -ForegroundColor Red; exit 1 }
@@ -43,6 +55,58 @@ Step 'Bygger Mio Kontroll (första gången cirka tio minuter)'
 & cargo build --release --locked --manifest-path (Join-Path $sourceDir 'Cargo.toml') --workspace
 if ($LASTEXITCODE -ne 0) { Fail 'Bygget misslyckades.' }
 $built = Join-Path $sourceDir 'target\release\mio-control.exe'
+$builtService = Join-Path $sourceDir 'target\release\mio-control-service.exe'
+
+if ($Tjanst) {
+    # Only the service: it is the one part that needs an elevated shell, so this mode does that and
+    # leaves on its own. The panel is installed by a plain run, as the user.
+    Step 'Registrerar tjänsten som kör kommandona med SYSTEM-rättigheter'
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Fail 'Kör i en PowerShell som administratör: att skapa en tjänst kräver det. Högerklicka på PowerShell, välj "Kör som administratör" och kör om med -Tjanst.'
+    }
+    if (-not (Test-Path $builtService)) { Fail "Hittar inte $builtService. Bygget borde ha skapat den." }
+    # The service asks this SID for every call, and the pipe's access list is made from it: only
+    # you and SYSTEM can open the pipe, and nobody else.
+    $userSid = $identity.User.Value
+    if (-not $userSid.StartsWith('S-1-')) { Fail "Kunde inte läsa din SID (fick '$userSid')." }
+
+    # A running service keeps its old file open, so it is stopped before the file is replaced.
+    $running = Get-Service -Name $service -ErrorAction SilentlyContinue
+    if ($running -and $running.Status -ne 'Stopped') {
+        Stop-Service -Name $service -Force
+        Write-Host "Stoppade $service medan filerna byts ut."
+    }
+
+    New-Item -ItemType Directory -Force -Path $serviceDir | Out-Null
+    Copy-Item -LiteralPath $builtService -Destination $serviceProgram -Force
+
+    # `--anvandare <SID>` is the whole of its access control, so it is part of the registration.
+    $binPath = "`"$serviceProgram`" --anvandare $userSid"
+    & sc.exe query $service > $null 2>&1
+    if ($LASTEXITCODE -eq 0) {
+        & sc.exe config $service binPath= $binPath start= auto > $null
+        if ($LASTEXITCODE -ne 0) { Fail "Kunde inte uppdatera tjänsten $service." }
+    } else {
+        & sc.exe create $service binPath= $binPath start= auto obj= LocalSystem DisplayName= 'Mio Kontrolls tjänst' > $null
+        if ($LASTEXITCODE -ne 0) { Fail "Kunde inte skapa tjänsten $service." }
+    }
+    & sc.exe description $service 'Kör Mio Kontrolls kommandon med SYSTEM-rättigheter: läser och skriver tjänsternas inställningar, startar om dem och hämtar parningskoden. Panelen når den bara över röret mio-control, och bara som din användare i en inloggad session.' > $null
+    & sc.exe failure $service reset= 86400 actions= restart/5000/restart/5000/restart/5000 > $null
+    try { Start-Service -Name $service -ErrorAction Stop } catch { Fail "Tjänsten $service startade inte. Skälet står i $serviceLog." }
+    $started = Get-Service -Name $service
+    if ($started.Status -ne 'Running') {
+        Fail "Tjänsten $service startade inte (status $($started.Status)). Skälet står i $serviceLog."
+    }
+
+    Step 'Klart'
+    Write-Host "Tjänsten $service kör som SYSTEM och lyssnar på \\.\pipe\mio-control för $userSid."
+    Write-Host 'Panelen behöver ingen förhöjd start: den når tjänsten som den är.'
+    Write-Host "Logg: $serviceLog"
+    Write-Host "Avinstallera tjänsten:  sc.exe stop $service ; sc.exe delete $service"
+    exit 0
+}
 
 Step 'Installerar programmet och en post i Startmenyn'
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
