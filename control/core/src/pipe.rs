@@ -40,11 +40,13 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
-use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, FlushFileBuffers, OPEN_EXISTING, PIPE_ACCESS_DUPLEX};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FlushFileBuffers, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+};
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId, GetNamedPipeClientSessionId, PIPE_READMODE_BYTE,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId, GetNamedPipeClientSessionId,
+    GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject};
 
@@ -55,12 +57,20 @@ use crate::privileged::MAX_INPUT;
 /// The pipe both ends use. There is one, so the panel has nothing to discover.
 pub const PIPE_NAME: &str = r"\\.\pipe\mio-control";
 
+/// The account the service runs as, and the only one whose answers the panel accepts.
+const LOCAL_SYSTEM: &str = "S-1-5-18";
+
 /// Largest header: `Command::to_args`' words, a length and the tabs between them.
 const MAX_ARGUMENTS: usize = 512;
 
 /// How long a call waits for the service to be free. A gateway trial holds the pipe while it talks
 /// to the provider, so the wait is generous; every other command answers at once.
 const CLIENT_WAIT: Duration = Duration::from_secs(180);
+
+/// How long the service waits for a client that has connected to send its command, and for that
+/// client to take the answer. A client that says nothing is dropped, because one connection holds
+/// the only instance.
+const SERVICE_WAIT: Duration = Duration::from_secs(30);
 
 /// How long "there is no pipe of that name" is read as "the service is between commands or starting
 /// up" rather than "the service is not installed".
@@ -140,13 +150,13 @@ pub fn parse_answer_header(header: &[u8]) -> Result<(usize, bool), String> {
 
 /// Runs `command` through the service. `Err` is what the panel shows, in Swedish.
 pub fn call(command: &Command, stdin: Option<&[u8]>) -> Result<Vec<u8>, HelperError> {
-    call_at(PIPE_NAME, command, stdin)
+    call_at(PIPE_NAME, LOCAL_SYSTEM, command, stdin)
 }
 
-/// [`call`] against another pipe name, which is how a test talks to a pipe of its own instead of an
-/// installed service.
-pub fn call_at(name: &str, command: &Command, stdin: Option<&[u8]>) -> Result<Vec<u8>, HelperError> {
-    let mut connection = connect(name).map_err(|error| match error.kind() {
+/// [`call`] against another pipe name and another SID the server must run as, which is how a test
+/// talks to a pipe and a process of its own instead of the installed service.
+pub fn call_at(name: &str, server_as: &str, command: &Command, stdin: Option<&[u8]>) -> Result<Vec<u8>, HelperError> {
+    let mut connection = connect(name, CLIENT_WAIT).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => HelperError::Missing,
         // The pipe's access list names the user `install.ps1 -Tjanst` was run as, so this is a stale
         // registration rather than a password: there is no password on this side of the panel.
@@ -155,6 +165,9 @@ pub fn call_at(name: &str, command: &Command, stdin: Option<&[u8]>) -> Result<Ve
         }
         _ => HelperError::Failed("Tjänsten svarar inte. Starta om den: sc.exe start mio-control-service.".to_owned()),
     })?;
+    // Before anything is sent: a pipe name can be taken by any process of the user, so a key or a
+    // pairing payload only goes to the service that runs as SYSTEM.
+    connection.verify_server(server_as).map_err(HelperError::Failed)?;
     connection
         .write_all(&encode_request(command, stdin))
         .and_then(|()| connection.flush())
@@ -162,10 +175,11 @@ pub fn call_at(name: &str, command: &Command, stdin: Option<&[u8]>) -> Result<Ve
     connection.read_answer().map_err(HelperError::Failed)?.map_err(HelperError::Failed)
 }
 
-/// Opens the pipe, waiting while the service is busy with another command.
-fn connect(name: &str) -> std::io::Result<Connection> {
+/// Opens the pipe, waiting while the service is busy with another command. `wait` bounds how long
+/// one call may be held up, which is longer for the answer than for the request.
+fn connect(name: &str, wait: Duration) -> std::io::Result<Connection> {
     let name = wide(name);
-    let (opened, deadline) = (Instant::now(), Instant::now() + CLIENT_WAIT);
+    let (opened, deadline) = (Instant::now(), Instant::now() + wait);
     loop {
         // SAFETY: the name outlives the call, and the handle is either taken by `Connection` or
         // closed by the loop below.
@@ -181,7 +195,7 @@ fn connect(name: &str) -> std::io::Result<Connection> {
             )
         };
         if handle != INVALID_HANDLE_VALUE && !handle.is_null() {
-            return Ok(Connection { handle });
+            return Ok(Connection { handle, read_wait: wait });
         }
         // SAFETY: reads the error of the call above, on this thread.
         let error = unsafe { GetLastError() };
@@ -253,10 +267,13 @@ impl Server {
         let name = wide(&self.name);
         // One instance at a time: every command is short except a gateway trial, and the panel sends
         // one at a time per action.
+        // `FILE_FLAG_FIRST_PIPE_INSTANCE` fails instead of sharing the name with a process that
+        // made an instance first, so a squatter cannot sit in front of the service and take what the
+        // panel sends.
         let handle = unsafe {
             CreateNamedPipeW(
                 name.as_ptr(),
-                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
                 64 * 1024,
@@ -270,7 +287,7 @@ impl Server {
             return Err(unsafe { std::io::Error::from_raw_os_error(GetLastError() as i32) });
         }
         match connect_client(handle, self.stop) {
-            Ok(true) => Ok(Some(Connection { handle })),
+            Ok(true) => Ok(Some(Connection { handle, read_wait: SERVICE_WAIT })),
             Ok(false) => {
                 // SAFETY: the handle came from CreateNamedPipeW and is closed once.
                 unsafe {
@@ -367,6 +384,9 @@ fn connect_client(handle: HANDLE, stop: HANDLE) -> std::io::Result<bool> {
 /// dropped, which is also what tells the client the answer is complete.
 pub struct Connection {
     handle: HANDLE,
+    /// How long one read or write may wait, so a client that connects and then says nothing cannot
+    /// hold the service for ever.
+    read_wait: Duration,
 }
 
 impl Connection {
@@ -408,6 +428,24 @@ impl Connection {
             return Err(std::io::Error::last_os_error());
         }
         Ok(())
+    }
+
+    /// Whether the process on the other end is the service. A pipe name can be taken by any process
+    /// of the user, so the answer is only worth as much as who sent it: SYSTEM, and nothing else.
+    fn verify_server(&self, expected: &str) -> Result<(), String> {
+        // SAFETY: reads the peer's process id from a connected pipe handle.
+        unsafe {
+            let mut pid = 0u32;
+            if GetNamedPipeServerProcessId(self.handle, &mut pid) == 0 {
+                return Err("Kunde inte läsa vilken process som svarade på röret.".to_owned());
+            }
+            match crate::platform::windows::process_sid_text(pid) {
+                Some(sid) if sid.eq_ignore_ascii_case(expected) => Ok(()),
+                _ => Err(format!(
+                    "Något annat än tjänsten svarade på {PIPE_NAME}, så inget skickades. Stoppa det som lyssnar där."
+                )),
+            }
+        }
     }
 
     /// Whether this client may be served: its own token must be the user the installer named, and
@@ -473,7 +511,7 @@ impl Read for Connection {
         }
         // SAFETY: the buffer is valid for `buffer.len()` bytes for the whole call.
         unsafe {
-            overlapped(self.handle, |overlapped| {
+            overlapped(self.handle, self.read_wait, |overlapped| {
                 windows_sys::Win32::Storage::FileSystem::ReadFile(self.handle, buffer.as_mut_ptr(), buffer.len() as u32, std::ptr::null_mut(), overlapped)
             })
         }
@@ -487,7 +525,7 @@ impl Write for Connection {
         }
         // SAFETY: the buffer is valid for `buffer.len()` bytes for the whole call.
         unsafe {
-            overlapped(self.handle, |overlapped| {
+            overlapped(self.handle, self.read_wait, |overlapped| {
                 windows_sys::Win32::Storage::FileSystem::WriteFile(self.handle, buffer.as_ptr(), buffer.len() as u32, std::ptr::null_mut(), overlapped)
             })
         }
@@ -519,7 +557,7 @@ impl Drop for Connection {
 /// # Safety
 ///
 /// `start` must issue one I/O call on the same handle with the buffer it was given.
-unsafe fn overlapped(handle: HANDLE, start: impl FnOnce(*mut OVERLAPPED) -> i32) -> std::io::Result<usize> {
+unsafe fn overlapped(handle: HANDLE, wait: Duration, start: impl FnOnce(*mut OVERLAPPED) -> i32) -> std::io::Result<usize> {
     // SAFETY: the caller guarantees the buffer outlives the operation, and the event is closed on
     // every path below.
     unsafe {
@@ -536,8 +574,12 @@ unsafe fn overlapped(handle: HANDLE, start: impl FnOnce(*mut OVERLAPPED) -> i32)
                 CloseHandle(event);
                 return Err(std::io::Error::from_raw_os_error(error as i32));
             }
-            let waited = WaitForSingleObject(event, INFINITE);
-            if waited != WAIT_OBJECT_0 && waited != WAIT_TIMEOUT {
+            let waited = WaitForSingleObject(event, wait.as_millis().min(u128::from(u32::MAX)) as u32);
+            // A peer that says nothing is given up on rather than waited for: one connection per
+            // instance, so a silent client would otherwise hold the service.
+            if waited == WAIT_TIMEOUT {
+                CancelIoEx(handle, &overlapped);
+            } else if waited != WAIT_OBJECT_0 {
                 CloseHandle(event);
                 return Err(std::io::Error::last_os_error());
             }
@@ -659,7 +701,7 @@ mod tests {
             connection.serve(&served, &handler).expect("served");
         });
         // The service thread makes the instance, so the client may be early.
-        assert_eq!(call_at(&pipe, &Command::WriteVocabulary, Some(b"abc")).expect("an answer"), b"ord 3 write");
+        assert_eq!(call_at(&pipe, &user, &Command::WriteVocabulary, Some(b"abc")).expect("an answer"), b"ord 3 write");
         service.join().expect("the service thread");
 
         // A command the handler refuses is an answer with the Swedish message in it, not a broken
@@ -670,7 +712,7 @@ mod tests {
             let mut connection = server.accept().expect("a client").expect("not stopping");
             connection.serve(&served, &handler).expect("served");
         });
-        let error = call_at(&pipe, &Command::TrialModel { provider: "groq", model: "fails".to_owned() }, None).expect_err("refused");
+        let error = call_at(&pipe, &user, &Command::TrialModel { provider: "groq", model: "fails".to_owned() }, None).expect_err("refused");
         assert!(error.to_string().contains("Nej."), "{error}");
         service.join().expect("the service thread");
 
@@ -683,8 +725,29 @@ mod tests {
             let mut connection = server.accept().expect("a client").expect("not stopping");
             connection.serve("S-1-5-18", &nobody).expect("served");
         });
-        assert!(call_at(&pipe, &Command::ReadVocabulary, None).is_err());
+        let refused = call_at(&pipe, &user, &Command::ReadVocabulary, None).expect_err("refused");
+        assert!(refused.to_string().contains("tog inte emot anropet"), "{refused}");
         service.join().expect("the service thread");
+
+        // The other direction: a pipe of the user's own is not the service, and the panel sends it
+        // nothing. Here the server does run as the user, so the client that expects SYSTEM is the
+        // one that says no. Who answers is checked, not only who is let in.
+        let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
+        let heard = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let heard_here = heard.clone();
+        let served = user.clone();
+        let service = std::thread::spawn(move || {
+            let mut connection = server.accept().expect("a client").expect("not stopping");
+            let quiet = |_: &Command, _: &[u8]| -> Result<Vec<u8>, String> {
+                heard_here.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(Vec::new())
+            };
+            connection.serve(&served, &quiet).expect("served");
+        });
+        let wrong = call_at(&pipe, LOCAL_SYSTEM, &Command::ReadVocabulary, None).expect_err("refused");
+        assert!(wrong.to_string().contains("Något annat än tjänsten"), "{wrong}");
+        service.join().expect("the service thread");
+        assert!(!heard.load(std::sync::atomic::Ordering::SeqCst), "the handler was reached");
 
         // The stop event ends a wait for a client that never comes, which is what makes
         // `sc.exe stop` return instead of hanging.
