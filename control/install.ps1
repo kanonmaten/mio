@@ -108,7 +108,11 @@ if ($Tjanst) {
         try {
             New-Service -Name $service -BinaryPathName $binPath -DisplayName 'Mio Kontrolls tjänst' -StartupType Automatic -ErrorAction Stop | Out-Null
         } catch {
-            Fail "Kunde inte skapa tjänsten $service. $($_.Exception.Message)"
+            # A failed create is usually the service still being marked for deletion from the
+            # delete above, which doesn't finish until whatever holds it (the Services window,
+            # typically) lets go. sc.exe query names that state; the message alone doesn't.
+            $hint = ServiceHint (Sc @('query', $service)).Code
+            Fail "Kunde inte skapa tjänsten $service. $($_.Exception.Message)`n$hint"
         }
     }
     # What the service manager stored, not what was intended: a command line it has mangled would
