@@ -1,0 +1,20 @@
+CLAUDE.md
+  h_a759e5206b5e79 26
+README.md
+  h_a759e5206b5e79 66
+tools/src/project.rs
+  h_a759e5206b5e79 103-104
+tools/tests/verification_tools.rs
+  h_a759e5206b5e79 82-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6da7df70c68f14cde6c8750529a452bc7047d923",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
