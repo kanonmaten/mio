@@ -129,8 +129,9 @@ fn query(name: &str) -> UnitState {
 // ---------------------------------------------------------------- the services' own log files
 
 /// Where a service writes its log: `%ProgramData%\Mio\logs\<unit>.log`, one line per entry,
-/// oldest first, `2026-11-20T03:12:00Z<TAB>level<TAB>message`. Nothing on Windows writes this file
-/// yet, so the page says so instead of showing an empty list.
+/// oldest first, `2026-11-20T03:12:00Z<TAB>level<TAB>message`. Neither unit the page shows writes it
+/// on Windows yet, so the page says so instead of showing an empty list. `mio-control-service` does
+/// write `mio-control-service.log` here, which the page does not show.
 pub fn log_path(unit: LogUnit) -> Option<PathBuf> {
     let name = unit.unit().trim_end_matches(".service");
     Some(program_data()?.join("Mio/logs").join(format!("{name}.log")))
