@@ -120,7 +120,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 
 Gränssnittstesterna kör de riktiga sidorna i ett fönster utan skärm med låtsade hjälpare, och ligger som moduler i ett enda testprogram (`app/tests/app/`), eftersom varje testprogram länkar hela GPUI. Grinden i `tools/` kör stegen `control-lint` och `control-tests`.
 
-Röret går att prova utan att installera något: `cargo build -p mio-control-helper` och sedan `target\debug\mio-control-service.exe --anvandare <din SID> --utan-tjanst` kör tjänsten i konsolen med samma rör, åtkomstlista och sessionskontroll. Panelen vägrar prata med den, eftersom den inte kör som SYSTEM — det är vad kontrollen ska göra.
+Röret går att prova utan att installera något: `cargo build -p mio-control-helper` och sedan `target\debug\mio-control-service.exe --anvandare <din SID> --utan-tjanst` kör tjänsten i konsolen med samma rör, åtkomstlista och sessionskontroll. Panelen vägrar prata med den, eftersom den inte kör som SYSTEM — det är vad kontrollen ska göra. Röret har ett enda namn och den som tar det först behåller det, så kör det i stället för tjänsten, inte samtidigt med den: `sc.exe stop mio-control-service` först.
 
 ## Prov på datorn i Windows
 
