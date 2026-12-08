@@ -1,0 +1,18 @@
+control/core/Cargo.toml
+  h_a759e5206b5e79 44
+control/core/src/pipe.rs
+  h_a759e5206b5e79 684-687,700-714
+control/core/src/platform/windows.rs
+  h_a759e5206b5e79 713-727
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2c21350c250856c18e41569d1a71529e0e9dd1ae",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
