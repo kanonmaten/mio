@@ -148,7 +148,9 @@ fn the_latest_backup_shows_when_how_many_and_where(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(window.find("backup-state").label(), Some("Aktuell"));
         assert_eq!(window.find("backup-sparade").label(), Some("3 kopior, 4,2 MB"));
-        // The folder is named only where the gateway keeps its copies on this computer.
+        // The row names the folder the panel computed, and it is left out only where the path cannot
+        // be named at all. What the path says is pinned in `backup`'s own test, not by comparing the
+        // row with the same function that produced it.
         match backup_directory() {
             Some(folder) => assert_eq!(window.find("backup-plats").label(), Some(folder.as_str())),
             None => assert!(window.try_find("backup-plats").is_none(), "no folder to name here"),
