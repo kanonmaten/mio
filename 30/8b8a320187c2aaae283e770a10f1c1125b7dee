@@ -1,0 +1,20 @@
+Mio/Services/MioContentRepository.swift
+  h_a759e5206b5e79 196-201
+Mio/Services/SessionRepository.swift
+  h_a759e5206b5e79 273-278
+MioTests/MioProtectedFileWriterTests.swift
+  h_a759e5206b5e79 33,39-44,46
+MioTests/MioWorkflowTests.swift
+  h_a759e5206b5e79 406-409,413-414
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "308b8a320187c2aaae283e770a10f1c1125b7dee",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
