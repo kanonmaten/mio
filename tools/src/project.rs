@@ -100,8 +100,8 @@ pub fn workflow_contract_issues(name: &str, workflow: &Value) -> Vec<String> {
     let checks: Vec<(bool, &str)> = match name {
         "build-unsigned-ipa.yml" => {
             // Two parallel jobs on Xcode: the IPA does not wait for the simulator tests. A small
-            // `plan` job chooses which tests run and whether a PR touches the app; the IPA job may
-            // wait for it (about 15 s, MIO-28) but for nothing else.
+            // `plan` job chooses which tests run; the IPA job may wait for it (about 15 s, MIO-28)
+            // but for nothing else.
             let mut commands = HashMap::new();
             for key in ["ipa", "test"] {
                 let steps = jobs.get(key).and_then(Value::as_object).and_then(|job| job.get("steps"));

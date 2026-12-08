@@ -63,6 +63,6 @@ git config core.hooksPath .githooks
 
 Kroken stoppar pushen om `verify` misslyckas eller om det finns ändringar som inte är committade, och hoppar över `verify` när bara Markdown ändrats.
 
-På GitHub kör **Verifiera Mio på Linux** samma grind för varje pull request och push till `main`. **Bygg Mio IPA** bygger appen på macOS, kör enhetstesterna och gör en osignerad IPA när en ändring rör appen; UI-tester och strikt concurrency-diagnostik körs varje natt och på `v*`-taggar. [Installationen](docs/INSTALLATION.md#verifiera-före-bygge) beskriver vad grindarna täcker och inte täcker.
+På GitHub kör **Verifiera Mio på Linux** samma grind för varje pull request och push till `main`. **Bygg Mio IPA** bygger appen på macOS, kör enhetstesterna och gör en osignerad IPA för varje pull request och för varje push till `main` som rör appen; UI-tester och strikt concurrency-diagnostik körs varje natt och på `v*`-taggar. [Installationen](docs/INSTALLATION.md#verifiera-före-bygge) beskriver vad grindarna täcker och inte täcker.
 
 Versionen står i `VERSION` och gäller hela repot. Allt annat om projektet finns i [docs](docs/README.md).
