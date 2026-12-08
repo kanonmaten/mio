@@ -1,0 +1,16 @@
+control/README.md
+  h_a759e5206b5e79 123
+docs/DECISIONS.md
+  h_a759e5206b5e79 59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c063ce95442df645aef33228cf84999bf6cf9a79",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
