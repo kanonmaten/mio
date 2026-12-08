@@ -332,15 +332,18 @@ pub fn preferences_path() -> Option<PathBuf> {
     }
 }
 
-/// Where the gateway's program is installed, when this computer has one.
-pub fn gateway_program() -> Option<&'static str> {
+/// Where this computer's gateway installer puts the program, when it is there.
+///
+/// The installer differs — `server/install.sh` on Linux, `server/install.ps1` on Windows — but both
+/// answer to the same command line, so the panel starts the same binary on either system.
+pub fn gateway_program() -> Option<PathBuf> {
     #[cfg(unix)]
     {
-        Some(unix::GATEWAY)
+        unix::gateway_program()
     }
     #[cfg(windows)]
     {
-        None
+        windows::gateway_program()
     }
 }
 
@@ -352,13 +355,22 @@ pub fn gateway_missing_hint() -> &'static str {
     }
     #[cfg(windows)]
     {
-        "AI-gatewayen har ingen Windows-version än, så panelen kan inte lista modellerna."
+        "AI-gatewayen är inte installerad. Kör server\\install.ps1 i en PowerShell som administratör först."
     }
 }
 
 /// Where the nightly backup the app sends to the gateway is kept, for the overview to show.
 ///
-/// The copies live where the gateway runs, which is this computer on Linux. Windows has no gateway
-/// of its own yet, so there is no folder to name and the overview leaves the row out rather than
-/// pointing at a path nothing writes.
-pub const BACKUP_DIRECTORY: Option<&str> = if cfg!(windows) { None } else { Some("/var/lib/mio-gateway/backups/") };
+/// The copies sit one folder under the gateway's own state: `backups` under
+/// `/var/lib/mio-gateway` on Linux, where systemd's `StateDirectory` points, and under
+/// `%ProgramData%\mio-gateway` on Windows, where `server/install.ps1` points `MIO_BACKUP_DIRECTORY`.
+pub fn backup_directory() -> Option<String> {
+    #[cfg(unix)]
+    {
+        unix::backup_directory()
+    }
+    #[cfg(windows)]
+    {
+        windows::backup_directory()
+    }
+}

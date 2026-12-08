@@ -4,7 +4,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions, px, size};
 use mio_control::model::StatusModel;
 use mio_control::shell::{Page, Shell};
-use mio_control_core::backup::{BACKUP_DIRECTORY, BackupStatus};
+use mio_control_core::backup::{BackupStatus, backup_directory};
 use mio_control_core::format::now_seconds;
 use mio_control_core::status::{GatewayStatus, Overview, PianissimoHealth, TailscaleStatus, TaskStatus, UnitState};
 
@@ -149,8 +149,8 @@ fn the_latest_backup_shows_when_how_many_and_where(cx: &mut TestAppContext) {
         assert_eq!(window.find("backup-state").label(), Some("Aktuell"));
         assert_eq!(window.find("backup-sparade").label(), Some("3 kopior, 4,2 MB"));
         // The folder is named only where the gateway keeps its copies on this computer.
-        match BACKUP_DIRECTORY {
-            Some(folder) => assert_eq!(window.find("backup-plats").label(), Some(folder)),
+        match backup_directory() {
+            Some(folder) => assert_eq!(window.find("backup-plats").label(), Some(folder.as_str())),
             None => assert!(window.try_find("backup-plats").is_none(), "no folder to name here"),
         }
         assert!(window.find("backup-note").label().is_some_and(|note| note.contains("i appen under Inställningar")));

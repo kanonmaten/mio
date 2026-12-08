@@ -6,8 +6,8 @@ use serde_json::Value;
 
 use crate::format::{ago, iso_seconds};
 
-/// Where the gateway keeps the encrypted copies, on this computer; `None` where no gateway runs.
-pub const BACKUP_DIRECTORY: Option<&str> = crate::platform::BACKUP_DIRECTORY;
+/// Where the gateway keeps the encrypted copies, on this computer; `None` where none is installed.
+pub use crate::platform::backup_directory;
 
 /// The app takes a copy every night while charging, so a copy older than two days means a night
 /// was missed twice and someone should look.

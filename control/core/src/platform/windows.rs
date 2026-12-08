@@ -584,6 +584,18 @@ pub fn programs() -> super::Programs {
     }
 }
 
+/// The gateway's binary, as `server/install.ps1` left it; `None` until it has run.
+pub fn gateway_program() -> Option<PathBuf> {
+    let program = programs().gateway;
+    program.is_file().then_some(program)
+}
+
+/// Where the service's `MIO_BACKUP_DIRECTORY` puts the nightly backups: the gateway's state folder,
+/// which `server/install.ps1` creates under `%ProgramData%` and keeps to the service account.
+pub fn backup_directory() -> Option<String> {
+    Some(format!("{}\\", program_data()?.join("mio-gateway").join("backups").display()))
+}
+
 /// The task `transcription-server/install.ps1` runs Pianissimo as: a scheduled task, not a service,
 /// so it is started and stopped with `schtasks.exe` instead of the service control manager.
 const PIANISSIMO_TASK: &str = "Mio Pianissimo";
