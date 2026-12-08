@@ -681,6 +681,10 @@ mod tests {
     /// Both ends over a real pipe, with the access list and the session check `control/install.ps1`
     /// would set up, and with the stop event. One test, because a pipe serves one client at a time:
     /// two of them would answer each other's connections.
+    ///
+    /// A runner works in session 0, where nobody is signed in and the guard refuses every client by
+    /// design. There the test proves that refusal instead, and the round trip runs on a PC, in a
+    /// signed-in session.
     #[test]
     fn the_pipe_carries_a_command_and_says_no_to_the_wrong_caller() {
         let user = crate::platform::windows::current_user_sid().expect("the current user's SID");
@@ -692,6 +696,21 @@ mod tests {
                 _ => Err("Nej.".to_owned()),
             }
         };
+
+        // Session 0: the guard's refusal is the answer, and it is the same guard the round trip
+        // below would otherwise prove only by letting the client through.
+        if crate::platform::windows::current_session() == Some(0) {
+            let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
+            let served = user.clone();
+            let service = std::thread::spawn(move || {
+                let mut connection = server.accept().expect("a client").expect("not stopping");
+                connection.serve(&served, &handler).expect("served");
+            });
+            let refused = call_at(&pipe, &user, &Command::ReadVocabulary, None).expect_err("refused");
+            assert!(refused.to_string().contains("tog inte emot anropet"), "{refused}");
+            service.join().expect("the service thread");
+            return;
+        }
 
         // A command with a payload, answered by the handler.
         let server = Server::at(&pipe, &user, stop_event()).expect("the access list");

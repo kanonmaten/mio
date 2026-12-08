@@ -710,6 +710,21 @@ fn local_port(field: u32) -> u16 {
     (field as u16).to_be()
 }
 
+/// The session this process belongs to. Services and scheduled tasks run in session 0, where nobody
+/// is signed in, and that is the session the pipe refuses: a process there is not a person at the
+/// keyboard, so it is not served even when its token carries the user's SID.
+///
+/// Only the pipe's test asks: the guard itself reads the client's session from the pipe handle.
+#[cfg(test)]
+pub(crate) fn current_session() -> Option<u32> {
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+
+    let mut session = 0u32;
+    // SAFETY: writes one `u32` into a local that outlives the call.
+    (unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) } != 0).then_some(session)
+}
+
 /// The user of `pid`'s token, as a SID in binary form. Most processes cannot be asked, and then
 /// there is no answer to compare, which is not the same as "it is the service".
 fn process_sid(pid: u32) -> Option<Vec<u8>> {
