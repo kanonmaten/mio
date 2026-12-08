@@ -1,6 +1,18 @@
 # Bygg- och teststatus
 
-Senast uppdaterad **2026-12-07**. Version **0.10.0, ej släppt** (hette 0.9.1 till 2026-11-21) (0.9.0 är revisionen `8f90ddc`, ej taggad). Den här filen innehåller bara vad som faktiskt är kontrollerat. Äldre poster finns i Git-historiken (`git log -- docs/STATUS.md`). [Ändringsloggen](../CHANGELOG.md) beskriver vad koden gör; [helhetstestet](TESTPLAN_HELHET.md) beskriver acceptansproven.
+Senast uppdaterad **2026-12-08**. Version **0.10.0, ej släppt** (hette 0.9.1 till 2026-11-21) (0.9.0 är revisionen `8f90ddc`, ej taggad). Den här filen innehåller bara vad som faktiskt är kontrollerat. Äldre poster finns i Git-historiken (`git log -- docs/STATUS.md`). [Ändringsloggen](../CHANGELOG.md) beskriver vad koden gör; [helhetstestet](TESTPLAN_HELHET.md) beskriver acceptansproven.
+
+## Panelen och installationerna på Windows, 2026-12-08
+
+Nattens ändringar efter porten: [MIO-88](https://linear.app/kanonmaten/issue/MIO-88) (Windows-tjänsten för panelen), [MIO-96](https://linear.app/kanonmaten/issue/MIO-96) (CI bygger panelen), [MIO-95](https://linear.app/kanonmaten/issue/MIO-95) (pricken och README), [MIO-94](https://linear.app/kanonmaten/issue/MIO-94) (installerns åtkomstlista) och [MIO-93](https://linear.app/kanonmaten/issue/MIO-93) (städning efter den gamla appgrinden). Körningarna nedan är gjorda på utvecklardatorn, Windows 11 med Rust 1.100.1 MSVC, om inte raden säger något annat.
+
+| Kontroll | Resultat |
+|---|---|
+| `Mio Kontroll` på Windows | `cargo clippy --locked --manifest-path control/Cargo.toml --workspace --all-targets -- -D warnings` utan fynd och `cargo test --locked --manifest-path control/Cargo.toml --workspace` med alla testprogram godkända, båda på datorn. Samma två kommandon går nu i `Windows (gateway och verifierare)` och var gröna på runnern i [#85](https://github.com/kanonmaten/mio/pull/85) — första gången `platform/windows.rs`, `tray/windows.rs` och `atomic.rs` med `ReplaceFileW` kompileras i CI. |
+| Strukturkontrollen | `mio-verify project` 336 kontroller, 0 fel, med `verify-windows.yml` ändrat. |
+| Installern | `transcription-server/install.ps1` parsas av Windows PowerShell 5.1 utan fel, och `$LASTEXITCODE` kontrolleras efter båda `icacls`-anropen, som nu körs vid varje installation i stället för bara när filen skapas. Åtkomstlistan är **inte** läst på en riktig installation; provet står i [MIO-83](https://linear.app/kanonmaten/issue/MIO-83). |
+| Panelen i en skrivbordssession | **Inte provat.** README:s Windows-prov säger nu att pricken stannar på gult, eftersom Pianissimo är en schemalagd aktivitet och inte en Windows-tjänst ([MIO-95](https://linear.app/kanonmaten/issue/MIO-95)); listan i [MIO-6](https://linear.app/kanonmaten/issue/MIO-6) gäller. |
+| Windows-tjänsten för panelen | Mergad i [#82](https://github.com/kanonmaten/mio/pull/82) som `a7787cc`. Tjänsten är **inte installerad eller provad** på datorn: det kräver en upphöjd PowerShell, och listan i [MIO-6](https://linear.app/kanonmaten/issue/MIO-6) gäller. |
 
 ## Windows-porten av gatewayen, 2026-12-07
 
