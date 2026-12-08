@@ -191,6 +191,7 @@ På toppnivån kommer `usage` (alltid med, även när inget anrop gjorts):
   "month": "2026-11",
   "currency": "USD",
   "estimatedCost": 3.42,
+  "unpricedEntries": 0,
   "entries": [
     { "task": "lesson", "provider": "mistral", "model": "mistral-large-…",
       "requests": 12, "inputTokens": 40000, "cachedInputTokens": 0, "outputTokens": 21000, "reasoningTokens": 9000,
@@ -202,7 +203,7 @@ På toppnivån kommer `usage` (alltid med, även när inget anrop gjorts):
 - `month` är innevarande kalendermånad i UTC. Räknarna börjar om vid månadsskiftet. En post per kombination av uppgift, leverantör och modell som har använts under månaden, sorterad på uppgift (`ask`, `everyday`, `lesson`) och sedan leverantör och modell.
 - Token är leverantörens egna siffror ur svarets `usage`. `outputTokens` är allt som debiteras som utdata, resonemang inräknat; om en leverantör redovisar resonemanget utanför sin utdatasiffra lägger adaptern ihop dem. `reasoningTokens` är den del av `outputTokens` som var resonemang (0 om leverantören inte redovisar det). `cachedInputTokens` är den del av `inputTokens` som debiterades som cachad.
 - Både lyckade och ogiltiga svar räknas, eftersom leverantören debiterar dem. Ett anrop utan `usage` i svaret räknas i `requests` men inte i token.
-- `estimatedCost` = (in − cachad in) × inpris + cachad in × cachat pris + ut × utpris, med priser per miljon token ur en granskad pristabell bredvid modellen i `server/src/model_profiles.rs` (datum och källa per pris). En modell utan pris i tabellen (till exempel Groqs gratisnivå) får `estimatedCost: null` och `pricesAsOf: null`, och toppnivåns `estimatedCost` räknar bara posterna med pris. Kostnaden avrundas till fyra decimaler.
+- `estimatedCost` = (in − cachad in) × inpris + cachad in × cachat pris + ut × utpris, med priser per miljon token ur en granskad pristabell bredvid modellen i `server/src/model_profiles.rs` (datum och källa per pris). En modell utan pris i tabellen (till exempel Groqs gratisnivå eller Bedrocks par, som saknar `eu-north-1`-pris) får `estimatedCost: null` och `pricesAsOf: null`, och toppnivåns `estimatedCost` räknar bara posterna med pris. `unpricedEntries` är antalet poster som saknar pris: `0` betyder att summan är hela månaden, allt annat att den är en undre gräns, och Mio Kontroll skriver då "Pris saknas" i stället för att påstå att månaden är inom gränsen. Kostnaden avrundas till fyra decimaler.
 - Räknarna sparas i `/var/lib/mio-gateway/usage.json` (0600, `{"schemaVersion":1,"months":{"2026-11":[…]}}`, bara siffror och identifierare, innevarande och förra månaden). En okänd `schemaVersion` skrivs aldrig över; då svarar `/v2/status` med `usage: null` och journalen får en rad. Ingen text, ingen tanketext och inga nycklar.
 
 Mio Kontroll läser `usage` för kreditmätaren och visar `reasoning` per uppgift. Kreditgränsen (standard $20) är panelens egen inställning och skickas inte till gatewayen.
