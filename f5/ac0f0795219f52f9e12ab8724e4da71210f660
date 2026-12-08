@@ -1,0 +1,20 @@
+CHANGELOG.md
+  h_a759e5206b5e79 9
+control/README.md
+  h_a759e5206b5e79 60
+docs/DATAMODELL.md
+  h_a759e5206b5e79 194,206
+docs/DECISIONS.md
+  h_a759e5206b5e79 1-14,171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f5ac0f0795219f52f9e12ab8724e4da71210f660",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
