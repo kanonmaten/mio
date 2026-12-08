@@ -403,11 +403,15 @@ final class MioWorkflowTests: XCTestCase {
             analysis: MioAnalysisCoordinator(), journal: MioDeletionJournal(storageURL: root.appendingPathComponent("operations.json")),
             systemActions: port, clearCredentials: {})
         let deleting = Task { await workflow.deleteContent(id: UUID()) }
-        while !gate.started { await Task.yield() }
+        // Both waits are bounded: a refused deletion must fail this test, not hold the suite
+        // until its timeout and hide every test after it.
+        for _ in 0..<20_000 where !gate.started { await Task.yield() }
+        XCTAssertTrue(gate.started, "the deletion reached its system action")
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         let session = MioSession(startedAt: start, endedAt: start.addingTimeInterval(60), captureMode: .lesson)
         let finalizing = Task { await workflow.finalizeLesson(session) }
-        while workflow.queuedCommands < 2 { await Task.yield() }
+        for _ in 0..<20_000 where workflow.queuedCommands < 2 { await Task.yield() }
+        XCTAssertGreaterThanOrEqual(workflow.queuedCommands, 2, "the lesson finalization is queued behind the deletion")
         finalizing.cancel()
         gate.release()
         let deleted = await deleting.value

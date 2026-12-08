@@ -30,12 +30,20 @@ final class MioProtectedFileWriterTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                               attributes: [.posixPermissions: 0o755])
+        let before = (try FileManager.default.attributesOfItem(atPath: root.path)[.posixPermissions] as? NSNumber)?.intValue
         let manager = WriterTemporaryFileManager(temporary: root)
         let url = root.appendingPathComponent("export.json")
         XCTAssertThrowsError(try MioProtectedFileWriter.write(Data("private".utf8), to: url, fileManager: manager))
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
         let attributes = try FileManager.default.attributesOfItem(atPath: root.path)
+        // Windows has no POSIX modes: Foundation reports the same synthetic value (0o700 for a
+        // directory) whatever the test sets, so what it can check is that nothing changed.
+        #if os(Windows)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, before)
+        #else
+        XCTAssertEqual(before, 0o755)
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o755)
+        #endif
     }
 }
 

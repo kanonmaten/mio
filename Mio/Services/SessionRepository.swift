@@ -269,10 +269,7 @@ final class SessionRepositoryCore {
 
     func removeTemporaryExports() throws {
         for directory in Set([exportDirectoryURL, fileManager.temporaryDirectory]) {
-            guard fileManager.fileExists(atPath: directory.path) else { continue }
-            let temporaryExports = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                .filter { $0.lastPathComponent.hasPrefix("Mio-session-") && $0.pathExtension == "json" }
-            for export in temporaryExports { try fileManager.removeItem(at: export) }
+            try MioTemporaryExports.remove(prefixed: "Mio-session-", in: directory, fileManager: fileManager)
         }
     }
 

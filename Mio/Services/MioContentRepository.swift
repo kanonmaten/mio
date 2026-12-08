@@ -192,10 +192,7 @@ final class MioContentRepositoryCore {
     /// Full local exports include sessions, so a session deletion removes them as well.
     func removeTemporaryExports() throws {
         for directory in Set([exportDirectoryURL, fileManager.temporaryDirectory]) {
-            guard fileManager.fileExists(atPath: directory.path) else { continue }
-            let temporaryExports = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                .filter { $0.lastPathComponent.hasPrefix("Mio-lokal-export-") && $0.pathExtension == "json" }
-            for export in temporaryExports { try fileManager.removeItem(at: export) }
+            try MioTemporaryExports.remove(prefixed: "Mio-lokal-export-", in: directory, fileManager: fileManager)
         }
     }
 
