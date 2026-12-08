@@ -168,11 +168,21 @@ try {
         $cleanup = "tjänsten kunde inte tas bort ($($_.Exception.Message)); datorn är inte återställd: sc.exe stop $service ; sc.exe delete $service"
         $reason = if ($reason) { "$reason`n$cleanup" } else { $cleanup }
     }
-    if ($kept) {
-        Copy-Item -LiteralPath $envKept -Destination $envFile -Force
-        Remove-Item -LiteralPath $envKept -Force
-    } elseif (Test-Path -LiteralPath $envFile) {
-        Remove-Item -LiteralPath $envFile -Force
+    # The file is put back after the service is gone, and its own failure is caught too: a restore
+    # that throws would otherwise end the script without a sentence saying what is left where. The
+    # service reads gateway.env once, when it starts, so a service the cleanup could not remove keeps
+    # the settings it started with either way.
+    try {
+        if ($kept) {
+            Copy-Item -LiteralPath $envKept -Destination $envFile -Force
+            Remove-Item -LiteralPath $envKept -Force
+        } elseif (Test-Path -LiteralPath $envFile) {
+            Remove-Item -LiteralPath $envFile -Force
+        }
+    } catch {
+        $ok = $false
+        $restore = "den riktiga gateway.env kunde inte ställas tillbaka ($($_.Exception.Message)); kopian ligger i $envKept"
+        $reason = if ($reason) { "$reason`n$restore" } else { $restore }
     }
 }
 
