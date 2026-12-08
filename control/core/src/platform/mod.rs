@@ -13,9 +13,10 @@
 use std::any::Any;
 use std::path::{Path, PathBuf};
 
-use crate::command::Command;
+use crate::command::{Command, Unit, UnitAction};
 use crate::helper_client::HelperError;
 use crate::journal::{LogUnit, Read};
+use crate::settings::SettingsFile;
 use crate::status::{TimerStatus, UnitState};
 use crate::updates::Part;
 
@@ -102,6 +103,122 @@ pub trait PortOwner: Sync {
     /// A guard that cannot tell must answer `false`: passing a port it cannot verify would hand
     /// the service's token to whatever is listening.
     fn port_owned_by(&self, port: u16, account: &str) -> bool;
+}
+
+/// The programs the privileged side runs, by absolute path, so `PATH` cannot choose them.
+#[derive(Clone, Debug)]
+pub struct Programs {
+    /// The AI gateway's own binary, which checks its file before it is written.
+    pub gateway: PathBuf,
+    /// Tailscale, for `serve`, `status` and the pairing host name.
+    pub tailscale: PathBuf,
+    /// Pianissimo's model updater; `None` where this computer's installer has none.
+    pub update_model: Option<PathBuf>,
+}
+
+/// One program the privileged side runs, with the fixed words it takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramRun {
+    pub program: PathBuf,
+    pub arguments: Vec<&'static str>,
+}
+
+/// A command only Linux's installers provide, so the panel can say why instead of naming a program
+/// that is not there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unavailable {
+    /// Pianissimo's `update-model.sh`.
+    UpdateModel,
+    /// The systemd timer that runs it every night.
+    UpdateTimer,
+}
+
+/// The programs this computer's privileged side runs.
+pub fn programs() -> Programs {
+    #[cfg(unix)]
+    {
+        unix::programs()
+    }
+    #[cfg(windows)]
+    {
+        windows::programs()
+    }
+}
+
+/// The folder the settings files sit below: `/` on Linux, `%ProgramData%` on Windows, where the
+/// installers put them. `None` when this computer cannot tell, which the privileged side treats as
+/// "do not start" rather than guessing a folder.
+pub fn system_root() -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        Some(PathBuf::from("/"))
+    }
+    #[cfg(windows)]
+    {
+        windows::program_data()
+    }
+}
+
+/// What starts, stops or restarts `unit` on this computer, in the order it must run: one call on
+/// Linux, and on Windows a stop before a start, because `sc.exe` has no restart of its own.
+pub fn unit_runs(action: UnitAction, unit: Unit) -> Vec<ProgramRun> {
+    #[cfg(unix)]
+    {
+        unix::unit_runs(action, unit)
+    }
+    #[cfg(windows)]
+    {
+        windows::unit_runs(action, unit)
+    }
+}
+
+/// What turns the nightly model update on or off here, or `None` where this computer has no timer.
+pub fn timer_runs(on: bool) -> Option<Vec<ProgramRun>> {
+    #[cfg(unix)]
+    {
+        unix::timer_runs(on)
+    }
+    #[cfg(windows)]
+    {
+        windows::timer_runs(on)
+    }
+}
+
+/// What to answer a command this computer has no program for.
+pub fn unavailable(command: Unavailable) -> &'static str {
+    #[cfg(unix)]
+    {
+        unix::unavailable(command)
+    }
+    #[cfg(windows)]
+    {
+        windows::unavailable(command)
+    }
+}
+
+/// What to tell the user when the privileged side itself is not installed here.
+pub fn helper_missing() -> &'static str {
+    #[cfg(unix)]
+    {
+        unix::helper_missing()
+    }
+    #[cfg(windows)]
+    {
+        windows::helper_missing()
+    }
+}
+
+/// What to tell the user when one of the two settings files is not there, naming the installer this
+/// computer actually runs.
+pub fn not_installed(file: SettingsFile) -> &'static str {
+    #[cfg(unix)]
+    {
+        unix::not_installed(file)
+    }
+    #[cfg(windows)]
+    {
+        windows::not_installed(file)
+    }
 }
 
 /// The services' state and the nightly timer on this computer.

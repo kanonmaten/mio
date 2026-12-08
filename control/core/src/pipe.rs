@@ -1,0 +1,665 @@
+//! `\\.\pipe\mio-control`: how the panel asks the Windows service to do something it cannot do
+//! itself, and how that service answers. Both ends are here, so neither has to guess.
+//!
+//! The service runs as SYSTEM and creates the pipe with an access list that names SYSTEM and the
+//! user from its `--anvandare <SID>` argument, which `control/install.ps1 -Tjanst` writes onto the
+//! service's command line: nobody else can open it, and an argument that is not a SID makes the
+//! service refuse to start instead of falling back to a looser list. A client must also run in an
+//! interactive session: Session 0 belongs to services and scheduled tasks, and the panel never runs
+//! there, so a client that reports Session 0 is refused even with the user's own token.
+//!
+//! # Framing
+//!
+//! One connection carries one command, and the service closes the pipe after the answer, so a
+//! caller reads a whole answer and a failed call cannot be half-read from a previous one.
+//!
+//! ```text
+//! request   <payload length>\t<word>[\t<word>…]\n<payload>
+//! answer    <length>\tok\n<body>      the command succeeded; body is what the Linux helper prints
+//!           <length>\tfel\n<message>   it did not; message is the Swedish explanation it would print
+//! ```
+//!
+//! The words are the same arguments [`Command::parse`] takes (no path, no shell line), separated by
+//! tabs, which no word can contain: they are `Command::to_args`' own words. The payload is the
+//! command's stdin, `payload length` bytes, at most [`MAX_INPUT`] and only for the commands that
+//! [`Command::takes_stdin`] names. The header is at most [`MAX_ARGUMENTS`] bytes. Anything else is
+//! refused without running anything.
+
+use std::io::{Read, Write};
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError,
+    HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, FlushFileBuffers, OPEN_EXISTING, PIPE_ACCESS_DUPLEX};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId, GetNamedPipeClientSessionId, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+};
+use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject};
+
+use crate::command::Command;
+use crate::helper_client::HelperError;
+use crate::privileged::MAX_INPUT;
+
+/// The pipe both ends use. There is one, so the panel has nothing to discover.
+pub const PIPE_NAME: &str = r"\\.\pipe\mio-control";
+
+/// Largest header: `Command::to_args`' words, a length and the tabs between them.
+const MAX_ARGUMENTS: usize = 512;
+
+/// How long a call waits for the service to be free. A gateway trial holds the pipe while it talks
+/// to the provider, so the wait is generous; every other command answers at once.
+const CLIENT_WAIT: Duration = Duration::from_secs(180);
+
+/// How long "there is no pipe of that name" is read as "the service is between commands or starting
+/// up" rather than "the service is not installed".
+const MISSING_GRACE: Duration = Duration::from_secs(2);
+
+/// Largest answer: the vocabulary, a settings file or the pairing payload.
+const MAX_ANSWER: usize = 1024 * 1024;
+
+/// Runs one command and answers with what the Linux helper would print, or the Swedish reason it
+/// would not. The service passes [`crate::privileged::execute`]; a test passes its own.
+pub type Handler<'a> = &'a dyn Fn(&Command, &[u8]) -> Result<Vec<u8>, String>;
+
+// ---------------------------------------------------------------- the framing, without a pipe
+
+/// One command as the request line and payload a client writes.
+pub fn encode_request(command: &Command, stdin: Option<&[u8]>) -> Vec<u8> {
+    let payload = stdin.unwrap_or_default();
+    let words = command.to_args();
+    let mut request = format!("{}", payload.len()).into_bytes();
+    for word in &words {
+        request.push(b'\t');
+        request.extend_from_slice(word.as_bytes());
+    }
+    request.push(b'\n');
+    request.extend_from_slice(payload);
+    request
+}
+
+/// The command in a request's header, with the payload length it announced. `Err` holds the
+/// refusal a client reads back.
+pub fn parse_header(header: &[u8]) -> Result<(usize, Command), String> {
+    if header.len() > MAX_ARGUMENTS {
+        return Err("För långt kommando.".to_owned());
+    }
+    let text = std::str::from_utf8(header).map_err(|_| "Ogiltigt kommando.".to_owned())?;
+    let mut fields = text.split('\t');
+    let length: usize = fields.next().unwrap_or_default().parse().map_err(|_| "Ogiltigt kommando.".to_owned())?;
+    if length > MAX_INPUT {
+        return Err("För mycket indata.".to_owned());
+    }
+    let words: Vec<String> = fields.map(str::to_owned).collect();
+    let command = Command::parse(&words).map_err(str::to_owned)?;
+    // A payload for a command that takes none is refused rather than read and dropped: the panel
+    // never sends one, so it is either a bug or something trying the protocol on.
+    if length > 0 && !command.takes_stdin() {
+        return Err("Kommandot tar ingen indata.".to_owned());
+    }
+    Ok((length, command))
+}
+
+/// The answer a service writes: how many bytes follow, whether the command worked, then the bytes
+/// themselves. The length is what makes a truncated answer visible instead of silent.
+pub fn encode_answer(result: Result<Vec<u8>, String>) -> Vec<u8> {
+    let (status, body) = match result {
+        Ok(bytes) => ("ok", bytes),
+        Err(message) => ("fel", message.into_bytes()),
+    };
+    let mut answer = format!("{}\t{status}\n", body.len()).into_bytes();
+    answer.extend_from_slice(&body);
+    answer
+}
+
+/// An answer's first line: how many bytes of body follow, and whether the command worked.
+pub fn parse_answer_header(header: &[u8]) -> Result<(usize, bool), String> {
+    let invalid = || "Tjänsten svarade inte med ett svar panelen förstår.".to_owned();
+    let text = std::str::from_utf8(header).map_err(|_| invalid())?;
+    let (length, status) = text.split_once('\t').ok_or_else(invalid)?;
+    let length: usize = length.parse().map_err(|_| invalid())?;
+    match status {
+        "ok" if length <= MAX_ANSWER => Ok((length, true)),
+        "fel" if length <= MAX_ANSWER => Ok((length, false)),
+        _ => Err(invalid()),
+    }
+}
+
+// ---------------------------------------------------------------- the client
+
+/// Runs `command` through the service. `Err` is what the panel shows, in Swedish.
+pub fn call(command: &Command, stdin: Option<&[u8]>) -> Result<Vec<u8>, HelperError> {
+    let mut connection = connect().map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => HelperError::Missing,
+        // The pipe's access list names the user `install.ps1 -Tjanst` was run as, so this is a stale
+        // registration rather than a password: there is no password on this side of the panel.
+        std::io::ErrorKind::PermissionDenied => {
+            HelperError::Failed("Tjänsten släppte inte in panelen. Kör control/install.ps1 -Tjanst igen, som samma användare.".to_owned())
+        }
+        _ => HelperError::Failed("Tjänsten svarar inte. Starta om den: sc.exe start mio-control-service.".to_owned()),
+    })?;
+    connection
+        .write_all(&encode_request(command, stdin))
+        .and_then(|()| connection.flush())
+        .map_err(|_| HelperError::Failed("Kunde inte skicka kommandot till tjänsten.".to_owned()))?;
+    connection.read_answer().map_err(HelperError::Failed)?.map_err(HelperError::Failed)
+}
+
+/// Opens the pipe, waiting while the service is busy with another command.
+fn connect() -> std::io::Result<Connection> {
+    let name = wide(PIPE_NAME);
+    let (opened, deadline) = (Instant::now(), Instant::now() + CLIENT_WAIT);
+    loop {
+        // SAFETY: the name outlives the call, and the handle is either taken by `Connection` or
+        // closed by the loop below.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle != INVALID_HANDLE_VALUE && !handle.is_null() {
+            return Ok(Connection { handle });
+        }
+        // SAFETY: reads the error of the call above, on this thread.
+        let error = unsafe { GetLastError() };
+        match error {
+            // Every instance is serving a command; the service makes a new one when it is free.
+            ERROR_PIPE_BUSY if Instant::now() < deadline => {
+                // SAFETY: the name outlives the call; the timeout only decides how long it waits.
+                unsafe {
+                    windows_sys::Win32::System::Pipes::WaitNamedPipeW(name.as_ptr(), 5_000);
+                }
+            }
+            // No pipe of that name at all. Between two commands the service is briefly without an
+            // instance, so this is only "not installed" once the grace period has passed: within
+            // it, the service is either making the next instance or starting.
+            ERROR_FILE_NOT_FOUND if opened.elapsed() < MISSING_GRACE => std::thread::sleep(Duration::from_millis(50)),
+            _ => return Err(std::io::Error::from_raw_os_error(error as i32)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the server
+
+/// The pipe the service listens on: one instance at a time, with the access list the installer's
+/// SID argument names.
+pub struct Server {
+    attributes: SECURITY_ATTRIBUTES,
+    descriptor: PSECURITY_DESCRIPTOR,
+    /// The SID text from `--anvandare`, compared with each client's own token.
+    user: String,
+    /// Set by the service's stop handler; a pending connect gives up when it is.
+    stop: HANDLE,
+}
+
+impl Server {
+    /// `user` is the SID the installer put on the service's command line. An argument that is not a
+    /// SID makes this fail, and the service then refuses to start rather than listen for everyone.
+    pub fn new(user: &str, stop: HANDLE) -> Result<Self, String> {
+        // `D:P` removes inheritance from %ProgramData%, so only these two entries are left: SYSTEM,
+        // which runs the service, and the user, which runs the panel.
+        let sddl = wide(&format!("D:P(A;;FA;;;SY)(A;;FA;;;{user})"));
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: both strings outlive the call, and the descriptor is freed on drop.
+        let converted =
+            unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()) };
+        if converted == 0 || descriptor.is_null() {
+            return Err(format!("Kunde inte läsa användarens SID ({user}). Kör control/install.ps1 -Tjanst igen."));
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        Ok(Self { attributes, descriptor, user: user.to_owned(), stop })
+    }
+
+    /// Waits for a client. `None` means the service is stopping and the loop should end.
+    pub fn accept(&self) -> std::io::Result<Option<Connection>> {
+        let name = wide(PIPE_NAME);
+        // One instance at a time: every command is short except a gateway trial, and the panel sends
+        // one at a time per action.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                name.as_ptr(),
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                64 * 1024,
+                64 * 1024,
+                0,
+                &self.attributes,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            // SAFETY: reads the error of the call above.
+            return Err(unsafe { std::io::Error::from_raw_os_error(GetLastError() as i32) });
+        }
+        match connect_client(handle, self.stop) {
+            Ok(true) => Ok(Some(Connection { handle })),
+            Ok(false) => {
+                // SAFETY: the handle came from CreateNamedPipeW and is closed once.
+                unsafe {
+                    CloseHandle(handle);
+                }
+                Ok(None)
+            }
+            Err(error) => {
+                unsafe {
+                    CloseHandle(handle);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// The SID text the installer asked for, for the log line that says what the service listens for.
+    pub fn user(&self) -> &str {
+        &self.user
+    }
+}
+
+// A pipe handle belongs to the process, not to a thread, and this value is its only owner: the
+// service moves one to the thread that serves it, and no other thread touches it afterwards.
+unsafe impl Send for Server {}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if !self.descriptor.is_null() {
+            // SAFETY: the descriptor came from ConvertStringSecurityDescriptorToSecurityDescriptorW
+            // and is freed once.
+            unsafe {
+                windows_sys::Win32::Foundation::LocalFree(self.descriptor);
+            }
+        }
+    }
+}
+
+/// Waits for a client to connect. `Ok(false)` is the stop event.
+fn connect_client(handle: HANDLE, stop: HANDLE) -> std::io::Result<bool> {
+    // SAFETY: the event and the OVERLAPPED live until the wait below has returned, which is what
+    // makes the pending operation safe to look at.
+    unsafe {
+        let connected = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+        if connected.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut overlapped: OVERLAPPED = std::mem::zeroed();
+        overlapped.hEvent = connected;
+        let started = ConnectNamedPipe(handle, &mut overlapped);
+        let mut pending = started == 0;
+        if pending {
+            let error = GetLastError();
+            // A client that connected between the two calls needs no wait.
+            pending = error == ERROR_IO_PENDING;
+            if error == ERROR_PIPE_CONNECTED {
+                CloseHandle(connected);
+                return Ok(true);
+            }
+            if !pending {
+                CloseHandle(connected);
+                return Err(std::io::Error::from_raw_os_error(error as i32));
+            }
+        }
+        let events = [stop, connected];
+        let signalled = WaitForMultipleObjects(2, events.as_ptr(), 0, INFINITE);
+        if signalled == WAIT_OBJECT_0 {
+            // The service is stopping: take the pending connect back before the handle goes.
+            CancelIoEx(handle, &overlapped);
+            CloseHandle(connected);
+            return Ok(false);
+        }
+        if signalled != WAIT_OBJECT_0 + 1 {
+            CloseHandle(connected);
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut unused = 0u32;
+        let finished = GetOverlappedResult(handle, &overlapped, &mut unused, 0);
+        CloseHandle(connected);
+        if finished == 0 {
+            // A client that connected and left again is not a failure of the server.
+            let error = GetLastError();
+            return if error == ERROR_PIPE_CONNECTED {
+                Ok(true)
+            } else {
+                Err(std::io::Error::from_raw_os_error(error as i32))
+            };
+        }
+        Ok(true)
+    }
+}
+
+/// One connection: the command in it, and the answer written back. Closed when the value is
+/// dropped, which is also what tells the client the answer is complete.
+pub struct Connection {
+    handle: HANDLE,
+}
+
+impl Connection {
+    /// Reads one request and writes its answer. `handler` runs the command; the service passes
+    /// [`crate::privileged::execute`], a test passes its own.
+    pub fn serve(&mut self, user: &str, handler: Handler) -> std::io::Result<()> {
+        if !self.allowed_for(user) {
+            // Nothing is read from a client that is not the one the access list names: the command
+            // is refused, and the panel says the service would not talk to it.
+            let _ = std::io::Write::write_all(self, &encode_answer(Err("Tjänsten tog inte emot anropet.".to_owned())));
+            return Ok(());
+        }
+        let header = match self.read_line() {
+            Ok(header) => header,
+            Err(_) => {
+                let _ = std::io::Write::write_all(self, &encode_answer(Err("Kunde inte läsa kommandot.".to_owned())));
+                return Ok(());
+            }
+        };
+        let answer = match parse_header(&header) {
+            Ok((length, command)) => {
+                let mut payload = vec![0u8; length];
+                match self.read_exact_bytes(&mut payload) {
+                    Ok(()) => handler(&command, &payload),
+                    Err(_) => Err("Kunde inte läsa kommandot.".to_owned()),
+                }
+            }
+            Err(message) => Err(message),
+        };
+        let bytes = encode_answer(answer);
+        std::io::Write::write_all(self, &bytes)?;
+        // `DisconnectNamedPipe` throws away whatever the client has not read yet, so the answer is
+        // flushed first: that call returns once the client has taken it.
+        if unsafe { FlushFileBuffers(self.handle) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// Whether this client may be served: its own token must be the user the installer named, and
+    /// it must not be a Session 0 process.
+    fn allowed_for(&self, user: &str) -> bool {
+        // SAFETY: both calls only read, and write into locals that outlive them.
+        unsafe {
+            let (mut session, mut pid) = (0u32, 0u32);
+            if GetNamedPipeClientSessionId(self.handle, &mut session) == 0 || GetNamedPipeClientProcessId(self.handle, &mut pid) == 0 {
+                return false;
+            }
+            if session == 0 {
+                return false;
+            }
+            crate::platform::windows::process_sid_text(pid).is_some_and(|sid| sid.eq_ignore_ascii_case(user))
+        }
+    }
+
+    /// A line without its `\n`, at most [`MAX_ARGUMENTS`] bytes.
+    fn read_line(&mut self) -> std::io::Result<Vec<u8>> {
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        loop {
+            self.read_exact_bytes(&mut byte)?;
+            if byte[0] == b'\n' {
+                return Ok(line);
+            }
+            line.push(byte[0]);
+            if line.len() > MAX_ARGUMENTS {
+                return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
+            }
+        }
+    }
+
+    /// Reads the answer a service wrote: its length, its status, then exactly that many bytes.
+    fn read_answer(&mut self) -> Result<Result<Vec<u8>, String>, String> {
+        let header = self.read_line().map_err(|_| "Tjänsten gav inget svar.".to_owned())?;
+        let (length, ok) = parse_answer_header(&header)?;
+        let mut body = vec![0u8; length];
+        self.read_exact_bytes(&mut body).map_err(|_| "Svaret från tjänsten bröts.".to_owned())?;
+        Ok(match ok {
+            true => Ok(body),
+            false => Err(String::from_utf8_lossy(&body).trim_end_matches(['\r', '\n']).to_owned()),
+        })
+    }
+
+    fn read_exact_bytes(&mut self, buffer: &mut [u8]) -> std::io::Result<()> {
+        let mut filled = 0;
+        while filled < buffer.len() {
+            match self.read(&mut buffer[filled..])? {
+                0 => return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),
+                read => filled += read,
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Read for Connection {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        // SAFETY: the buffer is valid for `buffer.len()` bytes for the whole call.
+        unsafe {
+            overlapped(self.handle, |overlapped| {
+                windows_sys::Win32::Storage::FileSystem::ReadFile(self.handle, buffer.as_mut_ptr(), buffer.len() as u32, std::ptr::null_mut(), overlapped)
+            })
+        }
+    }
+}
+
+impl Write for Connection {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        // SAFETY: the buffer is valid for `buffer.len()` bytes for the whole call.
+        unsafe {
+            overlapped(self.handle, |overlapped| {
+                windows_sys::Win32::Storage::FileSystem::WriteFile(self.handle, buffer.as_ptr(), buffer.len() as u32, std::ptr::null_mut(), overlapped)
+            })
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// As above: a connected pipe handle has no thread affinity, and one command is served on one
+// thread from start to finish.
+unsafe impl Send for Connection {}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from CreateNamedPipeW or CreateFileW and is closed once. The
+        // disconnect lets a client that is still reading see the end of the answer.
+        unsafe {
+            DisconnectNamedPipe(self.handle);
+            CloseHandle(self.handle);
+        }
+    }
+}
+
+/// One overlapped `ReadFile` or `WriteFile`, which is what a handle opened for overlapped I/O needs:
+/// the operation always reports its own byte count, and never a stale one from before it started.
+///
+/// # Safety
+///
+/// `start` must issue one I/O call on the same handle with the buffer it was given.
+unsafe fn overlapped(handle: HANDLE, start: impl FnOnce(*mut OVERLAPPED) -> i32) -> std::io::Result<usize> {
+    // SAFETY: the caller guarantees the buffer outlives the operation, and the event is closed on
+    // every path below.
+    unsafe {
+        let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+        if event.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut overlapped: OVERLAPPED = std::mem::zeroed();
+        overlapped.hEvent = event;
+        let started = start(&mut overlapped);
+        if started == 0 {
+            let error = GetLastError();
+            if error != ERROR_IO_PENDING {
+                CloseHandle(event);
+                return Err(std::io::Error::from_raw_os_error(error as i32));
+            }
+            let waited = WaitForSingleObject(event, INFINITE);
+            if waited != WAIT_OBJECT_0 && waited != WAIT_TIMEOUT {
+                CloseHandle(event);
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        let mut done = 0u32;
+        let finished = GetOverlappedResult(handle, &overlapped, &mut done, 0);
+        CloseHandle(event);
+        if finished == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(done as usize)
+    }
+}
+
+/// A manual-reset event the stop handler sets, which wakes [`Server::accept`] and every wait behind
+/// it.
+pub fn stop_event() -> HANDLE {
+    // SAFETY: takes no pointer that must outlive the call.
+    unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) }
+}
+
+/// Sets the event a pending accept waits on, so it gives up instead of holding the service open.
+///
+/// # Safety
+///
+/// `stop` must be a handle from [`stop_event`] that is still open: a closed handle number could
+/// belong to something else by now.
+pub unsafe fn request_stop(stop: HANDLE) -> bool {
+    // SAFETY: the caller guarantees the handle is the one `stop_event` made.
+    unsafe { SetEvent(stop) != 0 }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+// ---------------------------------------------------------------- the test of both ends
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::{Command, Unit, UnitAction};
+
+    #[test]
+    fn a_request_round_trips_through_its_framing() {
+        let command = Command::TrialModel { provider: "mistral", model: "mistral-small-2603".to_owned() };
+        let request = encode_request(&command, None);
+        let (header, payload) = request.split_at(request.iter().position(|byte| *byte == b'\n').unwrap());
+        let (length, parsed) = parse_header(header).unwrap();
+        assert_eq!(parsed, command);
+        assert_eq!((length, payload), (0, &b"\n"[..]), "the newline and no payload");
+        let with_stdin = encode_request(&Command::WriteVocabulary, Some(b"Ett ord\n"));
+        let end = with_stdin.iter().position(|byte| *byte == b'\n').unwrap();
+        let (length, parsed) = parse_header(&with_stdin[..end]).unwrap();
+        assert_eq!((parsed, length, &with_stdin[end + 1..]), (Command::WriteVocabulary, 8, &b"Ett ord\n"[..]));
+    }
+
+    #[test]
+    fn anything_that_is_not_a_command_is_refused() {
+        assert!(parse_header(b"0").is_err(), "no words at all");
+        assert!(parse_header(b"0\troot\tsh\t-c\tid").is_err());
+        assert!(parse_header(b"x\tread\tordlista").is_err());
+        assert!(parse_header(b"999999999\tread\tordlista").is_err());
+        assert_eq!(parse_header(b"0\tread\tordlista").map(|(_, command)| command), Ok(Command::ReadVocabulary));
+        assert_eq!(parse_header(b"0\tservice\trestart\tmio-gateway.service").map(|(_, command)| command), Ok(Command::Unit(UnitAction::Restart, Unit::Gateway)));
+        // A header longer than the limit never reaches the parser, and one that is not text is not
+        // a command either.
+        assert!(parse_header(&vec![b'0'; MAX_ARGUMENTS + 1]).is_err());
+        assert!(parse_header(b"0\tread\t\xff").is_err());
+    }
+
+    #[test]
+    fn an_answer_says_whether_it_worked() {
+        let ok = encode_answer(Ok(b"{\"ok\":1}\n".to_vec()));
+        let (header, body) = ok.split_at(ok.iter().position(|byte| *byte == b'\n').unwrap());
+        assert_eq!(parse_answer_header(header), Ok((9, true)));
+        assert_eq!(&body[1..], b"{\"ok\":1}\n");
+        let refused = encode_answer(Err("Fel.".to_owned()));
+        let (header, body) = refused.split_at(refused.iter().position(|byte| *byte == b'\n').unwrap());
+        assert_eq!(parse_answer_header(header), Ok((4, false)));
+        assert_eq!(&body[1..], b"Fel.");
+        // A length that is not a number, a status nobody uses and a header that is not text are
+        // all answers the panel refuses to guess at.
+        for header in [&b"vet inte"[..], b"4\tokx", b"4", b"999999999\tok"] {
+            assert!(parse_answer_header(header).is_err(), "{header:?}");
+        }
+    }
+
+    /// Both ends over a real pipe, with the access list and the session check `control/install.ps1`
+    /// would set up, and with the stop event. One test, because there is one pipe name: two of them
+    /// would answer each other's connections.
+    #[test]
+    fn the_pipe_carries_a_command_and_says_no_to_the_wrong_caller() {
+        let user = crate::platform::windows::current_user_sid().expect("the current user's SID");
+        let handler = |command: &Command, stdin: &[u8]| -> Result<Vec<u8>, String> {
+            match command {
+                // The one kind of command that carries a payload.
+                Command::WriteVocabulary => Ok(format!("ord {} {}", stdin.len(), command.group()).into_bytes()),
+                _ => Err("Nej.".to_owned()),
+            }
+        };
+
+        // A command with a payload, answered by the handler.
+        let server = Server::new(&user, stop_event()).expect("the access list");
+        let served = user.clone();
+        let service = std::thread::spawn(move || {
+            let mut connection = server.accept().expect("a client").expect("not stopping");
+            connection.serve(&served, &handler).expect("served");
+        });
+        // The service thread makes the instance, so the client may be early.
+        assert_eq!(call(&Command::WriteVocabulary, Some(b"abc")).expect("an answer"), b"ord 3 write");
+        service.join().expect("the service thread");
+
+        // A command the handler refuses is an answer with the Swedish message in it, not a broken
+        // pipe: that is what the panel shows when the gateway, say, says no.
+        let server = Server::new(&user, stop_event()).expect("the access list");
+        let served = user.clone();
+        let service = std::thread::spawn(move || {
+            let mut connection = server.accept().expect("a client").expect("not stopping");
+            connection.serve(&served, &handler).expect("served");
+        });
+        let error = call(&Command::TrialModel { provider: "groq", model: "fails".to_owned() }, None).expect_err("refused");
+        assert!(error.to_string().contains("Nej."), "{error}");
+        service.join().expect("the service thread");
+
+        // A client whose token is not the user the installer named is refused, and nothing it sent
+        // is read.
+        let server = Server::new(&user, stop_event()).expect("the access list");
+        let nobody = |_: &Command, _: &[u8]| Ok(Vec::new());
+        let service = std::thread::spawn(move || {
+            let mut connection = server.accept().expect("a client").expect("not stopping");
+            connection.serve("S-1-5-18", &nobody).expect("served");
+        });
+        assert!(call(&Command::ReadVocabulary, None).is_err());
+        service.join().expect("the service thread");
+
+        // The stop event ends a wait for a client that never comes, which is what makes
+        // `sc.exe stop` return instead of hanging.
+        let stop = stop_event();
+        let server = Server::new(&user, stop).expect("the access list");
+        // SAFETY: `stop` came from `stop_event` above and is still open.
+        assert!(unsafe { request_stop(stop) });
+        assert!(server.accept().expect("no error").is_none());
+    }
+
+    #[test]
+    fn a_service_without_a_usable_sid_refuses_to_start() {
+        let stop = stop_event();
+        assert!(Server::new("inte-en-sid", stop).is_err());
+        assert!(Server::new("S-1-5-21-1-2-3-1001", stop).is_ok());
+    }
+}

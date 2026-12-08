@@ -17,6 +17,10 @@ pub mod http;
 pub mod journal;
 pub mod pairing;
 pub mod platform;
+// The named pipe the Windows service listens on, with both ends in it so neither has to guess.
+#[cfg(windows)]
+pub mod pipe;
+pub mod privileged;
 pub mod probe;
 pub mod settings;
 pub mod setup;

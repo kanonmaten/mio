@@ -25,6 +25,44 @@ pub const GATEWAY: &str = "/opt/mio-gateway/mio-gateway";
 /// Where `transcription-server/install.sh` puts the model updater.
 pub const UPDATE_MODEL: &str = "/opt/mio-transcription/update-model.sh";
 
+/// The same programs as [`Programs`], for the privileged side.
+pub fn programs() -> super::Programs {
+    super::Programs {
+        gateway: PathBuf::from(GATEWAY),
+        tailscale: PathBuf::from(TAILSCALE),
+        update_model: Some(PathBuf::from(UPDATE_MODEL)),
+    }
+}
+
+/// `systemctl <verb> <unit>`: one call, because systemd has a verb for each of the three.
+pub fn unit_runs(action: crate::command::UnitAction, unit: crate::command::Unit) -> Vec<super::ProgramRun> {
+    vec![super::ProgramRun { program: PathBuf::from(SYSTEMCTL), arguments: vec![action.verb(), unit.name()] }]
+}
+
+/// `systemctl enable|disable --now mio-pianissimo-update.timer`.
+pub fn timer_runs(on: bool) -> Option<Vec<super::ProgramRun>> {
+    let verb = if on { "enable" } else { "disable" };
+    Some(vec![super::ProgramRun { program: PathBuf::from(SYSTEMCTL), arguments: vec![verb, "--now", UPDATE_TIMER] }])
+}
+
+/// The installers here provide both, so nothing asks this.
+pub fn unavailable(_command: super::Unavailable) -> &'static str {
+    "Det kommandot går inte på den här datorn."
+}
+
+/// Where `control/install.sh` puts the helper, which is what a missing install means here.
+pub fn helper_missing() -> &'static str {
+    "Mio Kontrolls hjälpare är inte installerad. Kör control/install.sh."
+}
+
+/// What the two installers say when their file is missing.
+pub fn not_installed(file: crate::settings::SettingsFile) -> &'static str {
+    match file {
+        crate::settings::SettingsFile::Gateway => "AI-gatewayen är inte installerad. Kör server/install.sh först.",
+        crate::settings::SettingsFile::Transcription => "Pianissimo är inte installerat. Kör transcription-server/install.sh först.",
+    }
+}
+
 /// `$XDG_CONFIG_HOME`, or `~/.config`.
 pub fn config_home() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
