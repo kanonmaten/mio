@@ -48,8 +48,11 @@ function Sc([string[]]$scArguments) {
 # The two answers from sc.exe that need more than its own sentence.
 function ServiceHint([int]$code) {
     switch ($code) {
-        { $_ -eq 5 -or $_ -eq 1073 } {
+        5 {
             'Kör raden i en PowerShell som administratör: att skapa en tjänst kräver det.'
+        }
+        1073 {
+            'Tjänsten finns redan. Ta bort den med sc.exe delete först om den ska registreras om.'
         }
         1072 {
             'Tjänsten är markerad för borttagning. Stäng fönstret Tjänster (och allt annat som har det öppet) och kör om; hjälper inte det, starta om datorn.'
@@ -101,6 +104,7 @@ if ($Tjanst) {
     # Windows PowerShell 5.1 re-quotes, and a path with spaces can arrive mangled there: that is what
     # left the first run on this computer with nothing but "Kunde inte skapa tjänsten".
     $registered = RegisteredCommand $service
+    $replaced = $false
     # An empty answer means the query found nothing, not that it failed: a failed query throws and
     # stops the script here, so a service that is there but unreadable never ends up recreated.
     if ($registered -ne $binPath) {
@@ -110,6 +114,7 @@ if ($Tjanst) {
             if ($removed.Code -ne 0) {
                 Fail "Kunde inte ta bort den gamla tjänsten $service. sc.exe svarade:`n$($removed.Text)`n$(ServiceHint $removed.Code)"
             }
+            $replaced = $true
         }
         try {
             New-Service -Name $service -BinaryPathName $binPath -DisplayName 'Mio Kontrolls tjänst' -StartupType Automatic -ErrorAction Stop | Out-Null
@@ -118,7 +123,8 @@ if ($Tjanst) {
             # delete above, which doesn't finish until whatever holds it (the Services window,
             # typically) lets go. sc.exe query names that state; the message alone doesn't.
             $hint = ServiceHint (Sc @('query', $service)).Code
-            Fail "Kunde inte skapa tjänsten $service. $($_.Exception.Message)`n$hint"
+            $gone = if ($replaced) { "`nDen gamla registreringen togs bort innan den här raden; kör om så skapas tjänsten igen." } else { '' }
+            Fail "Kunde inte skapa tjänsten $service. $($_.Exception.Message)`n$hint$gone"
         }
     }
     # What the service manager stored, not what was intended: a command line it has mangled would
