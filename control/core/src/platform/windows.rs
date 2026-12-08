@@ -128,13 +128,14 @@ fn task_status_word(text: &str) -> Option<&str> {
 }
 
 /// The words the scheduler prints for a task, in the UI language of the computer it runs on. The
-/// English ones are mapped here; a Windows with another language answers `Unknown` until its words
-/// are added, which is honest rather than a guess in either direction.
+/// panel is Swedish, so the English and Swedish words are here; a Windows in another language
+/// answers `Unknown` until its words are added, which is honest rather than a guess in either
+/// direction. A word that never appears costs nothing, and a missing one is visible as "Okänt".
 fn task_state_from_word(word: &str) -> UnitState {
-    match word.to_ascii_lowercase().as_str() {
-        "running" => UnitState::Running,
-        "queued" => UnitState::Starting,
-        "ready" | "disabled" => UnitState::Stopped,
+    match word.to_lowercase().as_str() {
+        "running" | "körs" => UnitState::Running,
+        "queued" | "köad" => UnitState::Starting,
+        "ready" | "klar" | "redo" | "disabled" | "inaktiverad" => UnitState::Stopped,
         _ => UnitState::Unknown,
     }
 }
@@ -969,8 +970,12 @@ mod tests {
         assert_eq!(task_state(&answered(0, &line("Ready"))), UnitState::Stopped);
         assert_eq!(task_state(&answered(0, &line("Disabled"))), UnitState::Stopped);
         assert_eq!(task_state(&answered(0, &line("Queued"))), UnitState::Starting);
-        // A language whose words are not in the table, rather than a guess in either direction.
-        assert_eq!(task_state(&answered(0, &line("Klar"))), UnitState::Unknown);
+        // The Swedish words the scheduler prints on a Swedish Windows, and a language whose words
+        // are not in the table: a guess in either direction is what this must not do.
+        assert_eq!(task_state(&answered(0, &line("Körs"))), UnitState::Running);
+        assert_eq!(task_state(&answered(0, &line("Klar"))), UnitState::Stopped);
+        assert_eq!(task_state(&answered(0, &line("Inaktiverad"))), UnitState::Stopped);
+        assert_eq!(task_state(&answered(0, &line("Bereit"))), UnitState::Unknown);
         // No such task: exit status 1 and nothing on stdout. Any other failure is unanswered, and so
         // is a success with no status field.
         assert_eq!(task_state(&answered(1, "")), UnitState::NotInstalled);
