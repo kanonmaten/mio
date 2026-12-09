@@ -2,7 +2,7 @@ use mio_gateway::config::load_config;
 use mio_gateway::model_profiles::key_fingerprint;
 use mio_gateway::tools::{
     approval_entry, check_configuration, environment_file, gateway_env, pairing_payload, pairing_qr, pairing_text,
-    reviewed_models, tailscale_host,
+    reviewed_models, tailscale_host, without_byte_order_mark,
 };
 use serde_json::{Value, json};
 
@@ -217,6 +217,23 @@ fn environment_files_are_read_like_systemd_reads_them() {
 }
 
 #[test]
+fn a_byte_order_mark_from_a_powershell_pipe_never_reaches_a_key() {
+    // PowerShell 5.1 wrote this file before MIO-100: the mark sits in front of the value, and a
+    // doubled mark (the file's own plus the pipe's) can sit in front of the name too.
+    let variables = environment_file(
+        "\u{feff}MISTRAL_API_KEY=\u{feff}sk-test\r\n\u{feff}PORT=8787\r\nQ=\"\u{feff}quoted\"\r\nD=sk\u{feff}test\r\n");
+    assert_eq!(variables.get("MISTRAL_API_KEY").map(String::as_str), Some("sk-test"));
+    assert_eq!(variables.get("PORT").map(String::as_str), Some("8787"));
+    assert_eq!(variables.get("Q").map(String::as_str), Some("quoted"));
+    // Only a leading mark is a preamble; the rest of a key is left as it came.
+    assert_eq!(variables.get("D").map(String::as_str), Some("sk\u{feff}test"));
+    assert_eq!(environment_file("\u{feff}\u{feff}A=1\n").get("A").map(String::as_str), Some("1"));
+    assert_eq!(without_byte_order_mark("\u{feff}sk-test"), "sk-test");
+    assert_eq!(without_byte_order_mark("sk-test"), "sk-test");
+    assert_eq!(without_byte_order_mark("sk\u{feff}test"), "sk\u{feff}test");
+}
+
+#[test]
 fn the_reviewed_models_list_the_pairs_the_gateway_accepts() {
     let listed: Value = serde_json::from_str(&reviewed_models()).unwrap();
     assert_eq!(listed["providers"], json!(["groq", "anthropic", "mistral", "nvidia", "openai", "openrouter", "gemini", "bedrock"]));
@@ -251,4 +268,11 @@ fn the_installers_get_the_approval_line_from_the_gateway() {
     let groq = "GROQ_API_KEY=fixture-key\n";
     assert!(approval_entry(groq, "groq", "qwen/qwen3.8-27b").unwrap_err().contains("ingen kandidat"));
     assert!(approval_entry(&file, "okand", "x").unwrap_err().contains("Okänd leverantör"));
+}
+
+#[test]
+fn an_approval_ignores_a_byte_order_mark_in_the_value() {
+    let clean = format!("MISTRAL_API_KEY={KEY}\n");
+    let marked = format!("MISTRAL_API_KEY=\u{feff}{KEY}\n");
+    assert_eq!(approval_entry(&marked, "mistral", "mistral-small-2603"), approval_entry(&clean, "mistral", "mistral-small-2603"));
 }

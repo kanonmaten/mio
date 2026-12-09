@@ -179,21 +179,34 @@ pub fn pairing_qr(payload: &str) -> Result<String, String> {
     Ok(drawn)
 }
 
+/// Text without a leading byte-order mark. PowerShell 5.1 writes the preamble of
+/// `[Console]::OutputEncoding` ahead of a native program's standard input, and on a UTF-8 system
+/// that preamble is three bytes, so a piped key arrived as `\u{feff}` followed by the key. Trim
+/// does not treat the mark as whitespace, and the gateway then sent it in the `Authorization`
+/// header (MIO-100).
+pub fn without_byte_order_mark(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// The variables of an environment file, read the way systemd's `EnvironmentFile=` reads them:
 /// `#` and `;` start comment lines, the key and value are trimmed, and one pair of matching
 /// quotes around the value is removed. A later line overrides an earlier one.
 pub fn environment_file(text: &str) -> std::collections::BTreeMap<String, String> {
     let mut variables = std::collections::BTreeMap::new();
-    for line in text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line).trim()) {
+    for line in without_byte_order_mark(text).split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line).trim()) {
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else { continue };
-        let value = value.trim();
+        // A file written before MIO-100 holds the mark in front of the value, so it heals when it is
+        // read. The name and the quotes are covered too, since a doubled mark or a quoted value puts
+        // it somewhere other than the first character of the value.
+        let value = without_byte_order_mark(value.trim()).trim();
         let unquoted = ['"', '\''].iter().find_map(|quote| {
             value.strip_prefix(*quote)?.strip_suffix(*quote).filter(|_| value.len() >= 2)
         });
-        variables.insert(key.trim().to_owned(), unquoted.unwrap_or(value).to_owned());
+        let value = without_byte_order_mark(unquoted.unwrap_or(value)).trim();
+        variables.insert(without_byte_order_mark(key.trim()).trim().to_owned(), value.to_owned());
     }
     variables
 }
@@ -308,7 +321,8 @@ pub fn trial(text: &str, provider_id: &str, model: &str, transport: &dyn Transpo
 fn standard_input() -> Result<String, String> {
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes).map_err(|_| "Kunde inte läsa standard in.".to_owned())?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(without_byte_order_mark(&text).to_owned())
 }
 
 /// A random token the phone accepts: about 1 in 32,000 random tokens starts like a provider

@@ -215,6 +215,27 @@ if ($NyckelPaStdin) {
 }
 
 Step "Konfiguration $config"
+# An older installer piped the key through PowerShell 5.1, whose byte-order mark then sat in front of
+# the value (MIO-100). The gateway ignores it when it reads the file, but PowerShell's own pipe turns it
+# into "?" on the way into Prova, so the marks are taken out here once. Best effort, and only the ones
+# in front of a value and at the start of the file: a file that cannot be read as UTF-8 or written is
+# left as it is, since the gateway reads it either way.
+if (Test-Path -LiteralPath $config) {
+    try {
+        $stored = [Text.UTF8Encoding]::new($false, $true).GetString([IO.File]::ReadAllBytes($config))
+        # One expression: chaining two -replace operators makes PowerShell read the second one as part
+        # of the first one's arguments.
+        $cleaned = $stored -replace '(?m)(^|=)\uFEFF+', '$1'
+        # -eq is a linguistic comparison and ignores U+FEFF, so two strings that differ only by the
+        # mark compare equal; the ordinal one is what says whether there is anything to write.
+        if (-not [String]::Equals($cleaned, $stored, [StringComparison]::Ordinal)) {
+            [IO.File]::WriteAllText($config, $cleaned, [Text.UTF8Encoding]::new($false))
+            Write-Host 'Tog bort ett osynligt tecken som en äldre installation lade i konfigurationen.'
+        }
+    } catch {
+        Write-Host 'Kunde inte ta bort ett osynligt tecken ur konfigurationen; gatewayen läser den ändå.'
+    }
+}
 if ((Test-Path -LiteralPath $config) -and -not $replaceKey) {
     if (Get-Content -LiteralPath $config | Where-Object { $_ -match '^MIO_GATEWAY_TOKEN=(sk-|sk_|gsk_|aiza)' }) {
         Fail 'Gatewaytoken börjar som en leverantörsnyckel och godtas inte av telefonen. Kör ./install.ps1 -NyGroqNyckel; då får gatewayen en ny token, och du parar telefonen igen med ./mio-pair.ps1.'
