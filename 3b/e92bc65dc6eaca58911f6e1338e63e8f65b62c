@@ -1,0 +1,18 @@
+server/install.ps1
+  h_a759e5206b5e79 218-222,224-236
+server/src/tools.rs
+  h_a759e5206b5e79 201-203,208-209
+server/tests/tools.rs
+  h_a759e5206b5e79 221-224,227-230
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3be92bc65dc6eaca58911f6e1338e63e8f65b62c",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
