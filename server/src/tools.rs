@@ -198,12 +198,15 @@ pub fn environment_file(text: &str) -> std::collections::BTreeMap<String, String
             continue;
         }
         let Some((key, value)) = line.split_once('=') else { continue };
-        // A file written before MIO-100 holds the mark in the value, so it heals when it is read.
+        // A file written before MIO-100 holds the mark in front of the value, so it heals when it is
+        // read. The name and the quotes are covered too, since a doubled mark or a quoted value puts
+        // it somewhere other than the first character of the value.
         let value = without_byte_order_mark(value.trim()).trim();
         let unquoted = ['"', '\''].iter().find_map(|quote| {
             value.strip_prefix(*quote)?.strip_suffix(*quote).filter(|_| value.len() >= 2)
         });
-        variables.insert(key.trim().to_owned(), unquoted.unwrap_or(value).to_owned());
+        let value = without_byte_order_mark(unquoted.unwrap_or(value)).trim();
+        variables.insert(without_byte_order_mark(key.trim()).trim().to_owned(), value.to_owned());
     }
     variables
 }

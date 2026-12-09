@@ -218,14 +218,18 @@ fn environment_files_are_read_like_systemd_reads_them() {
 
 #[test]
 fn a_byte_order_mark_from_a_powershell_pipe_never_reaches_a_key() {
-    // PowerShell 5.1 wrote this file before MIO-100: the mark sits in front of both the name and the
-    // value, because it was piped in from [Console]::OutputEncoding's preamble.
-    let variables = environment_file("\u{feff}MISTRAL_API_KEY=\u{feff}sk-test\r\nPORT=8787\r\n");
+    // PowerShell 5.1 wrote this file before MIO-100: the mark sits in front of the value, and a
+    // doubled mark (the file's own plus the pipe's) can sit in front of the name too.
+    let variables = environment_file(
+        "\u{feff}MISTRAL_API_KEY=\u{feff}sk-test\r\n\u{feff}PORT=8787\r\nQ=\"\u{feff}quoted\"\r\nD=sk\u{feff}test\r\n");
     assert_eq!(variables.get("MISTRAL_API_KEY").map(String::as_str), Some("sk-test"));
     assert_eq!(variables.get("PORT").map(String::as_str), Some("8787"));
+    assert_eq!(variables.get("Q").map(String::as_str), Some("quoted"));
+    // Only a leading mark is a preamble; the rest of a key is left as it came.
+    assert_eq!(variables.get("D").map(String::as_str), Some("sk\u{feff}test"));
+    assert_eq!(environment_file("\u{feff}\u{feff}A=1\n").get("A").map(String::as_str), Some("1"));
     assert_eq!(without_byte_order_mark("\u{feff}sk-test"), "sk-test");
     assert_eq!(without_byte_order_mark("sk-test"), "sk-test");
-    // Only a leading mark is a preamble; the rest of a key is left as it came.
     assert_eq!(without_byte_order_mark("sk\u{feff}test"), "sk\u{feff}test");
 }
 
