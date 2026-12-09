@@ -215,6 +215,16 @@ if ($NyckelPaStdin) {
 }
 
 Step "Konfiguration $config"
+# An older installer piped the key through PowerShell 5.1, whose byte-order mark then sat in the file
+# in front of the value (MIO-100). The gateway ignores it when it reads the file, but PowerShell's own
+# pipe turns it into "?" on the way into Prova, so it is taken out here once.
+if (Test-Path -LiteralPath $config) {
+    $stored = [IO.File]::ReadAllText($config)
+    if ($stored.Contains([char]0xFEFF)) {
+        [IO.File]::WriteAllText($config, $stored.Replace([string][char]0xFEFF, ''), [Text.UTF8Encoding]::new($false))
+        Write-Host 'Tog bort ett osynligt tecken som en äldre installation lade i konfigurationen.'
+    }
+}
 if ((Test-Path -LiteralPath $config) -and -not $replaceKey) {
     if (Get-Content -LiteralPath $config | Where-Object { $_ -match '^MIO_GATEWAY_TOKEN=(sk-|sk_|gsk_|aiza)' }) {
         Fail 'Gatewaytoken börjar som en leverantörsnyckel och godtas inte av telefonen. Kör ./install.ps1 -NyGroqNyckel; då får gatewayen en ny token, och du parar telefonen igen med ./mio-pair.ps1.'
