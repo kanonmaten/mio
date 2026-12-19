@@ -1,3 +1,15 @@
+## Cubics gratistak är en pott av granskade rader, 2026-12-19
+
+[MIO-86](https://linear.app/kanonmaten/issue/MIO-86) ändrade `cubic.yaml` när granskningarna slutade komma, men beslutet hamnade aldrig i den här filen. Avsnittet [Cubic granskar i stället för CodeRabbit](#cubic-granskar-i-stället-för-coderabbit-2026-12-07) säger dessutom att Cubic granskar publika repon ”gratis utan det taket”: det stämde för CodeRabbits tak per timme, men Cubic har ett eget tak. Gratis för ett publikt repo gäller inom en fair-use-pott som mäts i **granskade rader**, alltså de ändrade rader som faktiskt granskats i slutförda granskningar ([MIO-101](https://linear.app/kanonmaten/issue/MIO-101), källa: <https://docs.cubic.dev/account/ai-review-usage>).
+
+**Valet:** `incremental_commits: false` och `check_drafts: false` i `cubic.yaml`, som MIO-86 bestämde. PR:en granskas en gång när den lämnar utkast, och en senare push begärs med `@cubic-dev-ai incremental review`, som bara granskar och räknar de nya raderna. `@cubic-dev-ai review this PR` gör en hel granskning som räknar om hela diffen och hör till när Cubic har hoppat över granskningen, inte till varje rättelsepush. En avbruten eller misslyckad granskning räknas inte, och en Ultrareview räknas tre gånger.
+
+**Bortvalt:** att låta varje push utlösa en ny granskning av hela diffen (`incremental_commits: true`) — tre stora PR:ar som pushades flera gånger under en kväll tömde potten, och kontrollen `cubic · AI code reviewer` stod `in_progress` i över en timme på fyra PR:ar; att köpa en betald plan för fler rader — onödigt så länge tempot är normal OSS-förvaltning, som potten är dimensionerad för; att be om hel omgranskning vid varje rättelse för säkerhets skull — varje sådan begäran räknar om rader som redan granskats.
+
+**Följd:** när potten är tom pausas nya granskningar, medan övriga funktioner (CLI, kodbasgranskningar, wikier) har egna gränser och inte påverkas. Då väntar man i stället för att skicka fler begäranden, och om blockeringen ser fel ut e-postar man contact@cubic.dev med organisation, repo och PR-länk, som cubics dokumentation ber om. `CLAUDE.md`:s git-regel säger nu samma sak, så att en agent inte tömmer potten igen. `cubic.yaml` är oförändrad.
+
+**Inte provat:** pottens storlek publiceras inte, så hur många stora PR:ar den räcker till är okänt, och den faktiska räkningen syns bara i cubics egen användningsvy (Settings → Usage), som inte är läst här.
+
 ## Pris som saknas är inte noll, 2026-12-08
 
 De tre granskade Bedrock-paren saknar pris i tabellen i `server/src/model_profiles.rs` ([MIO-77](https://linear.app/kanonmaten/issue/MIO-77)). Kreditmätaren skrev ändå "$0,00 av $20,00 i 2026-11 (0 %)" med "Inom gränsen", och `/v2/status` summerade raderna till `estimatedCost: 0.0`, så en månad som bara gick till Bedrock såg ut som en månad utan kostnad.
@@ -123,6 +135,8 @@ Användarens beslut 2026-12-07 ([MIO-85](https://linear.app/kanonmaten/issue/MIO
 | Byten i ordning: Cubic installeras och granskar en PR först, sedan byts branchskyddet, CodeRabbit kopplas bort sist | En obligatorisk kontroll vars app är bortkopplad rapporterar aldrig, och då kan ingen PR slås ihop. Samma fälla som när kravet flyttades från US-appen till EU-appen 2026-12-07. | Byta allt på en gång (en PR som står stilla tills appen är tillbaka) |
 
 Bytet genomfördes samma kväll, i den ordningen: `cubic · AI code reviewer` (appen `cubic-dev-ai`) var grön på #70 innan regeln ändrades, och sedan bytte branchskyddet `CodeRabbit` (app 3307191) mot den kontrollen, tog bort kravet på ett godkännande och behöll `requiresConversationResolution`. En öppen granskningstråd stoppar alltså fortfarande en sammanslagning, och det är den grinden som gäller nu, inte ett godkännande.
+
+Uppdaterat 2026-12-19: ”gratis utan det taket” i tabellen ovan gällde CodeRabbits tak per timme. Cubic har en egen fair-use-pott mätt i granskade rader, se [Cubics gratistak är en pott av granskade rader](#cubics-gratistak-är-en-pott-av-granskade-rader-2026-12-19).
 
 CodeRabbits avsnitt nedan står kvar som historia. Där de säger att `CodeRabbit` är ett krav för `main`, eller att en PR väntar på dess godkännande, gäller i stället det här avsnittet.
 
