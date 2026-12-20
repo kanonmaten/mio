@@ -14,6 +14,23 @@
 //! panel never runs there, so a client that reports Session 0 is refused even with the user's own
 //! token.
 //!
+//! The SID is not enough on its own: any process running as the user holds that SID, and the
+//! service runs as SYSTEM, so a same-user process that is not the panel could otherwise ask for
+//! everything the panel may ask for, including the pairing payload with both service tokens
+//! ([MIO-102](https://linear.app/kanonmaten/issue/MIO-102)). The service therefore also checks the
+//! client's binary: the image path of the connecting process and the SHA-256 of that file must
+//! match the registration [`RegisteredClient`] loads from `%ProgramData%\Mio\mio-control-klient`,
+//! which `control/install.ps1 -Tjanst` writes elevated and which only SYSTEM and Administrators can
+//! write. A client that fails any check is refused before anything is read from the pipe.
+//!
+//! # Deadlines
+//!
+//! One connection holds the only pipe instance, so every wait on it is bounded by one absolute
+//! deadline per phase — the whole header read, the whole payload read, and the whole answer with
+//! the wait for the client to take it — never a fresh timeout per byte. A client that drip-feeds
+//! one byte at a time, or that never reads the answer, is disconnected when its phase's deadline
+//! passes instead of holding the instance open.
+//!
 //! # Framing
 //!
 //! One connection carries one command, and the service closes the pipe after the answer, so a
@@ -32,16 +49,17 @@
 //! refused without running anything.
 
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError,
-    HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, GENERIC_READ,
+    GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FlushFileBuffers, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+    CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
@@ -63,13 +81,16 @@ const LOCAL_SYSTEM: &str = "S-1-5-18";
 /// Largest header: `Command::to_args`' words, a length and the tabs between them.
 const MAX_ARGUMENTS: usize = 512;
 
-/// How long a call waits for the service to be free. A gateway trial holds the pipe while it talks
-/// to the provider, so the wait is generous; every other command answers at once.
+/// How long a call waits for the service to be free, and how long one read or write phase of the
+/// call may take. A gateway trial holds the pipe while it talks to the provider, so the wait is
+/// generous; every other command answers at once.
 const CLIENT_WAIT: Duration = Duration::from_secs(180);
 
-/// How long the service waits for a client that has connected to send its command, and for that
-/// client to take the answer. A client that says nothing is dropped, because one connection holds
-/// the only instance.
+/// How long one phase on the service side may take: the whole header read, the whole payload read,
+/// and the whole answer with the wait for the client to take it. Each phase gets one absolute
+/// deadline from when it starts, not a fresh wait per byte, so a client that says nothing, drip-
+/// feeds or never reads is dropped when the deadline passes — one connection holds the only
+/// instance.
 const SERVICE_WAIT: Duration = Duration::from_secs(30);
 
 /// How long "there is no pipe of that name" is read as "the service is between commands or starting
@@ -82,6 +103,127 @@ const MAX_ANSWER: usize = 1024 * 1024;
 /// Runs one command and answers with what the Linux helper would print, or the Swedish reason it
 /// would not. The service passes [`crate::privileged::execute`]; a test passes its own.
 pub type Handler<'a> = &'a dyn Fn(&Command, &[u8]) -> Result<Vec<u8>, String>;
+
+// ---------------------------------------------------------------- the registered client
+
+/// The panel binary the service serves, as `control/install.ps1 -Tjanst` registered it: the
+/// absolute path of the panel's image and the SHA-256 of that file. A client is served only when
+/// its own process image is that path and the file there still hashes to that value, so a
+/// same-user process that is not the panel is refused before anything is read from the pipe. The
+/// registration lives in `%ProgramData%\Mio\mio-control-klient`, which only SYSTEM and
+/// Administrators can write; the installing user may read it, so a `--utan-tjanst` console run
+/// can load it too. The file holds no secret — the hash of a binary anyone can hash — and the
+/// write list is the boundary that matters.
+pub struct RegisteredClient {
+    path: String,
+    hash: [u8; 32],
+}
+
+impl RegisteredClient {
+    /// The registration file below the system root (`%ProgramData%` on Windows).
+    fn file(root: &Path) -> PathBuf {
+        root.join("Mio").join("mio-control-klient")
+    }
+
+    /// Reads the registration `install.ps1` wrote: exactly two lines, the panel's absolute path
+    /// and the SHA-256 of that file as 64 hex digits. Anything else is refused, because a
+    /// registration that cannot be parsed exactly is not one to trust; a service without a
+    /// readable registration refuses to start rather than serve every same-user process.
+    pub fn load(root: &Path) -> Result<Self, String> {
+        let file = Self::file(root);
+        let unreadable = || {
+            format!(
+                "Kunde inte läsa registreringen av panelen ({}). Kör control/install.ps1 -Tjanst i en PowerShell som administratör.",
+                file.display()
+            )
+        };
+        let text = std::fs::read_to_string(&file).map_err(|_| unreadable())?;
+        let mut lines = text.lines();
+        let (Some(path), Some(hash), None) = (lines.next(), lines.next(), lines.next()) else {
+            return Err(unreadable());
+        };
+        if !Path::new(path).is_absolute() {
+            return Err(unreadable());
+        }
+        let hash = parse_hash(hash).ok_or_else(unreadable)?;
+        Ok(Self { path: path.to_owned(), hash })
+    }
+
+    /// Whether the process `pid` runs the registered image: its image path must be the registered
+    /// one and the file there must hash to the registered SHA-256. A process that cannot be asked
+    /// has no answer, which is a refusal rather than a match.
+    fn matches(&self, pid: u32) -> bool {
+        let Some(image) = crate::platform::windows::process_image_path(pid) else {
+            return false;
+        };
+        let Some(image) = image.to_str() else {
+            return false;
+        };
+        if !same_path(image, &self.path) {
+            return false;
+        }
+        let Ok(hash) = sha256_file(Path::new(image)) else {
+            return false;
+        };
+        constant_time_eq(&hash, &self.hash)
+    }
+}
+
+/// A SHA-256 as 64 hex digits, in either case (`Get-FileHash` prints uppercase).
+fn parse_hash(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut hash = [0u8; 32];
+    for (index, pair) in text.as_bytes().chunks(2).enumerate() {
+        let high = (pair[0] as char).to_digit(16)?;
+        let low = (pair[1] as char).to_digit(16)?;
+        hash[index] = ((high << 4) | low) as u8;
+    }
+    Some(hash)
+}
+
+/// Whether two Windows paths name the same file: case folds away and a `\\?\` prefix means the
+/// same path without it, so a registered path typed with different capitalisation still matches
+/// the image the process actually runs.
+fn same_path(left: &str, right: &str) -> bool {
+    fn folded(text: &str) -> impl Iterator<Item = char> + '_ {
+        text.trim_start_matches("\\\\?\\").chars().flat_map(char::to_lowercase)
+    }
+    folded(left).eq(folded(right))
+}
+
+/// The SHA-256 of the file at `path`, read in chunks so a large binary is never held whole.
+fn sha256_file(path: &Path) -> std::io::Result<[u8; 32]> {
+    use sha2::Digest as _;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let digest = hasher.finalize();
+    let mut hash = [0u8; 32];
+    hash.copy_from_slice(&digest);
+    Ok(hash)
+}
+
+/// Whether two slices hold the same bytes, compared without data-dependent timing: a hash check
+/// must not leak how many of its bytes matched.
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut different = 0u8;
+    for (&a, &b) in left.iter().zip(right.iter()) {
+        different |= a ^ b;
+    }
+    different == 0
+}
 
 // ---------------------------------------------------------------- the framing, without a pipe
 
@@ -168,6 +310,7 @@ pub fn call_at(name: &str, server_as: &str, command: &Command, stdin: Option<&[u
     // Before anything is sent: a pipe name can be taken by any process of the user, so a key or a
     // pairing payload only goes to the service that runs as SYSTEM.
     connection.verify_server(server_as).map_err(HelperError::Failed)?;
+    connection.begin_phase();
     connection
         .write_all(&encode_request(command, stdin))
         .and_then(|()| connection.flush())
@@ -195,7 +338,7 @@ fn connect(name: &str, wait: Duration) -> std::io::Result<Connection> {
             )
         };
         if handle != INVALID_HANDLE_VALUE && !handle.is_null() {
-            return Ok(Connection { handle, read_wait: wait });
+            return Ok(Connection { handle, phase_wait: wait, deadline: Instant::now() + wait });
         }
         // SAFETY: reads the error of the call above, on this thread.
         let error = unsafe { GetLastError() };
@@ -287,7 +430,7 @@ impl Server {
             return Err(unsafe { std::io::Error::from_raw_os_error(GetLastError() as i32) });
         }
         match connect_client(handle, self.stop) {
-            Ok(true) => Ok(Some(Connection { handle, read_wait: SERVICE_WAIT })),
+            Ok(true) => Ok(Some(Connection { handle, phase_wait: SERVICE_WAIT, deadline: Instant::now() + SERVICE_WAIT })),
             Ok(false) => {
                 // SAFETY: the handle came from CreateNamedPipeW and is closed once.
                 unsafe {
@@ -384,21 +527,32 @@ fn connect_client(handle: HANDLE, stop: HANDLE) -> std::io::Result<bool> {
 /// dropped, which is also what tells the client the answer is complete.
 pub struct Connection {
     handle: HANDLE,
-    /// How long one read or write may wait, so a client that connects and then says nothing cannot
-    /// hold the service for ever.
-    read_wait: Duration,
+    /// How long one phase may take: a whole header, a whole payload, or a whole answer with the
+    /// wait for the client to take it.
+    phase_wait: Duration,
+    /// The absolute deadline of the phase in progress. Every overlapped call waits only what
+    /// remains of it, so a client that drip-feeds one byte at a time cannot renew the wait: the
+    /// phase ends when the deadline passes, however many bytes have arrived.
+    deadline: Instant,
 }
 
 impl Connection {
+    /// Starts a new phase: the next read, write or answer wait gets the whole [`Self::phase_wait`]
+    /// from now, once — not per byte and not per overlapped call.
+    fn begin_phase(&mut self) {
+        self.deadline = Instant::now() + self.phase_wait;
+    }
+
     /// Reads one request and writes its answer. `handler` runs the command; the service passes
     /// [`crate::privileged::execute`], a test passes its own.
-    pub fn serve(&mut self, user: &str, handler: Handler) -> std::io::Result<()> {
-        if !self.allowed_for(user) {
-            // Nothing is read from a client that is not the one the access list names: the command
+    pub fn serve(&mut self, user: &str, client: &RegisteredClient, handler: Handler) -> std::io::Result<()> {
+        if let Err(message) = self.check_client(user, client) {
+            // Nothing is read from a client that is not the one the registration names: the command
             // is refused, and the panel says the service would not talk to it.
-            let _ = self.answer(Err("Tjänsten tog inte emot anropet.".to_owned()));
+            let _ = self.answer(Err(message));
             return Ok(());
         }
+        self.begin_phase();
         let header = match self.read_line() {
             Ok(header) => header,
             Err(_) => {
@@ -409,6 +563,8 @@ impl Connection {
         let answer = match parse_header(&header) {
             Ok((length, command)) => {
                 let mut payload = vec![0u8; length];
+                // The payload gets its own deadline, separate from the header's.
+                self.begin_phase();
                 match self.read_exact_bytes(&mut payload) {
                     Ok(()) => handler(&command, &payload),
                     Err(_) => Err("Kunde inte läsa kommandot.".to_owned()),
@@ -419,15 +575,49 @@ impl Connection {
         self.answer(answer)
     }
 
-    /// Writes the answer and waits until the client has taken it. `DisconnectNamedPipe` throws away
-    /// whatever has not been read, so every path that answers goes through here.
+    /// Writes the answer and waits until the client has taken it, all within one phase deadline.
+    /// Every path that answers goes through here, because `DisconnectNamedPipe` throws away
+    /// whatever has not been read.
     fn answer(&mut self, result: Result<Vec<u8>, String>) -> std::io::Result<()> {
+        self.begin_phase();
         std::io::Write::write_all(self, &encode_answer(result))?;
-        // SAFETY: the handle is this connection's own and is open until it is dropped.
-        if unsafe { FlushFileBuffers(self.handle) } == 0 {
-            return Err(std::io::Error::last_os_error());
+        self.wait_until_taken()
+    }
+
+    /// Waits until the client has taken the answer, bounded by the phase deadline.
+    /// `FlushFileBuffers` would do this wait with no timeout at all — it returns only when the
+    /// client has read everything written — so instead of flushing, this reads and discards what
+    /// the client sends: the protocol has the client send nothing after its request, so the reads
+    /// stay pending until the client closes its end (which it does once it has read the answer) or
+    /// the deadline passes. Returning at the first byte would be wrong — in a refusal the answer is
+    /// written before the request is read, so the client's own request bytes must not end the wait
+    /// and disconnect before the client has read the answer. A client that never reads is
+    /// disconnected at the deadline instead of holding the only instance for ever.
+    fn wait_until_taken(&mut self) -> std::io::Result<()> {
+        let mut byte = [0u8; 1];
+        loop {
+            // The deadline bounds the whole wait, however many bytes the client sends.
+            if Instant::now() >= self.deadline {
+                return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the phase deadline passed"));
+            }
+            // SAFETY: the buffer is valid for one byte for the whole call, as `overlapped` requires.
+            let read = unsafe {
+                overlapped(self.handle, self.deadline, |overlapped| {
+                    windows_sys::Win32::Storage::FileSystem::ReadFile(self.handle, byte.as_mut_ptr(), 1, std::ptr::null_mut(), overlapped)
+                })
+            };
+            match read {
+                // Something arrived from the client: read and discarded, and the wait goes on.
+                Ok(_) => continue,
+                // The client closed its end, which it does once it has read the answer.
+                Err(error)
+                    if error.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) || error.raw_os_error() == Some(ERROR_PIPE_NOT_CONNECTED as i32) =>
+                {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
         }
-        Ok(())
     }
 
     /// Whether the process on the other end is the service. A pipe name can be taken by any process
@@ -448,20 +638,31 @@ impl Connection {
         }
     }
 
-    /// Whether this client may be served: its own token must be the user the installer named, and
-    /// it must not be a Session 0 process.
-    fn allowed_for(&self, user: &str) -> bool {
+    /// Whether this client may be served: its own token must be the user the installer named, it
+    /// must not be a Session 0 process, and its image must be the registered panel binary. `Err`
+    /// is the refusal the client reads back.
+    fn check_client(&self, user: &str, client: &RegisteredClient) -> Result<(), String> {
+        const REFUSED: &str = "Tjänsten tog inte emot anropet.";
         // SAFETY: both calls only read, and write into locals that outlive them.
-        unsafe {
+        let (session, pid) = unsafe {
             let (mut session, mut pid) = (0u32, 0u32);
             if GetNamedPipeClientSessionId(self.handle, &mut session) == 0 || GetNamedPipeClientProcessId(self.handle, &mut pid) == 0 {
-                return false;
+                return Err(REFUSED.to_owned());
             }
-            if session == 0 {
-                return false;
-            }
-            crate::platform::windows::process_sid_text(pid).is_some_and(|sid| sid.eq_ignore_ascii_case(user))
+            (session, pid)
+        };
+        if session == 0 {
+            return Err(REFUSED.to_owned());
         }
+        if !crate::platform::windows::process_sid_text(pid).is_some_and(|sid| sid.eq_ignore_ascii_case(user)) {
+            return Err(REFUSED.to_owned());
+        }
+        // The SID alone would let any process of the user ask: the image must be the panel binary
+        // the installer registered, both its path and its SHA-256, checked before anything is read.
+        if !client.matches(pid) {
+            return Err("Tjänsten kände inte igen programmet som anropade den. Registrera panelen med control/install.ps1 -Tjanst, eller ett dev-bygge med -RegistreraKlient <sökväg>, i en PowerShell som administratör.".to_owned());
+        }
+        Ok(())
     }
 
     /// A line without its `\n`, at most [`MAX_ARGUMENTS`] bytes.
@@ -482,9 +683,11 @@ impl Connection {
 
     /// Reads the answer a service wrote: its length, its status, then exactly that many bytes.
     fn read_answer(&mut self) -> Result<Result<Vec<u8>, String>, String> {
+        self.begin_phase();
         let header = self.read_line().map_err(|_| "Tjänsten gav inget svar.".to_owned())?;
         let (length, ok) = parse_answer_header(&header)?;
         let mut body = vec![0u8; length];
+        self.begin_phase();
         self.read_exact_bytes(&mut body).map_err(|_| "Svaret från tjänsten bröts.".to_owned())?;
         Ok(match ok {
             true => Ok(body),
@@ -511,7 +714,7 @@ impl Read for Connection {
         }
         // SAFETY: the buffer is valid for `buffer.len()` bytes for the whole call.
         unsafe {
-            overlapped(self.handle, self.read_wait, |overlapped| {
+            overlapped(self.handle, self.deadline, |overlapped| {
                 windows_sys::Win32::Storage::FileSystem::ReadFile(self.handle, buffer.as_mut_ptr(), buffer.len() as u32, std::ptr::null_mut(), overlapped)
             })
         }
@@ -525,7 +728,7 @@ impl Write for Connection {
         }
         // SAFETY: the buffer is valid for `buffer.len()` bytes for the whole call.
         unsafe {
-            overlapped(self.handle, self.read_wait, |overlapped| {
+            overlapped(self.handle, self.deadline, |overlapped| {
                 windows_sys::Win32::Storage::FileSystem::WriteFile(self.handle, buffer.as_ptr(), buffer.len() as u32, std::ptr::null_mut(), overlapped)
             })
         }
@@ -553,11 +756,13 @@ impl Drop for Connection {
 
 /// One overlapped `ReadFile` or `WriteFile`, which is what a handle opened for overlapped I/O needs:
 /// the operation always reports its own byte count, and never a stale one from before it started.
+/// The wait is only what remains of `deadline`, so a phase ends when its deadline passes no matter
+/// how many bytes have arrived.
 ///
 /// # Safety
 ///
 /// `start` must issue one I/O call on the same handle with the buffer it was given.
-unsafe fn overlapped(handle: HANDLE, wait: Duration, start: impl FnOnce(*mut OVERLAPPED) -> i32) -> std::io::Result<usize> {
+unsafe fn overlapped(handle: HANDLE, deadline: Instant, start: impl FnOnce(*mut OVERLAPPED) -> i32) -> std::io::Result<usize> {
     // SAFETY: the caller guarantees the buffer outlives the operation, and the event is closed on
     // every path below.
     unsafe {
@@ -574,7 +779,7 @@ unsafe fn overlapped(handle: HANDLE, wait: Duration, start: impl FnOnce(*mut OVE
                 CloseHandle(event);
                 return Err(std::io::Error::from_raw_os_error(error as i32));
             }
-            let waited = WaitForSingleObject(event, wait.as_millis().min(u128::from(u32::MAX)) as u32);
+            let waited = WaitForSingleObject(event, remaining(deadline));
             // A peer that says nothing is given up on rather than waited for: one connection per
             // instance, so a silent client would otherwise hold the service.
             if waited == WAIT_TIMEOUT {
@@ -592,6 +797,13 @@ unsafe fn overlapped(handle: HANDLE, wait: Duration, start: impl FnOnce(*mut OVE
         }
         Ok(done as usize)
     }
+}
+
+/// What is left of `deadline`, as the milliseconds `WaitForSingleObject` takes. A deadline that
+/// has already passed waits zero milliseconds, so the call times out at once instead of renewing
+/// the wait.
+fn remaining(deadline: Instant) -> u32 {
+    deadline.saturating_duration_since(Instant::now()).as_millis().min(u128::from(u32::MAX)) as u32
 }
 
 /// A manual-reset event the stop handler sets, which wakes [`Server::accept`] and every wait behind
@@ -673,9 +885,20 @@ mod tests {
     }
 
     /// A pipe name of this process's own. On a computer where `control/install.ps1 -Tjanst` has
-    /// run, the real service owns `\.\pipe\mio-control`, and no test may send it a command.
+    /// run, the real service owns `\.\pipe\mio-control`, and no test may send it a command. The
+    /// counter keeps parallel tests from sharing one name, since a pipe serves one client at a
+    /// time and two tests would answer each other's connections.
     fn test_pipe() -> String {
-        format!(r"\\.\pipe\mio-control-test-{}", std::process::id())
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        format!(r"\\.\pipe\mio-control-test-{}-{serial}", std::process::id())
+    }
+
+    /// The registration that names this test binary, which is how a test client passes the image
+    /// check: in the tests the pipe's client and server are the same process.
+    fn own_registration() -> RegisteredClient {
+        let image = std::env::current_exe().expect("this binary's path");
+        RegisteredClient { path: image.to_string_lossy().into_owned(), hash: sha256_file(&image).expect("the hash of this binary") }
     }
 
     /// Both ends over a real pipe, with the access list and the session check `control/install.ps1`
@@ -702,9 +925,10 @@ mod tests {
         if crate::platform::windows::current_session() == Some(0) {
             let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
             let served = user.clone();
+            let client = own_registration();
             let service = std::thread::spawn(move || {
                 let mut connection = server.accept().expect("a client").expect("not stopping");
-                connection.serve(&served, &handler).expect("served");
+                connection.serve(&served, &client, &handler).expect("served");
             });
             let refused = call_at(&pipe, &user, &Command::ReadVocabulary, None).expect_err("refused");
             assert!(refused.to_string().contains("tog inte emot anropet"), "{refused}");
@@ -715,9 +939,10 @@ mod tests {
         // A command with a payload, answered by the handler.
         let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
         let served = user.clone();
+        let client = own_registration();
         let service = std::thread::spawn(move || {
             let mut connection = server.accept().expect("a client").expect("not stopping");
-            connection.serve(&served, &handler).expect("served");
+            connection.serve(&served, &client, &handler).expect("served");
         });
         // The service thread makes the instance, so the client may be early.
         assert_eq!(call_at(&pipe, &user, &Command::WriteVocabulary, Some(b"abc")).expect("an answer"), b"ord 3 write");
@@ -727,9 +952,10 @@ mod tests {
         // pipe: that is what the panel shows when the gateway, say, says no.
         let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
         let served = user.clone();
+        let client = own_registration();
         let service = std::thread::spawn(move || {
             let mut connection = server.accept().expect("a client").expect("not stopping");
-            connection.serve(&served, &handler).expect("served");
+            connection.serve(&served, &client, &handler).expect("served");
         });
         let error = call_at(&pipe, &user, &Command::TrialModel { provider: "groq", model: "fails".to_owned() }, None).expect_err("refused");
         assert!(error.to_string().contains("Nej."), "{error}");
@@ -740,9 +966,10 @@ mod tests {
         // from connecting at all is the kernel's job and cannot be seen from inside this process.
         let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
         let nobody = |_: &Command, _: &[u8]| Ok(Vec::new());
+        let client = own_registration();
         let service = std::thread::spawn(move || {
             let mut connection = server.accept().expect("a client").expect("not stopping");
-            connection.serve("S-1-5-18", &nobody).expect("served");
+            connection.serve("S-1-5-18", &client, &nobody).expect("served");
         });
         let refused = call_at(&pipe, &user, &Command::ReadVocabulary, None).expect_err("refused");
         assert!(refused.to_string().contains("tog inte emot anropet"), "{refused}");
@@ -755,13 +982,14 @@ mod tests {
         let heard = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let heard_here = heard.clone();
         let served = user.clone();
+        let client = own_registration();
         let service = std::thread::spawn(move || {
             let mut connection = server.accept().expect("a client").expect("not stopping");
             let quiet = |_: &Command, _: &[u8]| -> Result<Vec<u8>, String> {
                 heard_here.store(true, std::sync::atomic::Ordering::SeqCst);
                 Ok(Vec::new())
             };
-            connection.serve(&served, &quiet).expect("served");
+            connection.serve(&served, &client, &quiet).expect("served");
         });
         let wrong = call_at(&pipe, LOCAL_SYSTEM, &Command::ReadVocabulary, None).expect_err("refused");
         assert!(wrong.to_string().contains("Något annat än tjänsten"), "{wrong}");
@@ -790,5 +1018,179 @@ mod tests {
         // The text handed back for the log is Windows' own form of the SID, not the argument.
         let server = Server::at(&test_pipe(), "s-1-5-18", stop).expect("SYSTEM's SID");
         assert_eq!(server.user(), "S-1-5-18");
+    }
+
+    /// The image check itself, without a pipe: this process runs this binary, so a registration
+    /// naming it matches and any other path or hash does not.
+    #[test]
+    fn the_image_check_accepts_only_the_registered_binary() {
+        let own = own_registration();
+        assert!(own.matches(std::process::id()), "this process runs the registered image");
+        let mut wrong_hash = own_registration();
+        wrong_hash.hash[0] ^= 0xff;
+        assert!(!wrong_hash.matches(std::process::id()), "a different hash is refused");
+        let mut wrong_path = own_registration();
+        wrong_path.path = r"C:\Windows\System32\notepad.exe".to_owned();
+        assert!(!wrong_path.matches(std::process::id()), "a different path is refused");
+        // A process that cannot be asked has no answer, which is a refusal, not a pass.
+        assert!(!own.matches(u32::MAX));
+        // Windows paths compare without case and a \\?\ prefix means the same path.
+        let mut cased = own_registration();
+        cased.path = format!("\\\\?\\{}", cased.path.to_uppercase());
+        assert!(cased.matches(std::process::id()), "case and a \\\\?\\ prefix still match");
+    }
+
+    /// The registration file is parsed strictly: two lines, an absolute path, 64 hex digits.
+    #[test]
+    fn the_registration_file_is_parsed_strictly() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path();
+        // No file: the service refuses to start rather than serve without a registration.
+        assert!(RegisteredClient::load(root).is_err());
+        let file = root.join("Mio").join("mio-control-klient");
+        std::fs::create_dir_all(file.parent().expect("the folder")).expect("the folder");
+        let own = own_registration();
+        let hex = own.hash.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        std::fs::write(&file, format!("{}\n{hex}\n", own.path)).expect("the registration");
+        let loaded = RegisteredClient::load(root).expect("a valid registration");
+        assert_eq!((loaded.path.as_str(), &loaded.hash), (own.path.as_str(), &own.hash));
+        // Uppercase hex is the same hash, and CRLF endings parse the same.
+        std::fs::write(&file, format!("{}\r\n{}\r\n", own.path, hex.to_uppercase())).expect("the registration");
+        assert_eq!(RegisteredClient::load(root).expect("uppercase hex and CRLF").hash, own.hash);
+        for bad in [
+            String::new(),
+            "bara en rad\n".to_owned(),
+            format!("{}\n{hex}\nextra\n", own.path),
+            format!("relativ\\sokvag\n{hex}\n"),
+            format!("{}\ninte-en-hash\n", own.path),
+            format!("{}\n{}\n", own.path, &hex[..62]),
+        ] {
+            std::fs::write(&file, &bad).expect("the bad registration");
+            assert!(RegisteredClient::load(root).is_err(), "{bad:?} was accepted");
+        }
+    }
+
+    /// Hash comparison is constant-time and exact.
+    #[test]
+    fn hashes_compare_without_leaking_the_match() {
+        assert!(constant_time_eq(&[1, 2, 3], &[1, 2, 3]));
+        assert!(constant_time_eq(&[], &[]));
+        assert!(!constant_time_eq(&[1, 2, 3], &[1, 2, 4]));
+        assert!(!constant_time_eq(&[1, 2, 3], &[1, 2]));
+        assert!(!constant_time_eq(&[], &[0]));
+    }
+
+    /// A client whose image does not match the registration is refused before anything is read,
+    /// even when its SID and session are right. The client here is this test process, so only the
+    /// image check can refuse it.
+    #[test]
+    fn a_client_whose_image_is_not_the_registered_one_is_refused() {
+        let user = crate::platform::windows::current_user_sid().expect("the current user's SID");
+        let pipe = test_pipe();
+        let mut registration = own_registration();
+        registration.hash[0] ^= 0xff;
+        let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
+        let served = user.clone();
+        let nobody = |_: &Command, _: &[u8]| Ok(Vec::new());
+        let service = std::thread::spawn(move || {
+            let mut connection = server.accept().expect("a client").expect("not stopping");
+            connection.serve(&served, &registration, &nobody).expect("served");
+        });
+        let refused = call_at(&pipe, &user, &Command::ReadVocabulary, None).expect_err("refused");
+        if crate::platform::windows::current_session() == Some(0) {
+            // A runner in session 0 is refused by the session guard before the image check.
+            assert!(refused.to_string().contains("tog inte emot anropet"), "{refused}");
+        } else {
+            assert!(refused.to_string().contains("kände inte igen"), "{refused}");
+        }
+        service.join().expect("the service thread");
+    }
+
+    /// A client that drip-feeds its header one byte at a time cannot renew the wait: the header
+    /// read has one absolute deadline, however many bytes arrive. The phase wait is short here so
+    /// the test proves the deadline, not its length.
+    #[test]
+    fn a_drip_feeding_client_cannot_hold_the_header_read_open() {
+        let user = crate::platform::windows::current_user_sid().expect("the current user's SID");
+        let pipe = test_pipe();
+        let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
+        let service = std::thread::spawn(move || {
+            let mut connection = server.accept().expect("a client").expect("not stopping");
+            connection.phase_wait = Duration::from_millis(400);
+            connection.begin_phase();
+            let started = Instant::now();
+            let result = connection.read_line();
+            (result, started.elapsed())
+        });
+        let mut client = connect(&pipe, Duration::from_secs(5)).expect("connected");
+        let drip = std::thread::spawn(move || {
+            // One byte every 50 ms: under a per-byte wait this would hold the connection open
+            // for ever, and it never sends the newline that would end the header.
+            for _ in 0..200 {
+                if client.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let (result, elapsed) = service.join().expect("the service thread");
+        assert!(result.is_err(), "the drip-feed was answered");
+        assert!(elapsed >= Duration::from_millis(300), "the read ended at {elapsed:?} without waiting for its deadline");
+        assert!(elapsed < Duration::from_secs(5), "the header read took {elapsed:?}");
+        drip.join().expect("the drip thread");
+    }
+
+    /// The same deadline bounds a payload read that fills a larger buffer byte by byte.
+    #[test]
+    fn a_drip_feeding_client_cannot_hold_the_payload_read_open() {
+        let user = crate::platform::windows::current_user_sid().expect("the current user's SID");
+        let pipe = test_pipe();
+        let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
+        let service = std::thread::spawn(move || {
+            let mut connection = server.accept().expect("a client").expect("not stopping");
+            connection.phase_wait = Duration::from_millis(400);
+            connection.begin_phase();
+            let started = Instant::now();
+            let mut payload = [0u8; 64];
+            let result = connection.read_exact_bytes(&mut payload);
+            (result, started.elapsed())
+        });
+        let mut client = connect(&pipe, Duration::from_secs(5)).expect("connected");
+        let drip = std::thread::spawn(move || {
+            for _ in 0..200 {
+                if client.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let (result, elapsed) = service.join().expect("the service thread");
+        assert!(result.is_err(), "the drip-feed filled the payload");
+        assert!(elapsed >= Duration::from_millis(300), "the read ended at {elapsed:?} without waiting for its deadline");
+        assert!(elapsed < Duration::from_secs(5), "the payload read took {elapsed:?}");
+        drip.join().expect("the drip thread");
+    }
+
+    /// A client that never takes the answer is disconnected at the deadline. The old code waited
+    /// in `FlushFileBuffers` with no timeout at all and would hang this test for ever.
+    #[test]
+    fn a_client_that_never_takes_the_answer_is_disconnected() {
+        let user = crate::platform::windows::current_user_sid().expect("the current user's SID");
+        let pipe = test_pipe();
+        let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
+        let service = std::thread::spawn(move || {
+            let mut connection = server.accept().expect("a client").expect("not stopping");
+            connection.phase_wait = Duration::from_millis(400);
+            let started = Instant::now();
+            let result = connection.answer(Ok(b"svar".to_vec()));
+            (result, started.elapsed())
+        });
+        // The client connects, sends nothing, reads nothing and stays open.
+        let client = connect(&pipe, Duration::from_secs(5)).expect("connected");
+        let (result, elapsed) = service.join().expect("the service thread");
+        assert!(result.is_err(), "the answer wait ended without a timeout");
+        assert!(elapsed >= Duration::from_millis(300), "the answer wait ended at {elapsed:?} without waiting for its deadline");
+        assert!(elapsed < Duration::from_secs(5), "the answer wait took {elapsed:?}");
+        drop(client);
     }
 }

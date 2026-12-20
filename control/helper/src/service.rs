@@ -9,9 +9,14 @@
 //! mio-control-service.exe --anvandare S-1-5-21-…-1001
 //! ```
 //!
-//! The SID is the whole of its access control. The pipe is created with an access list naming that
-//! SID and SYSTEM, and a client whose own token is anyone else is refused, as is one in Session 0.
-//! Without the argument, or with one that is not a SID, the service refuses to start: a pipe for
+//! The SID is not the whole of its access control. The pipe is created with an access list naming
+//! that SID and SYSTEM, and a client whose own token is anyone else is refused, as is one in
+//! Session 0. The service also serves only the panel binary `control/install.ps1 -Tjanst`
+//! registered: the image path of the connecting process and the SHA-256 of that file must match
+//! `%ProgramData%\Mio\mio-control-klient`, which only SYSTEM and Administrators can write, so a
+//! same-user process that is not the panel is refused before anything is read from the pipe
+//! ([MIO-102](https://linear.app/kanonmaten/issue/MIO-102)). Without the argument, without a SID
+//! Windows accepts, or without a readable registration, the service refuses to start: a pipe for
 //! "everyone" is worse than a service that is not running. The framing and both ends of the pipe are
 //! in [`mio_control_core::pipe`]; what each command does is in [`mio_control_core::privileged`], the
 //! same code the Linux helper runs, so a command means the same thing on both platforms.
@@ -173,6 +178,10 @@ mod service {
     fn run() -> Result<(), String> {
         let user = user()?;
         let root = platform::system_root().ok_or_else(|| "Hittar inte %ProgramData%, där inställningarna ligger.".to_owned())?;
+        // The panel binary this service serves, as install.ps1 registered it. Without a readable
+        // registration the service refuses to start rather than serve any same-user process; after
+        // a re-registration the service (or the console run) is started again to load it.
+        let client = pipe::RegisteredClient::load(&root)?;
         // A console run has no handler, so it creates its own event and keeps it open here.
         let stop = match STOP.get() {
             Some(handle) => *handle as *mut c_void,
@@ -197,9 +206,9 @@ mod service {
         loop {
             match server.accept() {
                 Ok(Some(mut connection)) => {
-                    // One command per connection, and a client that is not the user the installer
-                    // named gets a refusal and nothing else.
-                    if let Err(error) = connection.serve(&allowed, &handler) {
+                    // One command per connection, and a client that is not the registered panel
+                    // gets a refusal and nothing else.
+                    if let Err(error) = connection.serve(&allowed, &client, &handler) {
                         log(&format!("En anslutning avbröts: {error}"));
                     }
                 }
