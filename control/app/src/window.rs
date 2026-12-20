@@ -41,6 +41,6 @@ pub fn show(cx: &mut App) {
         cx.new(|cx| Shell::new(status, window, cx))
     });
     if let Err(error) = opened {
-        eprintln!("mio-control: fönstret gick inte att öppna: {error}");
+        crate::log::error(&format!("fönstret gick inte att öppna: {error}"));
     }
 }

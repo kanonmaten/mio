@@ -126,7 +126,7 @@ fn apply(icon: &TrayIcon, state: &TrayState) {
         Ok(drawn) => {
             let _ = icon.set_icon(Some(drawn));
         }
-        Err(error) => eprintln!("mio-control: systemfältets ikon gick inte att rita: {error}"),
+        Err(error) => crate::log::error(&format!("systemfältets ikon gick inte att rita: {error}")),
     }
     let _ = icon.set_tooltip(Some(tooltip(state)));
     icon.set_menu(Some(Box::new(menu(state))));

@@ -153,6 +153,7 @@ fn git_command(repo: &Path) -> Command {
         command.env_remove(name);
     }
     command.arg("-C").arg(repo).stdin(Stdio::null()).stderr(Stdio::null());
+    platform::hide_console_window(&mut command);
     command
 }
 

@@ -35,9 +35,10 @@ impl Backend {
                 // The gateway is installed by the platform's installer: `server/install.sh` on Linux, the
                 // PowerShell twin on Windows.
                 let gateway = platform::gateway_program().ok_or_else(|| platform::gateway_missing_hint().to_owned())?;
-                let output = std::process::Command::new(gateway)
-                    .arg("granskade-modeller")
-                    .stdin(std::process::Stdio::null())
+                let mut command = std::process::Command::new(gateway);
+                command.arg("granskade-modeller").stdin(std::process::Stdio::null());
+                platform::hide_console_window(&mut command);
+                let output = command
                     .output()
                     .map_err(|_| format!("AI-gatewayen är inte installerad. Kör {} först.", platform::install_command(Unit::Gateway)))?;
                 if output.status.success() {
@@ -51,11 +52,12 @@ impl Backend {
             }),
             openrouter_models: Arc::new(|| {
                 // curl is installed with the gateway, by the same installer. HTTPS only, ten seconds.
-                let output = std::process::Command::new("curl")
+                let mut command = std::process::Command::new("curl");
+                command
                     .args(["--silent", "--fail", "--proto", "=https", "--max-time", "10", OPENROUTER_MODELS])
-                    .stdin(std::process::Stdio::null())
-                    .output()
-                    .map_err(|_| "curl saknas.".to_owned())?;
+                    .stdin(std::process::Stdio::null());
+                platform::hide_console_window(&mut command);
+                let output = command.output().map_err(|_| "curl saknas.".to_owned())?;
                 if output.status.success() { Ok(output.stdout) } else { Err("OpenRouters modellista gick inte att hämta.".to_owned()) }
             }),
         }
