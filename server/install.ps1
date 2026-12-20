@@ -289,10 +289,15 @@ try {
     Fail "Tjänsten startade inte. Kör: sc.exe query $service (koden 1 betyder att konfigurationen inte går att läsa, 2 att porten eller starten fallerade), och: Get-Content `"$config`" | & `"$exePath`" kontrollera-konfiguration"
 }
 
+# /health requires the gateway token like every other route (MIO-104). The token is read from the
+# installed gateway.env, which this elevated shell may read, and sent as a header, never in argv.
+$gatewayToken = (Get-Content -LiteralPath $config | Where-Object { $_ -match '^MIO_GATEWAY_TOKEN=' } | Select-Object -Last 1) -replace '^MIO_GATEWAY_TOKEN=', ''
+if (-not $gatewayToken) { Fail "Hittar ingen MIO_GATEWAY_TOKEN i $config." }
+$healthHeaders = @{ Authorization = "Bearer $gatewayToken" }
 $healthy = $false
 for ($attempt = 0; $attempt -lt 20; $attempt++) {
     try {
-        $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/health" -TimeoutSec 2
+        $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/health" -TimeoutSec 2 -Headers $healthHeaders
         if ($response.StatusCode -eq 200) { $healthy = $true; break }
     } catch {
         Start-Sleep -Milliseconds 500

@@ -413,6 +413,11 @@ impl Gateway {
             return reply(&headers, 200, &status, 60);
         }
         if parts.method == Method::GET && target == "/health" {
+            // The same bearer gate as every sibling route (MIO-104): the metadata headers above
+            // name the release and the configured provider and model, so the route is not open.
+            if !authorized {
+                return reply(&headers, 401, &unauthorized, 60);
+            }
             return reply(&headers, 200, &json!({ "status": "ok" }), 60);
         }
         if let Some(route) = backup_route(&parts.method, &target) {

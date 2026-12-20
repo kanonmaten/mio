@@ -136,11 +136,12 @@ try {
 
     Step "Frågar http://127.0.0.1:$Port/health"
     # /health is the gateway's answer that it is serving, not just that a process exists: the port is
-    # bound by the service itself, so a request that arrives proves the whole start.
+    # bound by the service itself, so a request that arrives proves the whole start. The request
+    # carries the token this run wrote, which /health requires like every other route (MIO-104).
     $answered = $false
     while ((Get-Date) -lt $healthDeadline) {
         try {
-            $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 5
+            $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 5 -Headers @{ Authorization = "Bearer $token" }
             $answered = $response.StatusCode -eq 200 -and $response.Content -match '"status"\s*:\s*"ok"'
         } catch {
             # Not up yet, or the port is still closed: the answer comes when the gateway has bound.
