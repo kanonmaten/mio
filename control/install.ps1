@@ -4,6 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File .\control\install.ps1
 #   powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -UtanAutostart
 #   powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -Tjanst   (as administrator)
+#   powershell -ExecutionPolicy Bypass -File .\control\install.ps1 -RegistreraKlient <sökväg>   (as administrator)
 #
 # -UtanAutostart leaves out the login entry; the panel then starts only from the Start menu.
 #
@@ -12,12 +13,19 @@
 # Creating a service needs an elevated PowerShell, so this switch does that one thing and stops;
 # everything else here installs under your own profile and needs no administrator rights. Run it
 # once, when the service is new or after a change to it, and run the plain script for the panel.
+# It also registers the panel binary itself — its path and SHA-256 — which the service checks on
+# every connection (MIO-102), so run -Tjanst again after every panel update too.
+#
+# -RegistreraKlient <sökväg> registers a panel binary without touching the service: a dev build,
+# or the binary a --utan-tjanst console run should accept. Also elevated, also one thing and stops.
+# The service reads the registration at startup, so restart it (or the console run) after.
 #
 # See avsnittet om rättigheter i control/README.md.
 [CmdletBinding()]
 param(
     [switch]$UtanAutostart,
-    [switch]$Tjanst
+    [switch]$Tjanst,
+    [string]$RegistreraKlient
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,6 +40,10 @@ $service = 'mio-control-service'
 $serviceDir = Join-Path $env:ProgramFiles 'Mio Kontroll'
 $serviceProgram = Join-Path $serviceDir 'mio-control-service.exe'
 $serviceLog = Join-Path $env:ProgramData 'Mio\logs\mio-control-service.log'
+# The registration the service reads at startup: the panel's absolute path and the SHA-256 of
+# that file, two lines (MIO-102). Only SYSTEM and Administrators may write it; the installing
+# user may read it, so a --utan-tjanst console run can load it too.
+$registrationFile = Join-Path $env:ProgramData 'Mio\mio-control-klient'
 $built = Join-Path $sourceDir 'target\release\mio-control.exe'
 $builtService = Join-Path $sourceDir 'target\release\mio-control-service.exe'
 
@@ -72,6 +84,46 @@ function RegisteredService([string]$name) {
     } else {
         $null
     }
+}
+
+# Writes the registration the service checks every client against: the panel's absolute path and
+# the SHA-256 of that file. The file holds no secret — anyone can hash the binary — so the boundary
+# is the write list: SYSTEM and Administrators only, with the installing user allowed to read so a
+# --utan-tjanst console run can load it. Must run elevated; both callers check that first.
+function RegisterPanel([string]$panelPath, [string]$userSid) {
+    $resolved = (Resolve-Path -LiteralPath $panelPath).Path
+    if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) { Fail "Hittar inte $resolved." }
+    $hash = (Get-FileHash -LiteralPath $resolved -Algorithm SHA256).Hash
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $registrationFile) | Out-Null
+    # No BOM and LF endings: the service parses the file strictly, exactly two lines.
+    [System.IO.File]::WriteAllText($registrationFile, "$resolved`n$hash`n", (New-Object System.Text.UTF8Encoding($false)))
+    & icacls.exe $registrationFile /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' "*${userSid}:(R)" | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $registrationFile." }
+    Write-Host "Registrerade panelen: $resolved"
+    Write-Host "SHA-256: $hash"
+}
+
+# The elevation check both registration modes share.
+function RequireAdmin([string]$reason) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Fail "Kör i en PowerShell som administratör: $reason Högerklicka på PowerShell, välj `"Kör som administratör`" och kör om."
+    }
+    $identity
+}
+
+if ($Tjanst -and $RegistreraKlient) { Fail 'Välj en av -Tjanst och -RegistreraKlient, inte båda.' }
+
+if ($RegistreraKlient) {
+    # Only the registration: for a dev build or a --utan-tjanst console run, whose panel binary is
+    # not the installed one. The service reads the file at startup, so it is restarted after.
+    Step 'Registrerar panelens sökväg och hash'
+    $identity = RequireAdmin 'bara SYSTEM och administratörer får skriva registreringen.'
+    RegisterPanel $RegistreraKlient $identity.User.Value
+    Write-Host 'Starta om tjänsten så läser den registreringen: sc.exe stop mio-control-service ; sc.exe start mio-control-service'
+    Write-Host 'En konsolkörning (--utan-tjanst) läser den vid nästa start.'
+    exit 0
 }
 
 if ($Tjanst) {
@@ -140,6 +192,12 @@ if ($Tjanst) {
     if (-not $stored -or $stored.Command -ne $binPath -or $stored.Account -ne 'LocalSystem') {
         Fail "Tjänsten $service registrerades inte som avsedd. Kommandorad:`n$($stored.Command)`nKonto: $($stored.Account)`nVäntat:`n$binPath`nsom LocalSystem. sc.exe qc svarar:`n$((Sc @('qc', $service)).Text)"
     }
+    # The service checks every client against this registration (MIO-102), so the installed panel
+    # is registered here, while the service is stopped and before it starts.
+    if (-not (Test-Path -LiteralPath $program -PathType Leaf)) {
+        Fail "Hittar inte $program. Kör den vanliga raden utan -Tjanst först, som du själv, så att panelen installeras."
+    }
+    RegisterPanel $program $userSid
     # A service registered right can still be set not to start, and `Start-Service` refuses a
     # disabled one. `sc.exe config ... start= auto` used to repair that on every run; this is that.
     Set-Service -Name $service -StartupType Automatic
@@ -154,6 +212,8 @@ if ($Tjanst) {
     Step 'Klart'
     Write-Host "Tjänsten $service kör som SYSTEM och lyssnar på \\.\pipe\mio-control för $userSid."
     Write-Host 'Panelen behöver ingen förhöjd start: den når tjänsten som den är.'
+    Write-Host 'Panelen är registrerad med sökväg och SHA-256: tjänsten känner igen bara den binären.'
+    Write-Host 'Kör om -Tjanst efter varje uppdatering av panelen, annars nekas den.'
     Write-Host "Logg: $serviceLog"
     Write-Host "Avinstallera tjänsten:  sc.exe stop $service ; sc.exe delete $service"
     exit 0
@@ -204,3 +264,7 @@ if ($UtanAutostart) {
 Step 'Klart'
 Write-Host "Starta nu: & `"$program`" --visa   (eller Mio Kontroll i Startmenyn)."
 Write-Host 'Om panelen redan kör: välj Avsluta i ikonens meny och starta den igen.'
+if (Get-Service -Name $service -ErrorAction SilentlyContinue) {
+    Write-Host ''
+    Write-Host "Tjänsten $service är installerad. Kör -Tjanst igen i en PowerShell som administratör, så att den känner igen den nya panel-filen."
+}

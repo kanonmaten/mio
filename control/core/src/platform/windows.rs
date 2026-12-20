@@ -33,7 +33,7 @@ use windows_sys::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS,
     SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS_PROCESS, SERVICE_STOP_PENDING, SERVICE_STOPPED,
 };
-use windows_sys::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows_sys::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 
 use super::{Logs, LoginEntry, PortOwner, Power, ServiceControl, Services, Updates};
 use crate::journal::{Entry, LogUnit, Read};
@@ -818,6 +818,38 @@ pub(crate) fn process_sid_text(pid: u32) -> Option<String> {
     with_process_sid(pid, |sid, _| sid_text(sid))
 }
 
+/// The image file `pid` was started from, as an absolute Win32 path. A process cannot choose its
+/// own image path, so this names the binary that is actually running — which is what the pipe's
+/// client check compares with the panel path the installer registered. `None` when the process
+/// cannot be asked, which the check reads as a refusal, not as a match.
+pub(crate) fn process_image_path(pid: u32) -> Option<PathBuf> {
+    // SAFETY: the process handle is closed on every path, and each buffer outlives its call.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        // A path can be longer than MAX_PATH, so the buffer grows until the call fits.
+        let mut capacity = 260u32;
+        loop {
+            let mut buffer = vec![0u16; capacity as usize];
+            let mut size = capacity;
+            let asked = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size);
+            if asked != 0 {
+                CloseHandle(process);
+                buffer.truncate(size as usize);
+                return Some(PathBuf::from(std::ffi::OsString::from_wide(&buffer)));
+            }
+            let error = GetLastError();
+            if error != ERROR_INSUFFICIENT_BUFFER || capacity >= 32_768 {
+                CloseHandle(process);
+                return None;
+            }
+            capacity *= 2;
+        }
+    }
+}
+
 /// `text` read by Windows as a SID and written back out by Windows, which is the only form an
 /// access list may be built from: an argument that is not a SID has no answer here, and neither has
 /// one carrying anything besides a SID. `--anvandare "S-1-5-21-…)(A;;FA;;;WD"` is refused, where a
@@ -1000,5 +1032,19 @@ mod tests {
     #[test]
     fn a_task_mio_never_installs_reads_as_not_installed() {
         assert_eq!(scheduled_task("no-such-task-for-mio"), UnitState::NotInstalled);
+    }
+
+    /// The image check's own foundation: this process's image path is the binary it runs, and a
+    /// process that cannot be asked answers nothing rather than a guess.
+    #[test]
+    fn a_process_image_path_is_the_binary_that_runs() {
+        let own = std::env::current_exe().expect("this binary's path");
+        let found = process_image_path(std::process::id()).expect("own image path");
+        // current_exe may carry a \\?\ prefix that QueryFullProcessImageNameW does not, and Windows
+        // paths compare without case, so both are folded the same way here.
+        let fold = |path: &Path| path.to_string_lossy().trim_start_matches("\\\\?\\").to_lowercase();
+        assert_eq!(fold(&found), fold(&own));
+        // u32::MAX is not a multiple of four, so Windows can never hand it out as a process id.
+        assert_eq!(process_image_path(u32::MAX), None);
     }
 }
