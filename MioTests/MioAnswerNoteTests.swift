@@ -5,7 +5,7 @@ import XCTest
 final class MioAnswerNoteTests: XCTestCase {
     @MainActor
     func testAnswerStaysTemporaryUntilExplicitSaveAndRetryPreservesLaterEdits() async throws {
-        let fixture = makeFixture()
+        let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let response = await fixture.workflow.questions.sendApproved(.init(question: "Syntetisk fråga", context: []), connection: connection())
         XCTAssertEqual(response.answer, "Syntetiskt svar")
@@ -26,7 +26,7 @@ final class MioAnswerNoteTests: XCTestCase {
 
     @MainActor
     func testAnswerSharedToNotesKeepsOnlyTheHandoffRecord() async throws {
-        let fixture = makeFixture()
+        let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         _ = await fixture.workflow.questions.sendApproved(.init(question: "Fråga", context: []), connection: connection())
         let draft = try XCTUnwrap(fixture.workflow.questions.answerDraft)
@@ -40,7 +40,7 @@ final class MioAnswerNoteTests: XCTestCase {
     @MainActor
     func testConfigurationAndDeletionInvalidateUnsavedAnswerDraft() async throws {
         for delete in [false, true] {
-            let fixture = makeFixture()
+            let fixture = try makeFixture()
             defer { try? FileManager.default.removeItem(at: fixture.root) }
             _ = await fixture.workflow.questions.sendApproved(.init(question: "Fråga", context: []), connection: connection())
             let draft = try XCTUnwrap(fixture.workflow.questions.answerDraft)
@@ -56,7 +56,7 @@ final class MioAnswerNoteTests: XCTestCase {
 
     @MainActor
     func testFailedOrEmptyNoteSaveKeepsDraftForManualRetry() async throws {
-        let fixture = makeFixture()
+        let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         _ = await fixture.workflow.questions.sendApproved(.init(question: "Fråga", context: []), connection: connection())
         let draft = try XCTUnwrap(fixture.workflow.questions.answerDraft)
@@ -74,7 +74,7 @@ final class MioAnswerNoteTests: XCTestCase {
     }
 
     @MainActor
-    private func makeFixture() -> (root: URL, workflow: MioWorkflowCoordinator) {
+    private func makeFixture() throws -> (root: URL, workflow: MioWorkflowCoordinator) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let questions = MioQuestionWorkflow(configurationMatches: { _ in true }, send: { _, _ in "Syntetiskt svar" })
         let workflow = MioWorkflowCoordinator(capture: MioViewModel(repository: SessionRepository(storageURL: root.appendingPathComponent("sessions.json"))),
@@ -83,7 +83,9 @@ final class MioAnswerNoteTests: XCTestCase {
             analysis: MioAnalysisCoordinator(), journal: MioDeletionJournal(storageURL: root.appendingPathComponent("operations.json")),
             diagnostics: MioDiagnosticsRepository(storageURL: root.appendingPathComponent("diagnostics.json")),
             systemActions: MioSystemActionPort(cancel: { _ in .success }, removeAll: { .success }),
-            questions: questions, clearCredentials: {})
+            questions: questions, clearCredentials: {},
+            metrics: MioMetricArchive(storageURL: root.appendingPathComponent("metrickit.json"),
+                                      defaults: try XCTUnwrap(UserDefaults(suiteName: "MioAnswerNoteTests-\(UUID().uuidString)"))))
         return (root, workflow)
     }
     private func connection() -> MioCloudConnection { .init(endpoint: URL(string: "https://example.invalid/v1/ask")!, token: "fixture") }

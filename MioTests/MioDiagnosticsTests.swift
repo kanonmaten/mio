@@ -252,6 +252,19 @@ final class MioDiagnosticsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "En sen leverans får inte återskapa filen")
         let afterRace = await archive.reports(now: deletedAt.addingTimeInterval(60))
         XCTAssertTrue(afterRace.isEmpty)
+        // Reports dated exactly at the cutoff are rejected too; only strictly later dates pass.
+        let receivedAtCutoff = MioMetricReport(receivedAt: deletedAt,
+                                               periodStart: deletedAt.addingTimeInterval(-60),
+                                               periodEnd: deletedAt.addingTimeInterval(60),
+                                               kind: .metrics, summary: "Gränsen", payload: Data("{}".utf8))
+        let producedAtCutoff = MioMetricReport(receivedAt: deletedAt.addingTimeInterval(60),
+                                               periodStart: deletedAt.addingTimeInterval(-60),
+                                               periodEnd: deletedAt,
+                                               kind: .metrics, summary: "Gränsen", payload: Data("{}".utf8))
+        await archive.add([receivedAtCutoff, producedAtCutoff], now: deletedAt.addingTimeInterval(60))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let atCutoff = await archive.reports(now: deletedAt.addingTimeInterval(60))
+        XCTAssertTrue(atCutoff.isEmpty)
         // A relaunch redelivers the same past payload with a fresh receive time.
         let redelivered = MioMetricReport(receivedAt: deletedAt.addingTimeInterval(120),
                                           periodStart: preDeletion.periodStart, periodEnd: preDeletion.periodEnd,
@@ -317,11 +330,49 @@ final class MioDiagnosticsTests: XCTestCase {
         let reports = await archive.reports(now: now)
         XCTAssertEqual(reports.map(\.id), [recent.id], "30-dagars retention gäller fortfarande")
     }
+
+    func testMetricArchiveCutoffSurvivesFailedFileRemoval() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("metrickit-v1.json")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MioDiagnosticsTests-\(UUID().uuidString)"))
+        let fileManager = MetricRemovalFailureFileManager()
+        let archive = MioMetricArchive(storageURL: url, fileManager: fileManager, defaults: defaults)
+        let deletedAt = Date(timeIntervalSince1970: 2_000_000)
+        let report = MioMetricReport(receivedAt: deletedAt.addingTimeInterval(-60),
+                                     periodStart: deletedAt.addingTimeInterval(-120),
+                                     periodEnd: deletedAt.addingTimeInterval(-60),
+                                     kind: .crash, summary: "1 krasch", payload: Data("{}".utf8))
+        await archive.add([report], now: deletedAt.addingTimeInterval(-60))
+        let bytesBefore = try Data(contentsOf: url)
+        var removalFailed = false
+        do { try await archive.deleteAll(now: deletedAt) } catch { removalFailed = true }
+        XCTAssertTrue(removalFailed, "Filborttagningen skulle ha misslyckats")
+        // The cutoff was recorded before the failed removal, so a late delivery is not saved.
+        await archive.add([report], now: deletedAt.addingTimeInterval(60))
+        XCTAssertEqual(try Data(contentsOf: url), bytesBefore)
+        // A fresh launch honors the persisted cutoff even though the file still exists.
+        let restarted = MioMetricArchive(storageURL: url, fileManager: fileManager, defaults: defaults)
+        let reports = await restarted.reports(now: deletedAt.addingTimeInterval(60))
+        XCTAssertTrue(reports.isEmpty)
+    }
 }
 
 private final class DiagnosticPrivacyFailureFileManager: FileManager, @unchecked Sendable {
     override func setAttributes(_ attributes: [FileAttributeKey: Any], ofItemAtPath path: String) throws {
         if path.hasSuffix("diagnostics-v1.json") { throw CocoaError(.fileWriteNoPermission) }
         try super.setAttributes(attributes, ofItemAtPath: path)
+    }
+}
+
+private final class MetricRemovalFailureFileManager: FileManager, @unchecked Sendable {
+    override func removeItem(atPath path: String) throws {
+        if path.hasSuffix("metrickit-v1.json") { throw CocoaError(.fileWriteNoPermission) }
+        try super.removeItem(atPath: path)
+    }
+
+    override func removeItem(at url: URL) throws {
+        if url.lastPathComponent == "metrickit-v1.json" { throw CocoaError(.fileWriteNoPermission) }
+        try super.removeItem(at: url)
     }
 }

@@ -301,7 +301,9 @@ final class MioWorkflowTests: XCTestCase {
         let workflow = MioWorkflowCoordinator(capture: capture, content: content, assistant: assistant,
             analysis: MioAnalysisCoordinator(), journal: MioDeletionJournal(storageURL: root.appendingPathComponent("operations.json")),
             diagnostics: MioDiagnosticsRepository(storageURL: root.appendingPathComponent("diagnostics.json")),
-            systemActions: port, clearCredentials: {})
+            systemActions: port, clearCredentials: {},
+            metrics: MioMetricArchive(storageURL: root.appendingPathComponent("metrickit.json"),
+                                      defaults: try XCTUnwrap(UserDefaults(suiteName: "MioWorkflowTests-\(UUID().uuidString)"))))
         defer { MioMaintenanceState.shared.endExclusive(); MioMaintenanceState.shared.setRecoveryBlocked(false) }
         let failed = await workflow.deleteAll()
         XCTAssertFalse(failed.isSuccess)
