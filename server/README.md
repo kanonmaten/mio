@@ -49,11 +49,14 @@ Kör `./server/install.sh` igen för att uppdatera; nycklar, vald leverantör, t
 | `/etc/systemd/system/mio-gateway.service` | Härdad tjänst: ingen root, skrivskyddat system, högst 128 MB minne (använder cirka 6 MB) |
 | `/usr/local/bin/mio-pair` | Visar QR-koden för parning; sparar ingenting |
 
-Felsökning: `systemctl status mio-gateway`, `journalctl -u mio-gateway -n 50` och `/health` med gatewaytoken, som läses ur `gateway.env` och går till curl på stdin så att den aldrig syns i argv:
+Felsökning: `systemctl status mio-gateway`, `journalctl -u mio-gateway -n 50` och `/health` med gatewaytoken. Token läses ur `gateway.env` på samma sätt som `install.sh` läser den (sista raden vinner, värdet trimmas, ett citatteckenpar tas bort) och går till curl på stdin så att den aldrig syns i argv:
 
 ```bash
-sudo sed -n 's/^MIO_GATEWAY_TOKEN=/Authorization: Bearer /p' /etc/mio-gateway/gateway.env \
-    | curl -s -H @- -w '\nHTTP %{http_code}\n' http://127.0.0.1:8787/health
+token=$(sudo sed -n 's/^[[:space:]]*MIO_GATEWAY_TOKEN[[:space:]]*=[[:space:]]*//p' /etc/mio-gateway/gateway.env | tail -n 1)
+token="${token#"${token%%[![:space:]]*}"}"; token="${token%"${token##*[![:space:]]}"}"
+[[ ${#token} -ge 2 && ${token:0:1} == '"' && ${token: -1} == '"' ]] && token="${token:1:${#token}-2}"
+[[ ${#token} -ge 2 && ${token:0:1} == "'" && ${token: -1} == "'" ]] && token="${token:1:${#token}-2}"
+printf 'Authorization: Bearer %s\n' "$token" | curl -s -H @- -w '\nHTTP %{http_code}\n' http://127.0.0.1:8787/health
 ```
 
 Loggen innehåller aldrig frågor, svar, nycklar eller tokens.
@@ -123,7 +126,11 @@ Det skriver en tillfällig `gateway.env`, registrerar `mio-gateway`, väntar til
 ```powershell
 sc.exe query mio-gateway                                  # läget och tjänstens exitkod
 Get-Content "$env:ProgramData\mio-gateway\gateway.env" | & "C:\Program Files\Mio\mio-gateway\mio-gateway.exe" kontrollera-konfiguration
-$token = (Get-Content "$env:ProgramData\mio-gateway\gateway.env" | Where-Object { $_ -match '^MIO_GATEWAY_TOKEN=' }) -replace '^MIO_GATEWAY_TOKEN=', ''
+# Token läses som install.ps1 läser den: exakt nyckel (-cmatch), sista raden, trimmat värde, ett citatteckenpar bort.
+$token = ''
+$line = Get-Content "$env:ProgramData\mio-gateway\gateway.env" | Where-Object { $_ -cmatch '^\s*MIO_GATEWAY_TOKEN\s*=' } | Select-Object -Last 1
+if ($line) { $token = ($line -replace '^\s*MIO_GATEWAY_TOKEN\s*=\s*', '').Trim() }
+if ($token.Length -ge 2 -and (($token.StartsWith('"') -and $token.EndsWith('"')) -or ($token.StartsWith("'") -and $token.EndsWith("'")))) { $token = $token.Substring(1, $token.Length - 2).Trim() }
 Invoke-WebRequest -UseBasicParsing -Headers @{ Authorization = "Bearer $token" } http://127.0.0.1:8787/health
 sc.exe start mio-gateway ; sc.exe stop mio-gateway
 ```
