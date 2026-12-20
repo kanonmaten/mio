@@ -925,6 +925,8 @@ final class MioWorkflowCoordinator {
     private static func clearNativeCredentials() throws {
         #if canImport(Security)
         try MioCloudSettings.reset(); try TranscriptionSettings.reset()
+        // The asked-log's HMAC key goes with its hashes on "Radera all data".
+        MioVocabularyKey.reset()
         #else
         throw MioCloudError.disabled
         #endif
