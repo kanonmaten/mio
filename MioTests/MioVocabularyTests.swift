@@ -33,7 +33,7 @@ final class MioVocabularyTests: XCTestCase {
         XCTAssertEqual(MioVocabularyError.http(507), .storageFailed)
         XCTAssertEqual(MioVocabularyError.http(408), .network)
         XCTAssertEqual(MioVocabularyError.http(401), .unauthorized)
-        for error in [MioVocabularyError.invalidPhrase, .unauthorized, .full, .tooLarge, .unavailable, .storageFailed, .invalidResponse, .network] {
+        for error in [MioVocabularyError.invalidPhrase, .unauthorized, .full, .tooLarge, .unavailable, .storageFailed, .invalidResponse, .network, .keychain] {
             let text = error.errorDescription ?? ""
             XCTAssertFalse(text.isEmpty)
             XCTAssertNil(text.range(of: #"\d{3}"#, options: .regularExpression), "no codes in the sentence")
@@ -79,7 +79,8 @@ final class MioVocabularyTests: XCTestCase {
     }
 
     /// The old log held unkeyed FNV-1a hashes as numbers (MIO-103). It is discarded on first
-    /// read, never migrated: the words are never stored, so the old hashes cannot be re-keyed.
+    /// read and at launch, never migrated: the words are never stored, so the old hashes cannot
+    /// be re-keyed.
     func testTheOldUnkeyedLogIsDiscarded() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "MioVocabularyTests-\(UUID())"))
         let legacy = Data(#"{"hashes":[12345,67890]}"#.utf8)
@@ -89,6 +90,11 @@ final class MioVocabularyTests: XCTestCase {
         // Old-format data under the new key does not decode either; the log starts empty.
         defaults.set(legacy, forKey: MioVocabularyAskedLog.storeKey)
         XCTAssertFalse(MioVocabularyAskedLog.hasAsked("Åsa", in: defaults, key: testVocabularyKey))
+        // The launch-time cleanup removes the old log even when no correction has run and no
+        // key is available.
+        defaults.set(legacy, forKey: MioVocabularyAskedLog.legacyKey)
+        MioVocabularyAskedLog.discardLegacyLog(in: defaults)
+        XCTAssertNil(defaults.data(forKey: MioVocabularyAskedLog.legacyKey), "removed at launch")
     }
 
     func testHealthReadsTheAdditiveUploadField() throws {

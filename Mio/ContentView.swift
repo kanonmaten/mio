@@ -93,6 +93,8 @@ struct ContentView: View {
         .task {
             MioCloudSettings.removeLegacyAccessOnce()
             MioKeychainAccess.migrateOnce()
+            // The old unkeyed asked-log is dropped at launch even before any correction runs.
+            MioVocabularyAskedLog.discardLegacyLog(in: .standard)
             await workflow.bootstrap()
             storesLoaded = true
             // Everyday transcripts older than 30 days go at launch (and in the background below).

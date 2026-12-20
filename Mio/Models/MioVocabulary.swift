@@ -77,7 +77,7 @@ struct MioVocabularyReply: Decodable, Equatable, Sendable {
 }
 
 enum MioVocabularyError: LocalizedError, Equatable {
-    case invalidPhrase, unauthorized, full, tooLarge, unavailable, storageFailed, invalidResponse, network
+    case invalidPhrase, unauthorized, full, tooLarge, unavailable, storageFailed, invalidResponse, network, keychain
 
     /// HTTP status from Pianissimo (contract: 400 `invalid_phrase`, 401, 409 `vocabulary_full`, 413;
     /// the server also answers 415 `json_required`, 408 `body_timeout` and 507 `vocabulary_storage_failed`).
@@ -102,6 +102,7 @@ enum MioVocabularyError: LocalizedError, Equatable {
         case .unavailable: "Datorns transkription tar inte emot egna ord ännu. Uppdatera Pianissimo på datorn."
         case .storageFailed: "Datorn kunde inte spara ordet. Kontrollera att datorns disk har plats och försök igen."
         case .invalidResponse, .network: "Ordet kom inte fram till datorn. Försök igen när datorn är nåbar."
+        case .keychain: "Kunde inte komma åt ordloggens nyckel. Lås upp telefonen och försök igen."
         }
     }
 }
@@ -121,9 +122,16 @@ struct MioVocabularyAskedLog: Codable, Equatable, Sendable {
 
     static func load(from defaults: UserDefaults) -> Self {
         // One-time cleanup: the old unkeyed log is dropped, not decoded into the keyed format.
-        defaults.removeObject(forKey: legacyKey)
+        discardLegacyLog(in: defaults)
         guard let data = defaults.data(forKey: storeKey), let log = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
         return log
+    }
+
+    /// Drops the old unkeyed FNV-1a log at launch, before any correction has run, so its hashes
+    /// cannot linger in UserDefaults while the Keychain is unreadable or no word was ever asked
+    /// about. Idempotent; `load` and `reset` remove the same key too.
+    static func discardLegacyLog(in defaults: UserDefaults) {
+        defaults.removeObject(forKey: legacyKey)
     }
 
     /// A nil key (the Keychain is unreadable, e.g. before the first unlock) matches nothing, so
@@ -180,11 +188,12 @@ enum MioVocabularyKey {
         #endif
     }
 
-    /// Best effort: the hashes are removed from UserDefaults either way, and a leftover key
-    /// alone protects nothing. Called when all data is deleted.
-    static func reset() {
+    /// Removes the key when all data is deleted. Throws when the Keychain refuses, so the
+    /// deletion reports failure instead of claiming success while the key remains.
+    static func reset() throws {
         #if canImport(Security)
-        _ = SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw MioVocabularyError.keychain }
         #endif
     }
 
