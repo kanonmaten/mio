@@ -295,7 +295,7 @@ try {
 # quotes is removed, so the check sends exactly the token the gateway loaded. Sent as a header,
 # never in argv.
 $gatewayToken = ''
-$tokenLine = Get-Content -LiteralPath $config | Where-Object { $_ -match '^\s*MIO_GATEWAY_TOKEN\s*=' } | Select-Object -Last 1
+$tokenLine = Get-Content -LiteralPath $config | Where-Object { $_ -cmatch '^\s*MIO_GATEWAY_TOKEN\s*=' } | Select-Object -Last 1
 if ($tokenLine) {
     $gatewayToken = ($tokenLine -replace '^\s*MIO_GATEWAY_TOKEN\s*=\s*', '').Trim()
     if ($gatewayToken.Length -ge 2 -and (($gatewayToken.StartsWith('"') -and $gatewayToken.EndsWith('"')) -or ($gatewayToken.StartsWith("'") -and $gatewayToken.EndsWith("'")))) {
