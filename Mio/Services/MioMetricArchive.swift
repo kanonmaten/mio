@@ -71,18 +71,27 @@ actor MioMetricArchive {
     static let maxPayloadBytes = 256 * 1024
     static let maxTotalBytes = 3 * 1024 * 1024
     static let retention: TimeInterval = 30 * 86_400
+    /// Persisted deletion cutoff. Never reset, not even by "Radera all data": iOS redelivers
+    /// past MetricKit payloads after a relaunch, and a late delivery must not resurrect
+    /// reports the user deleted. Same pattern as `mio.restore.deletionGeneration.v1`.
+    static let deletionCutoffKey = "mio.metrickit.deletionCutoff.v1"
 
     private let storageURL: URL
     private let fileManager: FileManager
+    private let defaults: UserDefaults
     private var reportsCache: [MioMetricReport] = []
     private var loaded = false
+    private var deletionCutoff: Date = .distantPast
     private(set) var status: MioMetricArchiveStatus = .available
 
-    init(storageURL: URL? = nil, fileManager: FileManager = .default) {
+    init(storageURL: URL? = nil, fileManager: FileManager = .default, defaults: UserDefaults = .standard) {
         self.fileManager = fileManager
+        self.defaults = defaults
         let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.temporaryDirectory
         self.storageURL = storageURL ?? support.appendingPathComponent("Mio/metrickit-v1.json")
+        let stored = defaults.double(forKey: Self.deletionCutoffKey)
+        if stored.isFinite && stored > 0 { deletionCutoff = Date(timeIntervalSince1970: stored) }
     }
 
     func add(_ incoming: [MioMetricReport], now: Date = .now) {
@@ -90,7 +99,7 @@ actor MioMetricArchive {
         guard status != .unsupportedSchema, status != .readFailed else { return }
         var keys = Set(reportsCache.map(\.deliveryKey))
         var changed = false
-        for report in incoming where keys.insert(report.deliveryKey).inserted {
+        for report in incoming where passesDeletionCutoff(report) && keys.insert(report.deliveryKey).inserted {
             reportsCache.append(report)
             changed = true
         }
@@ -108,7 +117,12 @@ actor MioMetricArchive {
         return reportsCache.sorted { $0.receivedAt > $1.receivedAt }
     }
 
-    func deleteAll() throws {
+    func deleteAll(now: Date = .now) throws {
+        // Record the cutoff before removing the file, so a failed removal still keeps late
+        // deliveries out. The cutoff only moves forward: a clock turned back must not
+        // readmit reports an earlier deletion removed.
+        deletionCutoff = max(deletionCutoff, now)
+        defaults.set(deletionCutoff.timeIntervalSince1970, forKey: Self.deletionCutoffKey)
         if fileManager.fileExists(atPath: storageURL.path) { try fileManager.removeItem(at: storageURL) }
         reportsCache = []; loaded = true; status = .available
     }
@@ -129,7 +143,16 @@ actor MioMetricArchive {
                 status = .unsupportedSchema; return
             }
             reportsCache = try JSONDecoder().decode(MioMetricArchiveDocument.self, from: data).reports
+                .filter { passesDeletionCutoff($0) }
         } catch { status = .readFailed }
+    }
+
+    /// Privacy rule: a report received (`receivedAt`) or produced (the payload's own
+    /// `periodEnd`) at or before the deletion cutoff never re-enters the archive, in add()
+    /// or load(). A payload whose period spans the cutoff was produced after it and is kept
+    /// whole; MetricKit aggregates cannot be split.
+    private func passesDeletionCutoff(_ report: MioMetricReport) -> Bool {
+        report.receivedAt > deletionCutoff && report.periodEnd > deletionCutoff
     }
 
     private func prune(now: Date) {

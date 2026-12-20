@@ -230,6 +230,93 @@ final class MioDiagnosticsTests: XCTestCase {
         object["secret"] = "private"
         XCTAssertThrowsError(try MioGatewayStatus.decode(JSONSerialization.data(withJSONObject: object)))
     }
+
+    func testMetricArchiveDeletionCutoffRejectsLateReportsAndSurvivesRestart() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("metrickit-v1.json")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MioDiagnosticsTests-\(UUID().uuidString)"))
+        let archive = MioMetricArchive(storageURL: url, defaults: defaults)
+        let deletedAt = Date(timeIntervalSince1970: 2_000_000)
+        let payload = Data(#"{"crashDiagnostics":[{"signal":9}]}"#.utf8)
+        let preDeletion = MioMetricReport(receivedAt: deletedAt.addingTimeInterval(-3_600),
+                                          periodStart: deletedAt.addingTimeInterval(-7_200),
+                                          periodEnd: deletedAt.addingTimeInterval(-3_600),
+                                          kind: .crash, summary: "1 krasch", payload: payload)
+        await archive.add([preDeletion], now: deletedAt.addingTimeInterval(-3_600))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        try await archive.deleteAll(now: deletedAt)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        // The scanned race: payloads converted before the deletion, added after it.
+        await archive.add([preDeletion], now: deletedAt.addingTimeInterval(60))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "En sen leverans får inte återskapa filen")
+        let afterRace = await archive.reports(now: deletedAt.addingTimeInterval(60))
+        XCTAssertTrue(afterRace.isEmpty)
+        // A relaunch redelivers the same past payload with a fresh receive time.
+        let redelivered = MioMetricReport(receivedAt: deletedAt.addingTimeInterval(120),
+                                          periodStart: preDeletion.periodStart, periodEnd: preDeletion.periodEnd,
+                                          kind: .crash, summary: "1 krasch", payload: payload)
+        let restarted = MioMetricArchive(storageURL: url, defaults: defaults)
+        await restarted.add([redelivered], now: deletedAt.addingTimeInterval(120))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let afterRelaunch = await restarted.reports(now: deletedAt.addingTimeInterval(120))
+        XCTAssertTrue(afterRelaunch.isEmpty)
+        // Reports produced after the cutoff still collect and recreate the file alone.
+        let postDeletion = MioMetricReport(receivedAt: deletedAt.addingTimeInterval(180),
+                                           periodStart: deletedAt.addingTimeInterval(120),
+                                           periodEnd: deletedAt.addingTimeInterval(180),
+                                           kind: .metrics, summary: "Mätvärden", payload: Data("{}".utf8))
+        await restarted.add([postDeletion], now: deletedAt.addingTimeInterval(180))
+        let kept = await restarted.reports(now: deletedAt.addingTimeInterval(180))
+        XCTAssertEqual(kept.map(\.id), [postDeletion.id])
+        // The persisted cutoff still filters a later launch's load().
+        let reloaded = await MioMetricArchive(storageURL: url, defaults: defaults).reports(now: deletedAt.addingTimeInterval(180))
+        XCTAssertEqual(reloaded.map(\.id), [postDeletion.id])
+    }
+
+    func testMetricArchiveLoadHonorsPersistedCutoff() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("metrickit-v1.json")
+        let deletedAt = Date(timeIntervalSince1970: 2_000_000)
+        // A file written without any cutoff, as an older app version would after the deletion.
+        let writer = MioMetricArchive(storageURL: url,
+                                      defaults: try XCTUnwrap(UserDefaults(suiteName: "MioDiagnosticsTests-\(UUID().uuidString)")))
+        let old = MioMetricReport(receivedAt: deletedAt.addingTimeInterval(-100),
+                                  periodStart: deletedAt.addingTimeInterval(-200), periodEnd: deletedAt.addingTimeInterval(-100),
+                                  kind: .crash, summary: "1 krasch", payload: Data("{}".utf8))
+        let fresh = MioMetricReport(receivedAt: deletedAt.addingTimeInterval(100),
+                                    periodStart: deletedAt.addingTimeInterval(50), periodEnd: deletedAt.addingTimeInterval(100),
+                                    kind: .metrics, summary: "Mätvärden", payload: Data("{}".utf8))
+        await writer.add([old, fresh], now: deletedAt.addingTimeInterval(100))
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MioDiagnosticsTests-\(UUID().uuidString)"))
+        defaults.set(deletedAt.timeIntervalSince1970, forKey: MioMetricArchive.deletionCutoffKey)
+        let reports = await MioMetricArchive(storageURL: url, defaults: defaults).reports(now: deletedAt.addingTimeInterval(100))
+        XCTAssertEqual(reports.map(\.id), [fresh.id])
+    }
+
+    func testMetricArchiveRetentionPruneStillAppliesAfterDeletion() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("metrickit-v1.json")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MioDiagnosticsTests-\(UUID().uuidString)"))
+        let archive = MioMetricArchive(storageURL: url, defaults: defaults)
+        let deletedAt = Date(timeIntervalSince1970: 2_000_000)
+        try await archive.deleteAll(now: deletedAt)
+        let now = deletedAt.addingTimeInterval(40 * 86_400)
+        // Both reports were produced after the cutoff; only retention may remove the old one.
+        let expired = MioMetricReport(receivedAt: deletedAt.addingTimeInterval(5 * 86_400),
+                                      periodStart: deletedAt.addingTimeInterval(4 * 86_400),
+                                      periodEnd: deletedAt.addingTimeInterval(5 * 86_400),
+                                      kind: .metrics, summary: "Gamla", payload: Data("{}".utf8))
+        let recent = MioMetricReport(receivedAt: deletedAt.addingTimeInterval(39 * 86_400),
+                                     periodStart: deletedAt.addingTimeInterval(38 * 86_400),
+                                     periodEnd: deletedAt.addingTimeInterval(39 * 86_400),
+                                     kind: .metrics, summary: "Nya", payload: Data("{}".utf8))
+        await archive.add([expired, recent], now: now)
+        let reports = await archive.reports(now: now)
+        XCTAssertEqual(reports.map(\.id), [recent.id], "30-dagars retention gäller fortfarande")
+    }
 }
 
 private final class DiagnosticPrivacyFailureFileManager: FileManager, @unchecked Sendable {
