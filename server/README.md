@@ -53,7 +53,7 @@ Felsökning: `systemctl status mio-gateway`, `journalctl -u mio-gateway -n 50` o
 
 ```bash
 sudo sed -n 's/^MIO_GATEWAY_TOKEN=/Authorization: Bearer /p' /etc/mio-gateway/gateway.env \
-    | curl -sf -H @- http://127.0.0.1:8787/health
+    | curl -s -H @- -w '\nHTTP %{http_code}\n' http://127.0.0.1:8787/health
 ```
 
 Loggen innehåller aldrig frågor, svar, nycklar eller tokens.

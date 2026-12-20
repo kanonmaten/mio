@@ -290,8 +290,18 @@ try {
 }
 
 # /health requires the gateway token like every other route (MIO-104). The token is read from the
-# installed gateway.env, which this elevated shell may read, and sent as a header, never in argv.
-$gatewayToken = (Get-Content -LiteralPath $config | Where-Object { $_ -match '^MIO_GATEWAY_TOKEN=' } | Select-Object -Last 1) -replace '^MIO_GATEWAY_TOKEN=', ''
+# installed gateway.env the way the gateway's own parser reads it (server/src/tools.rs
+# environment_file): the last matching line wins, the value is trimmed and one pair of matching
+# quotes is removed, so the check sends exactly the token the gateway loaded. Sent as a header,
+# never in argv.
+$gatewayToken = ''
+$tokenLine = Get-Content -LiteralPath $config | Where-Object { $_ -match '^\s*MIO_GATEWAY_TOKEN\s*=' } | Select-Object -Last 1
+if ($tokenLine) {
+    $gatewayToken = ($tokenLine -replace '^\s*MIO_GATEWAY_TOKEN\s*=\s*', '').Trim()
+    if ($gatewayToken.Length -ge 2 -and (($gatewayToken.StartsWith('"') -and $gatewayToken.EndsWith('"')) -or ($gatewayToken.StartsWith("'") -and $gatewayToken.EndsWith("'")))) {
+        $gatewayToken = $gatewayToken.Substring(1, $gatewayToken.Length - 2).Trim()
+    }
+}
 if (-not $gatewayToken) { Fail "Hittar ingen MIO_GATEWAY_TOKEN i $config." }
 $healthHeaders = @{ Authorization = "Bearer $gatewayToken" }
 $healthy = $false

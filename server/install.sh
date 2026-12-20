@@ -78,11 +78,36 @@ check_key() {
     fi
 }
 
+# Reads MIO_GATEWAY_TOKEN the way the gateway's own parser reads gateway.env (server/src/tools.rs,
+# environment_file): the last matching line wins, and the value is trimmed, stripped of a leading
+# BOM and freed of one pair of matching quotes, so the check sends exactly the token the gateway
+# loaded.
+gateway_token() {
+    local value quote
+    value="$(sudo sed -n 's/^[[:space:]]*MIO_GATEWAY_TOKEN[[:space:]]*=[[:space:]]*//p' "$config" | tail -n 1)"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    value="${value#$'\xef\xbb\xbf'}"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    quote="${value:0:1}"
+    if [[ ${#value} -ge 2 && $quote == "${value: -1}" && ( $quote == '"' || $quote == "'" ) ]]; then
+        value="${value:1:${#value}-2}"
+        value="${value#$'\xef\xbb\xbf'}"
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%"${value##*[![:space:]]}"}"
+    fi
+    printf '%s' "$value"
+}
+
 # Liveness with the gateway token, which /health requires like every other route (MIO-104). The
-# token is read from the root-only gateway.env and reaches curl on stdin, never in argv, shell
-# history or logs: the same pattern as the backup commands in README.md.
+# token reaches curl on stdin, never in argv, shell history or logs: the same pattern as the
+# backup commands in README.md.
 gateway_answers() {
-    sudo sed -n 's/^MIO_GATEWAY_TOKEN=/Authorization: Bearer /p' "$config" \
+    local token
+    token="$(gateway_token)"
+    [[ -n $token ]] || return 1
+    printf 'Authorization: Bearer %s\n' "$token" \
         | curl --silent --fail --max-time 2 -H @- "http://127.0.0.1:$port/health" >/dev/null
 }
 
