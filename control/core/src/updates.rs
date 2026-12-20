@@ -264,10 +264,41 @@ pub fn launch(script: &str) -> Result<(), String> {
     platform::updates().launch(script)
 }
 
-/// The repo the panel was built from; `control/install.sh` builds in place.
+/// The repo the panel was built from; `control/install.sh` builds in place. On Windows the `\\?\`
+/// prefix `canonicalize` adds is stripped, because PowerShell cannot resolve relative paths from a
+/// verbatim location (MIO-106).
 pub fn built_from() -> PathBuf {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    path.canonicalize().unwrap_or(path)
+    without_verbatim_prefix(path.canonicalize().unwrap_or(path))
+}
+
+/// `canonicalize` on Windows answers with the `\\?\` verbatim prefix. PowerShell 5.1 accepts it in
+/// `Set-Location` but then has no drive for the location (`$PWD.Drive` is null), so the update
+/// script's relative `& '.\control\install.ps1'` hands the installer a verbatim path whose
+/// `Join-Path` throws and the update stops at that step. Strip the prefix; `\\?\UNC\server\share`
+/// is the verbatim spelling of the UNC path `\\server\share`.
+#[cfg(windows)]
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    const VERBATIM: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
+    if !wide.starts_with(&VERBATIM) {
+        return path;
+    }
+    const UNC: [u16; 4] = [b'U' as u16, b'N' as u16, b'C' as u16, b'\\' as u16];
+    if wide[4..].starts_with(&UNC) {
+        let mut stripped = vec![b'\\' as u16, b'\\' as u16];
+        stripped.extend_from_slice(&wide[8..]);
+        return PathBuf::from(OsString::from_wide(&stripped));
+    }
+    PathBuf::from(OsString::from_wide(&wide[4..]))
+}
+
+#[cfg(not(windows))]
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    path
 }
 
 #[cfg(test)]
@@ -380,6 +411,34 @@ mod tests {
     fn powershell_quoting_doubles_the_quote() {
         assert_eq!(powershell_quote("it's"), "'it''s'");
         assert_eq!(powershell_quote("C:\\Mio"), "'C:\\Mio'");
+    }
+
+    /// The generated script must never embed a `\\?\` verbatim path: PowerShell 5.1 accepts it in
+    /// `Set-Location` but then cannot resolve the script's relative paths (MIO-106).
+    #[test]
+    fn the_script_never_embeds_a_verbatim_path() {
+        let text = script(&built_from(), &[Part::Repo, Part::Panel], true);
+        assert!(!text.contains("\\\\?\\"), "script embeds a verbatim path:\n{text}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn built_from_has_no_verbatim_prefix() {
+        let path = built_from();
+        assert!(path.is_absolute());
+        assert!(!path.to_string_lossy().starts_with("\\\\?\\"), "built_from() = {}", path.display());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_verbatim_prefix_is_stripped() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+        let path = |text: &str| PathBuf::from(OsString::from_wide(&text.encode_utf16().collect::<Vec<_>>()));
+        assert_eq!(without_verbatim_prefix(path(r"\\?\C:\Mio")), path(r"C:\Mio"));
+        assert_eq!(without_verbatim_prefix(path(r"\\?\UNC\server\share\Mio")), path(r"\\server\share\Mio"));
+        assert_eq!(without_verbatim_prefix(path(r"C:\Mio")), path(r"C:\Mio"));
+        assert_eq!(without_verbatim_prefix(path(r"\\server\share\Mio")), path(r"\\server\share\Mio"));
     }
 
     /// The header of `winget upgrade` and the summary below it change between versions, so only
