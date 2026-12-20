@@ -89,6 +89,7 @@ pub fn verify_command(repo: &Path, logs: &Path) -> std::process::Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::platform::hide_console_window(&mut command);
     command
 }
 

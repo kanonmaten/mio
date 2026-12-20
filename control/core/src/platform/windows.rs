@@ -90,10 +90,10 @@ impl ServiceControl for ServiceManager {
 /// this does not know, reads as `Unknown`, because the panel must not claim a service is missing or
 /// running when it only failed to ask.
 fn scheduled_task(name: &str) -> UnitState {
-    let asked = std::process::Command::new(system32("schtasks.exe"))
-        .args(["/Query", "/TN", name, "/FO", "CSV", "/NH"])
-        .stdin(Stdio::null())
-        .output();
+    let mut command = std::process::Command::new(system32("schtasks.exe"));
+    command.args(["/Query", "/TN", name, "/FO", "CSV", "/NH"]).stdin(Stdio::null());
+    super::hide_console_window(&mut command);
+    let asked = command.output();
     match asked {
         Ok(output) => task_state(&output),
         // No supported Windows lacks `schtasks.exe`, so this answers "cannot ask" rather than
@@ -441,10 +441,13 @@ const PARTS: [Part; 3] = [Part::Repo, Part::Panel, Part::System];
 
 impl Updates for Winget {
     fn pending(&self) -> Result<u32, String> {
-        let output = std::process::Command::new("winget")
+        let mut command = std::process::Command::new("winget");
+        command
             .args(["upgrade", "--disable-interactivity"])
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        super::hide_console_window(&mut command);
+        let output = command
             .output()
             .map_err(|_| "winget saknas. Installera Appinstallationsprogrammet (App Installer) från Microsoft Store.".to_owned())?;
         if !output.status.success() {

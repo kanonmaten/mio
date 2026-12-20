@@ -173,6 +173,19 @@ pub fn system_root() -> Option<PathBuf> {
     }
 }
 
+/// On Windows a GUI-subsystem parent — the panel since MIO-107 — gives every console child its own
+/// visible window unless CREATE_NO_WINDOW is set. Call this on commands whose output is captured
+/// or discarded. The update script's terminal (windows.rs `launch`) intentionally stays visible.
+pub fn hide_console_window(command: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 /// What starts, stops or restarts `unit` on this computer, in the order it must run: one call on
 /// Linux, and on Windows a stop before a start, because `sc.exe` has no restart of its own.
 pub fn unit_runs(action: UnitAction, unit: Unit) -> Vec<ProgramRun> {

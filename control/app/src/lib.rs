@@ -43,13 +43,21 @@ pub fn run(show_window: bool) {
             {
                 log::error(&message);
             }
+            let mut window_shown = false;
             if preferences.tray {
-                let commands = tray::spawn(cx);
-                tray::listen(commands, cx);
+                match tray::spawn(cx) {
+                    Ok(commands) => tray::listen(commands, cx),
+                    Err(error) => {
+                        // Without the icon and without a window the panel would be invisible.
+                        log::error(&format!("systemfältet gick inte att starta: {error}"));
+                        window::show(cx);
+                        window_shown = true;
+                    }
+                }
             }
             // Desktop notifications come with or without the icon.
             tray::follow_status(cx);
-            if show_window || !preferences.tray {
+            if !window_shown && (show_window || !preferences.tray) {
                 window::show(cx);
             }
         });

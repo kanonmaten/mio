@@ -85,14 +85,11 @@ struct TrayHandle(Arc<dyn TrayHost>);
 impl Global for TrayHandle {}
 
 /// Starts the tray on its own thread. Without a tray host the app still runs and the window can be
-/// opened with `mio-control --visa`.
-pub fn spawn(cx: &mut App) -> Receiver<TrayCommand> {
+/// opened with `mio-control --visa`; the caller shows the window when this fails, so a panel
+/// without an icon is never invisible.
+pub fn spawn(cx: &mut App) -> Result<Receiver<TrayCommand>, String> {
     let (sender, receiver) = async_channel::unbounded();
-    match host(cx, sender) {
-        Ok(()) => {}
-        Err(error) => crate::log::error(&format!("systemfältet gick inte att starta: {error}")),
-    }
-    receiver
+    host(cx, sender).map(|()| receiver)
 }
 
 #[cfg(unix)]

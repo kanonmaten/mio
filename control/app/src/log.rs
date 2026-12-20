@@ -19,6 +19,9 @@ fn default_path() -> Option<PathBuf> {
 #[cfg(windows)]
 fn append(path: &Path, message: &str) {
     use std::io::Write as _;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     let line = format!("{} mio-control: {message}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = file.write_all(line.as_bytes());
@@ -54,8 +57,18 @@ mod tests {
     }
 
     #[test]
+    fn append_creates_missing_parent_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("ny").join("mapp").join("mio-control.log");
+        append(&path, "felet");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("mio-control: felet"));
+    }
+
+    #[test]
     fn an_unwritable_path_is_ignored() {
         let temp = tempfile::tempdir().unwrap();
-        append(&temp.path().join("saknas").join("mio-control.log"), "felet");
+        let blocker = temp.path().join("blocker");
+        std::fs::write(&blocker, "inte en katalog").unwrap();
+        append(&blocker.join("mio-control.log"), "felet");
     }
 }
