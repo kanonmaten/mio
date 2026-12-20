@@ -323,7 +323,8 @@ final class MioStoreMigrationTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MioMetrics-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("metrickit-v1.json")
-        let archive = MioMetricArchive(storageURL: url)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MioStoreMigrationTests-\(UUID().uuidString)"))
+        let archive = MioMetricArchive(storageURL: url, defaults: defaults)
         let now = Date(timeIntervalSince1970: 1_900_000_000)
         let payload = Data(#"{"crashDiagnostics":[{"signal":9}]}"#.utf8)
         let report = MioMetricReport(receivedAt: now, periodStart: now.addingTimeInterval(-60), periodEnd: now,
@@ -339,13 +340,13 @@ final class MioStoreMigrationTests: XCTestCase {
                             periodEnd: now, kind: .metrics, summary: "Mätvärden", payload: Data("{}".utf8))
         }, now: now)
 
-        let restored = await MioMetricArchive(storageURL: url).reports(now: now)
+        let restored = await MioMetricArchive(storageURL: url, defaults: defaults).reports(now: now)
         XCTAssertEqual(restored.count, MioMetricArchive.maxReports)
         XCTAssertEqual(restored.filter { $0.kind == .crash }.count, 1, "Samma leverans sparas en gång")
 
         let unknown = Data(#"{"schemaVersion":5,"reports":[]}"#.utf8)
         try unknown.write(to: url)
-        let blocked = MioMetricArchive(storageURL: url)
+        let blocked = MioMetricArchive(storageURL: url, defaults: defaults)
         await blocked.add([report], now: now)
         XCTAssertEqual(try Data(contentsOf: url), unknown)
         let status = await blocked.status

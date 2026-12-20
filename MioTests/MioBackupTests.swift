@@ -403,7 +403,7 @@ final class MioBackupTests: XCTestCase {
             diagnostics: MioDiagnosticsRepository(storageURL: root.appendingPathComponent("diagnostics.json")),
             systemActions: MioSystemActionPort(cancel: { _ in .success }, removeAll: { .success }),
             clearCredentials: {}, pendingLessonDefaults: defaults,
-            metrics: MioMetricArchive(storageURL: root.appendingPathComponent("metrickit.json")),
+            metrics: MioMetricArchive(storageURL: root.appendingPathComponent("metrickit.json"), defaults: defaults),
             restoreFiles: restoreFiles)
         return (workflow, capture, content)
     }
