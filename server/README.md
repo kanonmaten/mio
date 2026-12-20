@@ -49,7 +49,17 @@ Kör `./server/install.sh` igen för att uppdatera; nycklar, vald leverantör, t
 | `/etc/systemd/system/mio-gateway.service` | Härdad tjänst: ingen root, skrivskyddat system, högst 128 MB minne (använder cirka 6 MB) |
 | `/usr/local/bin/mio-pair` | Visar QR-koden för parning; sparar ingenting |
 
-Felsökning: `systemctl status mio-gateway`, `journalctl -u mio-gateway -n 50` och `curl http://127.0.0.1:8787/health`. Loggen innehåller aldrig frågor, svar, nycklar eller tokens.
+Felsökning: `systemctl status mio-gateway`, `journalctl -u mio-gateway -n 50` och `/health` med gatewaytoken. Token läses ur `gateway.env` på samma sätt som `install.sh` läser den (sista raden vinner, värdet trimmas, ett citatteckenpar tas bort) och går till curl på stdin så att den aldrig syns i argv:
+
+```bash
+token=$(sudo sed -n 's/^[[:space:]]*MIO_GATEWAY_TOKEN[[:space:]]*=[[:space:]]*//p' /etc/mio-gateway/gateway.env | tail -n 1)
+token="${token#"${token%%[![:space:]]*}"}"; token="${token%"${token##*[![:space:]]}"}"
+[[ ${#token} -ge 2 && ${token:0:1} == '"' && ${token: -1} == '"' ]] && token="${token:1:${#token}-2}"
+[[ ${#token} -ge 2 && ${token:0:1} == "'" && ${token: -1} == "'" ]] && token="${token:1:${#token}-2}"
+printf 'Authorization: Bearer %s\n' "$token" | curl -s -H @- -w '\nHTTP %{http_code}\n' http://127.0.0.1:8787/health
+```
+
+Loggen innehåller aldrig frågor, svar, nycklar eller tokens.
 
 ## Windows
 
@@ -116,7 +126,12 @@ Det skriver en tillfällig `gateway.env`, registrerar `mio-gateway`, väntar til
 ```powershell
 sc.exe query mio-gateway                                  # läget och tjänstens exitkod
 Get-Content "$env:ProgramData\mio-gateway\gateway.env" | & "C:\Program Files\Mio\mio-gateway\mio-gateway.exe" kontrollera-konfiguration
-Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8787/health
+# Token läses som install.ps1 läser den: exakt nyckel (-cmatch), sista raden, trimmat värde, ett citatteckenpar bort.
+$token = ''
+$line = Get-Content "$env:ProgramData\mio-gateway\gateway.env" | Where-Object { $_ -cmatch '^\s*MIO_GATEWAY_TOKEN\s*=' } | Select-Object -Last 1
+if ($line) { $token = ($line -replace '^\s*MIO_GATEWAY_TOKEN\s*=\s*', '').Trim() }
+if ($token.Length -ge 2 -and (($token.StartsWith('"') -and $token.EndsWith('"')) -or ($token.StartsWith("'") -and $token.EndsWith("'")))) { $token = $token.Substring(1, $token.Length - 2).Trim() }
+Invoke-WebRequest -UseBasicParsing -Headers @{ Authorization = "Bearer $token" } http://127.0.0.1:8787/health
 sc.exe start mio-gateway ; sc.exe stop mio-gateway
 ```
 
@@ -217,11 +232,11 @@ Kontrollpanelen ([`control/`](../control/README.md)) använder tre kommandon i s
 
 ## API
 
-Alla genereringsrutter kräver `Authorization: Bearer <gatewaytoken>` och JSON utan Content-Encoding. Okända fält avvisas.
+Alla rutter kräver `Authorization: Bearer <gatewaytoken>`; genereringsrutterna kräver dessutom JSON utan Content-Encoding. Okända fält avvisas.
 
 | Rutt | Indata och validerat resultat |
 |---|---|
-| `GET /health` | `{"status":"ok"}`, utan token; provar bara processen |
+| `GET /health` | `{"status":"ok"}`, med samma token som övriga rutter; provar bara processen |
 | `GET /v1/status`, `GET /v2/status` | Konfiguration, kapacitet och `configurationRevision`; inget modellanrop, ingen kvot |
 | `POST /v1/ask` | Fråga + valda utdrag → endast `answer` |
 | `POST /v1/analyze` | Äldre analyskontrakt → grundade candidates/highlights/uncertainties |
@@ -270,4 +285,4 @@ Rust 1.88 eller senare. Beroendena är låsta i `Cargo.lock`.
 cd server && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings
 ```
 
-Testerna använder en syntetisk transport; ingen nyckel eller riktig modelltrafik behövs. `tests/reasoning_usage.rs` prövar Mistral: att tankedelen kastas för lektioner och avvisas för vardag, att Large 4 inte går att välja för `ask` eller `everyday`, och användningsräknaren. `tests/parity.rs` spelar upp cirka 2 600 indata och 86 hela HTTP-utbyten som spelades in från den sista Node-versionen (`tests/golden/node-parity.json`) och kräver samma svar, inklusive exakt samma bytes till modellen. Fälten som kom till efter inspelningen (`reasoning`, `schemaDialect`, `usage` och `backup` i `/v2/status`, och förmågan `lesson-notes-v2`) tas bort före jämförelsen och prövas i egna tester. `tests/lesson_v2.rs` prövar lektionsanteckningar version 2 och `tests/backup.rs` säkerhetskopian med syntetiska exporter i en tillfällig katalog: kryptering och dekryptering, 14-gränsen, fel nyckel, trasig fil och statusfältet. Ett riktigt prov med syntetisk svensk text görs först när gatewayen kör på datorn: **Prova** i Mio Kontroll för varje par.
+Testerna använder en syntetisk transport; ingen nyckel eller riktig modelltrafik behövs. `tests/reasoning_usage.rs` prövar Mistral: att tankedelen kastas för lektioner och avvisas för vardag, att Large 4 inte går att välja för `ask` eller `everyday`, och användningsräknaren. `tests/parity.rs` spelar upp cirka 2 600 indata och 86 hela HTTP-utbyten som spelades in från den sista Node-versionen (`tests/golden/node-parity.json`) och kräver samma svar, inklusive exakt samma bytes till modellen. Fälten som kom till efter inspelningen (`reasoning`, `schemaDialect`, `usage` och `backup` i `/v2/status`, och förmågan `lesson-notes-v2`) tas bort före jämförelsen och prövas i egna tester. Ytterligare ett avsiktligt avsteg (2026-12-20, [MIO-104](https://linear.app/kanonmaten/issue/MIO-104)): `/health` kräver nu token, så det inspelade anropet utan token väntas svara 401 i stället för 200; inspelningen är orörd och avsteget står i `tests/parity.rs`. `tests/lesson_v2.rs` prövar lektionsanteckningar version 2 och `tests/backup.rs` säkerhetskopian med syntetiska exporter i en tillfällig katalog: kryptering och dekryptering, 14-gränsen, fel nyckel, trasig fil och statusfältet. Ett riktigt prov med syntetisk svensk text görs först när gatewayen kör på datorn: **Prova** i Mio Kontroll för varje par.

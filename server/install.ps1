@@ -289,10 +289,25 @@ try {
     Fail "Tjänsten startade inte. Kör: sc.exe query $service (koden 1 betyder att konfigurationen inte går att läsa, 2 att porten eller starten fallerade), och: Get-Content `"$config`" | & `"$exePath`" kontrollera-konfiguration"
 }
 
+# /health requires the gateway token like every other route (MIO-104). The token is read from the
+# installed gateway.env the way the gateway's own parser reads it (server/src/tools.rs
+# environment_file): the last matching line wins, the value is trimmed and one pair of matching
+# quotes is removed, so the check sends exactly the token the gateway loaded. Sent as a header,
+# never in argv.
+$gatewayToken = ''
+$tokenLine = Get-Content -LiteralPath $config | Where-Object { $_ -cmatch '^\s*MIO_GATEWAY_TOKEN\s*=' } | Select-Object -Last 1
+if ($tokenLine) {
+    $gatewayToken = ($tokenLine -replace '^\s*MIO_GATEWAY_TOKEN\s*=\s*', '').Trim()
+    if ($gatewayToken.Length -ge 2 -and (($gatewayToken.StartsWith('"') -and $gatewayToken.EndsWith('"')) -or ($gatewayToken.StartsWith("'") -and $gatewayToken.EndsWith("'")))) {
+        $gatewayToken = $gatewayToken.Substring(1, $gatewayToken.Length - 2).Trim()
+    }
+}
+if (-not $gatewayToken) { Fail "Hittar ingen MIO_GATEWAY_TOKEN i $config." }
+$healthHeaders = @{ Authorization = "Bearer $gatewayToken" }
 $healthy = $false
 for ($attempt = 0; $attempt -lt 20; $attempt++) {
     try {
-        $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/health" -TimeoutSec 2
+        $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/health" -TimeoutSec 2 -Headers $healthHeaders
         if ($response.StatusCode -eq 200) { $healthy = $true; break }
     } catch {
         Start-Sleep -Milliseconds 500

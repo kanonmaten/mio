@@ -223,7 +223,17 @@ async fn http_exchanges_match_the_recorded_gateway() {
                 .map(|(name, value)| (name.as_str(), value.as_str().unwrap().to_owned())).collect();
             let reply = server.request(request["method"].as_str().unwrap(), request["path"].as_str().unwrap(), &headers,
                 request["body"].as_str().map(str::as_bytes)).await;
-            let wanted = &step["expected"];
+            // MIO-104: /health now carries the same bearer gate as its sibling routes, so the
+            // recorded unauthenticated GET answers 401 today instead of 200. The recording stays
+            // as Node wrote it; the X-Mio-* headers are built before routing and are unchanged.
+            let mut adjusted = step["expected"].clone();
+            if request["method"] == "GET" && request["path"] == "/health"
+                && !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            {
+                adjusted["status"] = json!(401);
+                adjusted["body"] = json!("{\"error\":\"unauthorized\"}");
+            }
+            let wanted = &adjusted;
             let kept: serde_json::Map<String, Value> = wanted["headers"].as_object().unwrap().keys()
                 .chain(reply.headers.iter().map(|(name, _)| name).filter(|name| name.starts_with("x-mio-") && *name != "x-mio-request-id" || *name == "retry-after"))
                 .map(|name| (name.clone(), json!(reply.header(name)))).collect();

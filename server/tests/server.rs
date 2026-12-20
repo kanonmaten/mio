@@ -90,7 +90,12 @@ fn payload_preserves_exactly_approved_text_and_refuses_unknown_fields() {
 async fn health_and_unknown_routes_never_contact_the_provider() {
     let provider = default_provider();
     let server = serve(config(), &provider).await;
-    let health = server.get("/health", &[]).await;
+    // /health carries the same bearer gate as its sibling routes (MIO-104).
+    let refused = server.get("/health", &[]).await;
+    assert_eq!(refused.status, 401);
+    assert_eq!(refused.json(), json!({ "error": "unauthorized" }));
+    let health = server.get("/health", &common::authorized()).await;
+    assert_eq!(health.status, 200);
     assert_eq!(health.json(), json!({ "status": "ok" }));
     // One request per connection: the reply says so and the socket closes.
     assert_eq!(health.header("connection"), Some("close"));

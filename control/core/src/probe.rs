@@ -55,10 +55,13 @@ pub fn gpu() -> Option<GpuStatus> {
     GpuStatus::parse(&csv)
 }
 
-/// `GET /health` on the gateway needs no token.
+/// `GET /health` on the gateway without a token, for when the helper is missing. The panel never
+/// sees the token, and /health has required it since MIO-104, so the gateway's own 401 counts as
+/// answering too: it proves an HTTP server with the gateway's auth gate is listening, at least as
+/// specific as the old check that any 200 counted.
 pub fn gateway_health(port: u16) -> Option<bool> {
     match crate::http::get(port, "/health", None, Duration::from_secs(2)) {
-        Ok(response) => Some(response.status == 200),
+        Ok(response) => Some(matches!(response.status, 200 | 401)),
         Err(_) => Some(false),
     }
 }
@@ -82,7 +85,8 @@ pub fn overview(gateway_port: u16, previous: &Overview) -> Overview {
         match helper_answer(&Command::ReadGatewayStatus) {
             Ok(Some((status, body))) => (Some(status == 200), (status == 200).then(|| GatewayStatus::parse(&body))),
             Ok(None) => (Some(false), None),
-            // Without the helper the token-free /health still says whether it answers.
+            // Without the helper the token-free /health still says whether it answers; since
+            // MIO-104 its 401 counts too (see gateway_health).
             Err(_) => (gateway_health(gateway_port), previous.gateway.clone()),
         }
     } else {
@@ -114,5 +118,43 @@ pub fn overview(gateway_port: u16, previous: &Overview) -> Overview {
         update_timer: services.update_timer,
         gateway_unit,
         transcription_unit,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    /// Serves one request with `status` and gives back the request head it read.
+    fn answer_once(status: u16) -> (u16, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let read = stream.read(&mut request).unwrap();
+            let body = b"{}";
+            write!(stream, "HTTP/1.1 {status} S\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+            stream.write_all(body).unwrap();
+            String::from_utf8_lossy(&request[..read]).into_owned()
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn without_the_helper_the_auth_gates_401_counts_as_the_gateway_answering() {
+        // MIO-104: /health requires the token, which the panel never sees, so the fallback counts
+        // the gateway's own 401 as proof that it answers.
+        let (port, request) = answer_once(401);
+        assert_eq!(gateway_health(port), Some(true));
+        let head = request.join().unwrap();
+        assert!(head.starts_with("GET /health HTTP/1.1\r\n"));
+        assert!(!head.to_ascii_lowercase().contains("authorization"), "the panel never sends the token");
+        let (port, _) = answer_once(200);
+        assert_eq!(gateway_health(port), Some(true));
+        let (port, _) = answer_once(503);
+        assert_eq!(gateway_health(port), Some(false));
     }
 }

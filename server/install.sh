@@ -78,6 +78,39 @@ check_key() {
     fi
 }
 
+# Reads MIO_GATEWAY_TOKEN the way the gateway's own parser reads gateway.env (server/src/tools.rs,
+# environment_file): the last matching line wins, and the value is trimmed, stripped of a leading
+# BOM and freed of one pair of matching quotes, so the check sends exactly the token the gateway
+# loaded.
+gateway_token() {
+    local value quote
+    value="$(sudo sed -n 's/^[[:space:]]*MIO_GATEWAY_TOKEN[[:space:]]*=[[:space:]]*//p' "$config" | tail -n 1)"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    value="${value#$'\xef\xbb\xbf'}"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    quote="${value:0:1}"
+    if [[ ${#value} -ge 2 && $quote == "${value: -1}" && ( $quote == '"' || $quote == "'" ) ]]; then
+        value="${value:1:${#value}-2}"
+        value="${value#$'\xef\xbb\xbf'}"
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%"${value##*[![:space:]]}"}"
+    fi
+    printf '%s' "$value"
+}
+
+# Liveness with the gateway token, which /health requires like every other route (MIO-104). The
+# token reaches curl on stdin, never in argv, shell history or logs: the same pattern as the
+# backup commands in README.md.
+gateway_answers() {
+    local token
+    token="$(gateway_token)"
+    [[ -n $token ]] || return 1
+    printf 'Authorization: Bearer %s\n' "$token" \
+        | curl --silent --fail --max-time 2 -H @- "http://127.0.0.1:$port/health" >/dev/null
+}
+
 # Which key a new configuration or a key change is for: Mistral unless --ny-groq-nyckel.
 key_provider=mistral
 replace_key=false
@@ -196,10 +229,10 @@ sudo systemctl daemon-reload
 sudo systemctl enable mio-gateway.service >/dev/null
 sudo systemctl restart mio-gateway.service
 for _ in $(seq 1 20); do
-    curl --silent --fail --max-time 2 "http://127.0.0.1:$port/health" >/dev/null && break
+    gateway_answers && break
     sleep 0.5
 done
-curl --silent --fail --max-time 2 "http://127.0.0.1:$port/health" >/dev/null \
+gateway_answers \
     || fail "Gatewayen svarar inte. Se: journalctl -u mio-gateway -n 50"
 echo "Gatewayen svarar på 127.0.0.1:$port."
 
@@ -244,10 +277,10 @@ if $run_trial; then
         printf '%s\n' "$line" | sudo tee -a "$config" >/dev/null
         sudo systemctl restart mio-gateway.service
         for _ in $(seq 1 20); do
-            curl --silent --fail --max-time 2 "http://127.0.0.1:$port/health" >/dev/null && break
+            gateway_answers && break
             sleep 0.5
         done
-        curl --silent --fail --max-time 2 "http://127.0.0.1:$port/health" >/dev/null \
+        gateway_answers \
             || fail "Gatewayen svarar inte efter godkännandet. Se: journalctl -u mio-gateway -n 50"
         echo "Mistral är godkänt och gatewayen är omstartad."
     fi

@@ -350,7 +350,8 @@ impl GpuStatus {
 pub struct Overview {
     pub gateway_unit: UnitState,
     pub transcription_unit: UnitState,
-    /// Whether `GET /health` on the gateway answered `ok`.
+    /// Whether the gateway answers on its port: `/v2/status` through the helper, or `/health`
+    /// without it, where the auth gate's 401 also counts (MIO-104).
     pub gateway_health: Option<bool>,
     pub gateway: Option<GatewayStatus>,
     pub pianissimo: Option<PianissimoHealth>,
