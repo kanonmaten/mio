@@ -33,23 +33,68 @@ final class MioVocabularyTests: XCTestCase {
         XCTAssertEqual(MioVocabularyError.http(507), .storageFailed)
         XCTAssertEqual(MioVocabularyError.http(408), .network)
         XCTAssertEqual(MioVocabularyError.http(401), .unauthorized)
-        for error in [MioVocabularyError.invalidPhrase, .unauthorized, .full, .tooLarge, .unavailable, .storageFailed, .invalidResponse, .network] {
+        for error in [MioVocabularyError.invalidPhrase, .unauthorized, .full, .tooLarge, .unavailable, .storageFailed, .invalidResponse, .network, .keychain] {
             let text = error.errorDescription ?? ""
             XCTAssertFalse(text.isEmpty)
             XCTAssertNil(text.range(of: #"\d{3}"#, options: .regularExpression), "no codes in the sentence")
         }
     }
 
-    func testTheAskedLogHoldsHashesNotWords() throws {
+    func testTheAskedLogHoldsKeyedHashesNotWords() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "MioVocabularyTests-\(UUID())"))
-        XCTAssertFalse(MioVocabularyAskedLog.hasAsked("Åsa Lindqvist", in: defaults))
-        MioVocabularyAskedLog.record("Åsa Lindqvist", in: defaults)
-        XCTAssertTrue(MioVocabularyAskedLog.hasAsked("åsa lindqvist", in: defaults))
-        let stored = String(decoding: try XCTUnwrap(defaults.data(forKey: MioVocabularyAskedLog.key)), as: UTF8.self)
+        XCTAssertFalse(MioVocabularyAskedLog.hasAsked("Åsa Lindqvist", in: defaults, key: testVocabularyKey))
+        MioVocabularyAskedLog.record("Åsa Lindqvist", in: defaults, key: testVocabularyKey)
+        XCTAssertTrue(MioVocabularyAskedLog.hasAsked("åsa lindqvist", in: defaults, key: testVocabularyKey))
+        let stored = String(decoding: try XCTUnwrap(defaults.data(forKey: MioVocabularyAskedLog.storeKey)), as: UTF8.self)
         XCTAssertFalse(stored.contains("Lindqvist"))
-        XCTAssertEqual(MioVocabularyAskedLog.hash("Åsa"), MioVocabularyAskedLog.hash("åsa"))
+        XCTAssertEqual(MioVocabularyAskedLog.hash("Åsa", key: testVocabularyKey), MioVocabularyAskedLog.hash("åsa", key: testVocabularyKey))
         MioVocabularyAskedLog.reset(in: defaults)
-        XCTAssertFalse(MioVocabularyAskedLog.hasAsked("Åsa Lindqvist", in: defaults))
+        XCTAssertFalse(MioVocabularyAskedLog.hasAsked("Åsa Lindqvist", in: defaults, key: testVocabularyKey))
+    }
+
+    /// The hash is keyed (MIO-103): stable for the same phrase and key, different under another
+    /// key, and useless without the key. The known answers were computed independently (RFC 4231
+    /// and Python's hmac) and guard the portable SHA-256 against silent changes.
+    func testTheAskedLogHashIsKeyedStableAndKnown() throws {
+        let otherKey = Data(repeating: 0x24, count: 32)
+        XCTAssertEqual(MioVocabularyAskedLog.hash("mitokondrie", key: testVocabularyKey),
+                       MioVocabularyAskedLog.hash("mitokondrie", key: testVocabularyKey), "stable across calls and launches")
+        XCTAssertNotEqual(MioVocabularyAskedLog.hash("mitokondrie", key: testVocabularyKey),
+                          MioVocabularyAskedLog.hash("mitokondrie", key: otherKey), "a different key gives a different hash")
+        XCTAssertEqual(hex(MioVocabularyAskedLog.hash("mitokondrie", key: testVocabularyKey)),
+                       "f774a884652020c6a3832f604af77dd492f1bc6ebd5b66054210fafef67aba0a")
+        // RFC 4231 cases for the HMAC itself, including a key longer than the block size.
+        XCTAssertEqual(hex(MioHMACSHA256.authenticate(Data("Hi There".utf8), key: Data(repeating: 0x0b, count: 20))),
+                       "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+        XCTAssertEqual(hex(MioHMACSHA256.authenticate(Data("Test Using Larger Than Block-Size Key - Hash Key First".utf8),
+                                                      key: Data(repeating: 0xaa, count: 131))),
+                       "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+        XCTAssertEqual(hex(MioHMACSHA256.sha256(Data("abc".utf8))),
+                       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        // A nil key (Keychain unreadable) records and matches nothing, and blocks nothing.
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MioVocabularyTests-\(UUID())"))
+        MioVocabularyAskedLog.record("mitokondrie", in: defaults, key: nil)
+        XCTAssertFalse(MioVocabularyAskedLog.hasAsked("mitokondrie", in: defaults, key: nil))
+        XCTAssertNil(defaults.data(forKey: MioVocabularyAskedLog.storeKey))
+    }
+
+    /// The old log held unkeyed FNV-1a hashes as numbers (MIO-103). It is discarded on first
+    /// read and at launch, never migrated: the words are never stored, so the old hashes cannot
+    /// be re-keyed.
+    func testTheOldUnkeyedLogIsDiscarded() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MioVocabularyTests-\(UUID())"))
+        let legacy = Data(#"{"hashes":[12345,67890]}"#.utf8)
+        defaults.set(legacy, forKey: MioVocabularyAskedLog.legacyKey)
+        XCTAssertFalse(MioVocabularyAskedLog.hasAsked("Åsa", in: defaults, key: testVocabularyKey))
+        XCTAssertNil(defaults.data(forKey: MioVocabularyAskedLog.legacyKey), "removed on first read")
+        // Old-format data under the new key does not decode either; the log starts empty.
+        defaults.set(legacy, forKey: MioVocabularyAskedLog.storeKey)
+        XCTAssertFalse(MioVocabularyAskedLog.hasAsked("Åsa", in: defaults, key: testVocabularyKey))
+        // The launch-time cleanup removes the old log even when no correction has run and no
+        // key is available.
+        defaults.set(legacy, forKey: MioVocabularyAskedLog.legacyKey)
+        MioVocabularyAskedLog.discardLegacyLog(in: defaults)
+        XCTAssertNil(defaults.data(forKey: MioVocabularyAskedLog.legacyKey), "removed at launch")
     }
 
     func testHealthReadsTheAdditiveUploadField() throws {
@@ -69,6 +114,7 @@ final class MioVocabularyTests: XCTestCase {
         let capture = MioViewModel(repository: sessions, diagnostics: MioDiagnosticsRepository(storageURL: root.appendingPathComponent("d.json")),
                                    captureFactory: { _, _ in throw MioError.microphoneDenied })
         capture.vocabularyDefaults = defaults
+        capture.vocabularyKey = { testVocabularyKey }
         capture.vocabularyTransport = { transport }
         await capture.bootstrap()
         return (capture, session)
@@ -113,7 +159,7 @@ final class MioVocabularyTests: XCTestCase {
         _ = await capture.correctTranscript(sessionID: session.id, segmentID: segmentID, text: "Vi läser om Åsa Lindqvist.")
         await capture.vocabularyCheck?.value
         XCTAssertNil(capture.vocabularyOffer)
-        XCTAssertFalse(MioVocabularyAskedLog.hasAsked("Åsa Lindqvist", in: defaults), "not asked, so it may be asked later")
+        XCTAssertFalse(MioVocabularyAskedLog.hasAsked("Åsa Lindqvist", in: defaults, key: testVocabularyKey), "not asked, so it may be asked later")
 
         let failing = VocabularyTransport(upload: true, failure: .full)
         capture.serverVocabularyUpload = nil
@@ -156,6 +202,13 @@ final class MioVocabularyTests: XCTestCase {
         XCTAssertEqual(capture.vocabularyMessage?.text, "”mitokondrie” finns nu i ordlistan på datorn.")
         XCTAssertTrue(capture.vocabularyFailures.isEmpty)
     }
+}
+
+/// The fixed HMAC key tests inject; the Keychain does not exist in the portable build.
+private let testVocabularyKey = Data(repeating: 0x42, count: 32)
+
+private func hex(_ data: Data) -> String {
+    data.map { String(format: "%02x", $0) }.joined()
 }
 
 private final class VocabularyTransport: TranscriptionTransport, @unchecked Sendable {

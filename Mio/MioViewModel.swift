@@ -41,6 +41,9 @@ final class MioViewModel {
     @ObservationIgnored private var vocabularyQueue: [(segmentID: UUID, phrase: String)] = []
     /// Where the hashes of words already asked about are kept (`MioVocabularyAskedLog`).
     @ObservationIgnored var vocabularyDefaults: UserDefaults = .standard
+    /// The asked-log's HMAC key, read from the Keychain on use (`MioVocabularyKey`). Tests inject
+    /// a fixed key; nil means the Keychain is unreadable and the log matches and records nothing.
+    @ObservationIgnored var vocabularyKey: () -> Data? = { MioVocabularyKey.shared() }
     /// The check started after the latest correction; tests await it.
     @ObservationIgnored private(set) var vocabularyCheck: Task<Void, Never>?
     /// Pianissimo for own words: health and `POST /v1/vocabulary`, outside the capture pipeline.
@@ -675,7 +678,7 @@ final class MioViewModel {
     /// means no question; nothing here can affect transcription.
     func offerVocabulary(sessionID: UUID, segmentID: UUID, before: String, after: String) async {
         guard let phrase = MioVocabulary.candidate(original: before, correction: after),
-              !MioVocabularyAskedLog.hasAsked(phrase, in: vocabularyDefaults) else { return }
+              !MioVocabularyAskedLog.hasAsked(phrase, in: vocabularyDefaults, key: vocabularyKey()) else { return }
         if serverVocabularyUpload == nil, let transport = try? vocabularyTransport() {
             let health = try? await transport.health()
             transport.cancel()
@@ -701,7 +704,7 @@ final class MioViewModel {
     private func takeVocabularyOffer() -> MioVocabularyOffer? {
         guard let offer = vocabularyOffer else { return nil }
         vocabularyOffer = nil
-        MioVocabularyAskedLog.record(offer.phrase, in: vocabularyDefaults)
+        MioVocabularyAskedLog.record(offer.phrase, in: vocabularyDefaults, key: vocabularyKey())
         return offer
     }
 
