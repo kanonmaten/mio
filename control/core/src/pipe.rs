@@ -531,8 +531,9 @@ pub struct Connection {
     /// wait for the client to take it.
     phase_wait: Duration,
     /// The absolute deadline of the phase in progress. Every overlapped call waits only what
-    /// remains of it, so a client that drip-feeds one byte at a time cannot renew the wait: the
-    /// phase ends when the deadline passes, however many bytes have arrived.
+    /// remains of it, and every I/O checks the deadline before starting
+    /// ([`Connection::check_deadline`]), so neither a client that drip-feeds one byte at a time nor
+    /// one that keeps data ready can hold the phase open past it.
     deadline: Instant,
 }
 
@@ -541,6 +542,18 @@ impl Connection {
     /// from now, once — not per byte and not per overlapped call.
     fn begin_phase(&mut self) {
         self.deadline = Instant::now() + self.phase_wait;
+    }
+
+    /// The phase deadline, checked before every I/O. A read or write that completes at once never
+    /// waits and would otherwise never look at the clock, so a client that keeps the pipe fed
+    /// could hold a phase open past its deadline; this check ends the phase at the deadline
+    /// regardless of how much data is ready.
+    fn check_deadline(&self) -> std::io::Result<()> {
+        if Instant::now() >= self.deadline {
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the phase deadline passed"))
+        } else {
+            Ok(())
+        }
     }
 
     /// Reads one request and writes its answer. `handler` runs the command; the service passes
@@ -597,9 +610,7 @@ impl Connection {
         let mut byte = [0u8; 1];
         loop {
             // The deadline bounds the whole wait, however many bytes the client sends.
-            if Instant::now() >= self.deadline {
-                return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the phase deadline passed"));
-            }
+            self.check_deadline()?;
             // SAFETY: the buffer is valid for one byte for the whole call, as `overlapped` requires.
             let read = unsafe {
                 overlapped(self.handle, self.deadline, |overlapped| {
@@ -712,6 +723,7 @@ impl Read for Connection {
         if buffer.is_empty() {
             return Ok(0);
         }
+        self.check_deadline()?;
         // SAFETY: the buffer is valid for `buffer.len()` bytes for the whole call.
         unsafe {
             overlapped(self.handle, self.deadline, |overlapped| {
@@ -726,6 +738,7 @@ impl Write for Connection {
         if buffer.is_empty() {
             return Ok(0);
         }
+        self.check_deadline()?;
         // SAFETY: the buffer is valid for `buffer.len()` bytes for the whole call.
         unsafe {
             overlapped(self.handle, self.deadline, |overlapped| {
@@ -1192,5 +1205,33 @@ mod tests {
         assert!(elapsed >= Duration::from_millis(300), "the answer wait ended at {elapsed:?} without waiting for its deadline");
         assert!(elapsed < Duration::from_secs(5), "the answer wait took {elapsed:?}");
         drop(client);
+    }
+
+    /// The deadline is checked before each I/O, not only when a read has to wait: with the
+    /// client's whole request already ready in the pipe and a deadline that has passed, the read
+    /// refuses at once. Without the pre-I/O check the ready bytes would be read one by one and the
+    /// header would come back whole, past its deadline.
+    #[test]
+    fn a_passed_deadline_refuses_even_when_data_is_ready() {
+        let user = crate::platform::windows::current_user_sid().expect("the current user's SID");
+        let pipe = test_pipe();
+        let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
+        let (sent_tx, sent_rx) = std::sync::mpsc::channel();
+        let service = std::thread::spawn(move || {
+            let mut connection = server.accept().expect("a client").expect("not stopping");
+            sent_rx.recv().expect("the client sent its request");
+            // Let the bytes land in the pipe, then pass the deadline.
+            std::thread::sleep(Duration::from_millis(200));
+            connection.deadline = Instant::now() - Duration::from_secs(1);
+            let started = Instant::now();
+            let result = connection.read_line();
+            (result, started.elapsed())
+        });
+        let mut client = connect(&pipe, Duration::from_secs(5)).expect("connected");
+        client.write_all(b"0\tread\tordlista\n").expect("the request");
+        sent_tx.send(()).expect("the signal");
+        let (result, elapsed) = service.join().expect("the service thread");
+        assert!(result.is_err(), "the read ran past its deadline on ready data");
+        assert!(elapsed < Duration::from_secs(2), "the read took {elapsed:?} with a passed deadline");
     }
 }
