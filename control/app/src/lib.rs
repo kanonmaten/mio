@@ -3,6 +3,7 @@
 pub mod ai;
 pub mod computer;
 pub mod desktop;
+mod log;
 pub mod logs;
 pub mod model;
 pub mod network;
@@ -40,7 +41,7 @@ pub fn run(show_window: bool) {
             if preferences.keep_awake
                 && let Err(message) = computer::set_awake(true, cx)
             {
-                eprintln!("mio-control: {message}");
+                log::error(&message);
             }
             if preferences.tray {
                 let commands = tray::spawn(cx);

@@ -90,7 +90,7 @@ pub fn spawn(cx: &mut App) -> Receiver<TrayCommand> {
     let (sender, receiver) = async_channel::unbounded();
     match host(cx, sender) {
         Ok(()) => {}
-        Err(error) => eprintln!("mio-control: systemfältet gick inte att starta: {error}"),
+        Err(error) => crate::log::error(&format!("systemfältet gick inte att starta: {error}")),
     }
     receiver
 }
