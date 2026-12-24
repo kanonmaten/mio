@@ -654,7 +654,7 @@ private struct SessionTimelineRow: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: session.endedAt == nil ? "waveform.and.mic" : "waveform")
                 .font(.title3)
-                .foregroundStyle(session.endedAt == nil ? .green : .blue)
+                .foregroundStyle(session.endedAt == nil ? .green : MioTheme.tint)
                 .frame(width: 24)
 
             VStack(alignment: .leading, spacing: 5) {
@@ -688,7 +688,7 @@ private struct SessionTimelineRow: View {
                         session.startedAt.formatted(date: .abbreviated, time: .shortened),
                         systemImage: "clock"
                     )
-                    Label("\(session.transcripts.count) textdelar", systemImage: "text.alignleft")
+                    Label(session.transcripts.count == 1 ? "1 textdel" : "\(session.transcripts.count) textdelar", systemImage: "text.alignleft")
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)

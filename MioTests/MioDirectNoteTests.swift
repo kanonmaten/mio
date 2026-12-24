@@ -300,6 +300,13 @@ final class MioDirectNoteTests: XCTestCase {
         XCTAssertTrue(pending.isEmpty, "nothing waits under Förslag")
         XCTAssertEqual(MioDirectNoteTally.load(from: f.defaults).saved, 1)
 
+        // An unfinished deletion refuses the undo before the reminder is touched.
+        MioMaintenanceState.shared.setRecoveryBlocked(true)
+        let blocked = await f.workflow.undoDirect(id: item.id)
+        MioMaintenanceState.shared.setRecoveryBlocked(false)
+        XCTAssertFalse(blocked.isSuccess)
+        XCTAssertTrue(reminders.removed.isEmpty)
+
         let undo = await f.workflow.undoDirect(id: item.id)
         XCTAssertEqual(undo, .success)
         XCTAssertEqual(reminders.removed, ["reminder-1"], "the reminder is removed from Reminders")

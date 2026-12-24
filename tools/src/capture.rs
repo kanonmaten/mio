@@ -33,10 +33,10 @@ pub fn replace_body(source: &str, name: &str, replacement: &str) -> Result<Strin
     Ok(format!("{}{replacement}{}", &source[..=opening], &source[index - 1..]))
 }
 
-/// The real resume policy, so the gate exercises the same decisions as the app.
-fn policy_source(root: &Path) -> Result<String, String> {
-    let source = read(root, "Mio/Models/MioSessionModels.swift")?;
-    let start = index_of(&source, "enum MioCaptureResumePolicy {", 0)?;
+/// One of the app's own enums, so the gate exercises the same decisions and clock as the app.
+fn enum_source(root: &Path, relative: &str, name: &str) -> Result<String, String> {
+    let source = read(root, relative)?;
+    let start = index_of(&source, &format!("enum {name} {{"), 0)?;
     let end = balanced_end(&source, index_of(&source, "{", start)?)?;
     Ok(format!("\n{}\n", &source[start..end]))
 }
@@ -58,7 +58,9 @@ pub fn program_source(root: &Path) -> Result<String, String> {
     source = replace_body(&source, "preferOmnidirectionalBuiltInMicrophone", "\n    ")?;
     // The text-free logger is portable; on Linux its os.Logger branch compiles out.
     let log_source = read(root, "Mio/Services/MioLog.swift")?.replace("import Foundation\n", "");
-    Ok(format!("\n{BOUNDARY}{}{log_source}{source}\n{TESTS}", policy_source(root)?))
+    let policy = enum_source(root, "Mio/Models/MioSessionModels.swift", "MioCaptureResumePolicy")?;
+    let clock = enum_source(root, "Mio/Models/TranscriptionModels.swift", "AudioUptime")?;
+    Ok(format!("\n{BOUNDARY}{policy}{clock}{log_source}{source}\n{TESTS}"))
 }
 
 pub fn run(arguments: &[String]) -> u8 {

@@ -108,7 +108,7 @@ final class MicrophoneCapture: AudioCapturing, @unchecked Sendable {
                     tearDownEngine()
                     event(.needsResume("Mikrofonen kunde inte startas igen. Tryck Fortsätt när ljudet är ledigt."))
                 }
-            } else if ProcessInfo.processInfo.systemUptime - lastBufferUptime > 5 {
+            } else if AudioUptime.now() - lastBufferUptime > 5 {
                 event(.needsResume("Mikrofonen behöver återstartas. Tryck Fortsätt för att fortsätta samma session."))
             }
         }
@@ -134,7 +134,7 @@ final class MicrophoneCapture: AudioCapturing, @unchecked Sendable {
         let epoch = UUID()
         input.installTap(onBus: 0, bufferSize: 4_096, format: format) { [weak self] source, time in
             guard let self else { return }
-            let callback = ProcessInfo.processInfo.systemUptime
+            let callback = AudioUptime.now()
             // Claim the sequence before copying: a failed copy must surface downstream
             // as a sequence gap instead of silently compressing the timeline.
             let sequence = self.activityLock.withLock {
@@ -152,7 +152,7 @@ final class MicrophoneCapture: AudioCapturing, @unchecked Sendable {
                 targetList[index].mDataByteSize = sourceList[index].mDataByteSize
             }
             let stamp = AudioCaptureStamp(epoch: epoch, sequence: sequence,
-                hostUptime: time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime) : nil,
+                hostUptime: time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime) + AudioUptime.slept() : nil,
                 sampleTime: time.isSampleTimeValid ? time.sampleTime : nil,
                 sampleRate: source.format.sampleRate, frames: Int(source.frameLength), callbackUptime: callback,
                 channels: Int(source.format.channelCount), format: source.format.commonFormat.rawValue)
@@ -227,7 +227,7 @@ final class MicrophoneCapture: AudioCapturing, @unchecked Sendable {
         let decision = MioCaptureResumePolicy.decision(userWantsListening: active && !stopped,
             interruptionOngoing: interrupted, restartFailed: false, appIsActive: true)
         guard decision == .restart else { return }
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = AudioUptime.now()
         guard MioCaptureResumePolicy.allowsAutomaticRestart(previous: restartUptimes, now: now) else {
             tearDownEngine(); restartPending = false
             event(.needsResume("Mikrofonen startades om flera gånger i rad. Tryck Fortsätt för att försöka igen."))

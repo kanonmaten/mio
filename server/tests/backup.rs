@@ -8,9 +8,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use common::{Provider, Server, Upstream, assert_private, authorized, start};
-use mio_gateway::backup::{BackupError, BackupStore, KEPT, MAX_BACKUP_BYTES, is_backup_id, is_valid_export};
+use mio_gateway::backup::{BackupError, BackupStore, Entry, KEPT, MAX_BACKUP_BYTES, is_backup_id, is_valid_export, summary};
 use mio_gateway::server::Gateway;
 use serde_json::{Value, json};
+
+/// A copy that could not be deleted stays in the folder, and must not push the count over the 14
+/// that the contract allows.
+#[test]
+fn the_summary_never_counts_more_copies_than_are_kept() {
+    let entries: Vec<Entry> = (0..=KEPT).map(|index| Entry { id: String::new(),
+        created_at: format!("2026-11-{:02}T12:00:00Z", 30 - index), bytes: 10 }).collect();
+    assert_eq!(summary(&entries), json!({ "latestAt": "2026-11-30T12:00:00Z", "count": KEPT, "bytes": 10 * KEPT }));
+    assert_eq!(summary(&[]), json!({ "latestAt": null, "count": 0, "bytes": 0 }));
+}
 
 const NOVEMBER: i64 = 1_795_176_000_000; // 2026-11-20T12:00:00Z
 

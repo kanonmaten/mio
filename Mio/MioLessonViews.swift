@@ -144,7 +144,7 @@ struct MioLessonReviewSheet: View {
                     }
                     Section {
                         if review.suggestions.isEmpty {
-                            Text("Lektionen gav inga förslag på läxor eller händelser.").foregroundStyle(.secondary)
+                            Text("Inga förslag på läxor eller händelser väntar på svar.").foregroundStyle(.secondary)
                         }
                         ForEach(review.suggestions) { suggestion in
                             MioLessonReviewRow(suggestion: suggestion, content: content, sessionModel: model)

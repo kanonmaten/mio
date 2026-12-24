@@ -153,7 +153,7 @@ fn changes_made_while_a_save_runs_are_kept(cx: &mut TestAppContext) {
     ]);
     // Only the choice made during the save is left, and the saved one shows as done.
     step(cx, handle, |window, _| {
-        assert_eq!(window.find("changes").label(), Some("1 ändringar"));
+        assert_eq!(window.find("changes").label(), Some("1 ändring"));
         assert!(window.try_find("unpin-speakers").is_none(), "the model is no longer pinned");
     });
 }
@@ -197,7 +197,7 @@ fn turning_off_speaker_labels_is_shown_and_saved(cx: &mut TestAppContext) {
         window.click("speaker-labels", cx);
     });
     step(cx, handle, |window, cx| {
-        assert_eq!(window.find("changes").label(), Some("1 ändringar"));
+        assert_eq!(window.find("changes").label(), Some("1 ändring"));
         window.click("save-transcription", cx);
     });
     let calls = calls.lock().unwrap();

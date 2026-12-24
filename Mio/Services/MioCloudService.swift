@@ -344,7 +344,7 @@ enum MioCloudService {
             : contextContract ? "v2/analyze" : "v1/analyze"
         let target = MioCloudConnection(endpoint: origin.appendingPathComponent(route), token: connection.token,
             observedConfigurationRevision: connection.observedConfigurationRevision)
-        var event = MioDiagnosticEvent(operation: payload.mode == .lesson ? .lessonNotes : contextContract ? .analyzeContext : .analyze)
+        var event = MioDiagnosticEvent(operation: payload.mode == .lesson ? (lessonV2 ? .lessonNotesV2 : .lessonNotes) : contextContract ? .analyzeContext : .analyze)
         event.newFragmentCount = payload.fragments.count
         event.contextFragmentCount = payload.contextFragments.count
         event.contextLimited = payload.contextLimited
@@ -548,7 +548,7 @@ enum MioCloudService {
         configuration.waitsForConnectivity = false
         // Lesson notes may take up to 180 s in the gateway on a reasoning model; the app waits
         // 200 s so the gateway's own error (provider_timeout) arrives first (contract v2).
-        let lessonNotes = event.operation == .lessonNotes
+        let lessonNotes = [.lessonNotes, .lessonNotesV2].contains(event.operation)
         configuration.timeoutIntervalForRequest = lessonNotes ? Self.lessonNotesTimeout : 45
         configuration.timeoutIntervalForResource = lessonNotes ? Self.lessonNotesTimeout : 55
         let session = URLSession(configuration: configuration)

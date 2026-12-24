@@ -118,6 +118,8 @@ final class MioLessonNotesV2Tests: XCTestCase {
         XCTAssertNoThrow(try result.validate(against: request))
         let sent = await transport.requests()
         XCTAssertEqual(sent.compactMap { $0.url?.path }, ["/v2/lesson-notes"])
+        let route = await MioDiagnosticsRepository.shared.snapshot().events.last?.route.rawValue
+        XCTAssertEqual(route, "/v2/lesson-notes", "diagnostics name the route used")
 
         // Nine hints break the schema's maximum of eight: the whole answer is invalid.
         let nine = Array(repeating: good, count: 9)
@@ -135,6 +137,8 @@ final class MioLessonNotesV2Tests: XCTestCase {
         XCTAssertNil(oldResult.examHints)
         let oldSent = await old.requests()
         XCTAssertEqual(oldSent.compactMap { $0.url?.path }, ["/v1/lesson-notes"])
+        let oldRoute = await MioDiagnosticsRepository.shared.snapshot().events.last?.route.rawValue
+        XCTAssertEqual(oldRoute, "/v1/lesson-notes")
         XCTAssertEqual(MioCloudService.lessonNotesTimeout, 200)
     }
 

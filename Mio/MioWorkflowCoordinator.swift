@@ -446,6 +446,12 @@ final class MioWorkflowCoordinator {
                 return .conflict("Posten finns inte längre.")
             }
             guard direct.canUndo(at: now) else { return .conflict("Ångra går bara i 24 timmar. Posten finns kvar.") }
+            // The deletion below refuses for these reasons. Asked first, so that the reminder is
+            // never gone from Reminders while Mio still shows the item.
+            guard !maintenance.recoveryBlocked else {
+                return .conflict("Slutför den väntande raderingen med Försök igen innan du gör andra ändringar.")
+            }
+            guard await storesAreDurable() else { return .conflict(MioDeletionRecovery.temporaryStoreMessage) }
             if let handoff = item.handoff, handoff.destination == .reminders, let identifier = handoff.externalIdentifier {
                 // The reminder's link carries this proposal ID (`MioLink`); see `MioReminderStore.remove`.
                 do { try await reminders.remove(identifier, item.id) }

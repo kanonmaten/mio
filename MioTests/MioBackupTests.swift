@@ -39,6 +39,10 @@ final class MioBackupTests: XCTestCase {
         XCTAssertNil(none.backup?.latestAt)
         XCTAssertEqual(none.backup?.count, 0)
         XCTAssertNil(try MioGatewayStatusV2.decode(Data("{\(base)}".utf8)).backup)
+        // One copy more than the PC keeps, because an old file could not be deleted, is still a backup.
+        let extra = try MioGatewayStatusV2.decode(Data("{\(base),\"backup\":{\"latestAt\":\"2026-11-21T02:00:00Z\",\"count\":15,\"bytes\":900}}".utf8))
+        XCTAssertEqual(extra.backup?.count, 15)
+        XCTAssertNil(try MioGatewayStatusV2.decode(Data("{\(base),\"backup\":{\"latestAt\":null,\"count\":-1,\"bytes\":0}}".utf8)).backup)
         // A malformed value hides the backup but never the rest of the status.
         XCTAssertNil(try MioGatewayStatusV2.decode(Data("{\(base),\"backup\":{\"count\":99}}".utf8)).backup)
     }

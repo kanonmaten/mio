@@ -83,18 +83,30 @@ impl LogsPage {
         cx.notify();
     }
 
+    fn last_cursor(&self) -> Option<String> {
+        self.entries.last().map(|entry| entry.cursor.clone())
+    }
+
     fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
         // Dropping the task stops the polling.
         self.follow = on.then(|| {
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(FOLLOW_EVERY).await;
-                    let Ok((read, unit, after)) = this.update(cx, |this, cx| (backend(cx).read, this.unit, this.entries.last().map(|entry| entry.cursor.clone()))) else {
+                    let Ok((read, unit, after, loading)) = this.update(cx, |this, cx| (backend(cx).read, this.unit, this.last_cursor(), this.loading.is_some())) else {
                         return;
                     };
-                    let result = cx.background_executor().spawn(async move { read(unit, after) }).await;
+                    // The first read of a service brings the newest lines itself.
+                    if loading {
+                        continue;
+                    }
+                    let since = after.clone();
+                    let result = cx.background_executor().spawn(async move { read(unit, since) }).await;
                     let Ok(()) = this.update(cx, |this, cx| {
-                        if let Ok(read) = result
+                        // Another service was chosen, or the list was read again, while this ran: the
+                        // lines belong after a line that is no longer the last one shown.
+                        if this.unit == unit && this.loading.is_none() && this.last_cursor() == after
+                            && let Ok(read) = result
                             && !read.entries.is_empty()
                         {
                             this.entries.extend(read.entries);
