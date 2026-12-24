@@ -110,8 +110,9 @@ fn environment() -> Vec<(&'static str, String)> {
 pub fn real_http(port: u16, path: &str, bearer: Option<&str>, account: &str) -> Result<Response, HttpError> {
     if bearer.is_some() && !platform::port_owner().port_owned_by(port, account) {
         // Nobody listens yet while a model loads; only an answering port belongs to someone else.
-        let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
-        let taken = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok();
+        let taken = [std::net::IpAddr::from(std::net::Ipv4Addr::LOCALHOST), std::net::Ipv6Addr::LOCALHOST.into()]
+            .into_iter()
+            .any(|host| std::net::TcpStream::connect_timeout(&(host, port).into(), Duration::from_secs(1)).is_ok());
         return Err(if taken { HttpError::Untrusted } else { HttpError::Refused });
     }
     crate::http::get(port, path, bearer, Duration::from_secs(5))
@@ -320,7 +321,11 @@ fn http_answer(result: Result<Response, HttpError>) -> Vec<u8> {
             json_bytes(&json!({ "httpStatus": response.status, "body": body }))
         }
         Err(error) => json_bytes(&json!({
-            "httpStatus": Value::Null, "error": error.to_string(), "untrusted": error == HttpError::Untrusted
+            "httpStatus": Value::Null, "error": error.to_string(), "reason": match error {
+                HttpError::Refused => "refused",
+                HttpError::Untrusted => "untrusted",
+                HttpError::TimedOut | HttpError::Invalid => "unreadable",
+            }
         })),
     }
 }

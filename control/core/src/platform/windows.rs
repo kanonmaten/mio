@@ -1011,6 +1011,11 @@ mod tests {
         assert_eq!(real_http(port, "/health", Some("token"), "S-1-5-18").unwrap_err(), HttpError::Untrusted);
         drop(listener);
         assert_eq!(real_http(port, "/health", Some("token"), "S-1-5-18").unwrap_err(), HttpError::Refused);
+        // Taken over IPv6 alone is taken too.
+        if let Ok(listener) = std::net::TcpListener::bind("[::1]:0") {
+            let port = listener.local_addr().unwrap().port();
+            assert_eq!(real_http(port, "/health", Some("token"), "S-1-5-18").unwrap_err(), HttpError::Untrusted);
+        }
     }
 
     /// Both address families are read, and `dwLocalPort` is network-ordered in an IPv6 row as in an

@@ -70,23 +70,49 @@ pub fn gateway_health(port: u16) -> Option<bool> {
     }
 }
 
-/// Why the helper gave no health to show.
-enum HelperRefusal {
-    /// No helper, or one that refused this panel.
-    Unavailable,
+/// What the helper's status commands found out.
+#[derive(Debug, PartialEq)]
+enum HelperAnswer {
+    /// The service answered with an HTTP status and a body.
+    Http(u64, Value),
+    /// Nothing listens on the service's port.
+    NotListening,
     /// Another program listens on the service's port, so no token was sent.
     PortTaken,
+    /// The service took the connection, but gave no usable answer in time.
+    Unreadable,
+    /// No helper, or one that refused this panel.
+    NoHelper,
 }
 
-/// `(HTTP status, body)` from the helper's status commands; `Ok(None)` when the service did
-/// not answer, `Err` when the helper itself could not run (not installed yet).
-fn helper_answer(command: &Command) -> Result<Option<(u64, Value)>, HelperRefusal> {
-    let output = run_helper(command, None).map_err(|_| HelperRefusal::Unavailable)?;
-    let answer: Value = serde_json::from_slice(&output).unwrap_or(Value::Null);
-    if answer.get("untrusted").and_then(Value::as_bool) == Some(true) {
-        return Err(HelperRefusal::PortTaken);
+fn helper_answer(command: &Command) -> HelperAnswer {
+    match run_helper(command, None) {
+        Ok(output) => parse_helper_answer(&output),
+        Err(_) => HelperAnswer::NoHelper,
     }
-    Ok(answer.get("httpStatus").and_then(Value::as_u64).map(|status| (status, answer.get("body").cloned().unwrap_or(Value::Null))))
+}
+
+/// A service registered before MIO-117 sends no `reason`; its silence counts as nobody listening.
+fn parse_helper_answer(output: &[u8]) -> HelperAnswer {
+    let answer: Value = serde_json::from_slice(output).unwrap_or(Value::Null);
+    match (answer.get("httpStatus").and_then(Value::as_u64), answer.get("reason").and_then(Value::as_str)) {
+        (Some(status), _) => HelperAnswer::Http(status, answer.get("body").cloned().unwrap_or(Value::Null)),
+        (None, Some("untrusted")) => HelperAnswer::PortTaken,
+        (None, Some("unreadable")) => HelperAnswer::Unreadable,
+        (None, _) => HelperAnswer::NotListening,
+    }
+}
+
+/// Pianissimo's health while its process runs; `None` when it could not be read.
+fn pianissimo_from(answer: HelperAnswer) -> Option<PianissimoHealth> {
+    let only = |status: &str| Some(PianissimoHealth { status: status.into(), ..PianissimoHealth::default() });
+    match answer {
+        HelperAnswer::Http(_, body) => PianissimoHealth::parse(&body),
+        // The process runs, but listens only when it is about to load the model.
+        HelperAnswer::NotListening => only("loading"),
+        HelperAnswer::PortTaken => only(PORT_TAKEN),
+        HelperAnswer::Unreadable | HelperAnswer::NoHelper => None,
+    }
 }
 
 /// Reads everything once. `previous` supplies what a failed read leaves as it was.
@@ -99,24 +125,17 @@ pub fn overview(gateway_port: u16, previous: &Overview) -> Overview {
     let transcription_running = transcription_unit == UnitState::Running;
     let (gateway_health, gateway) = if gateway_running {
         match helper_answer(&Command::ReadGatewayStatus) {
-            Ok(Some((status, body))) => (Some(status == 200), (status == 200).then(|| GatewayStatus::parse(&body))),
-            Ok(None) => (Some(false), None),
+            HelperAnswer::Http(status, body) => (Some(status == 200), (status == 200).then(|| GatewayStatus::parse(&body))),
+            HelperAnswer::NotListening | HelperAnswer::PortTaken | HelperAnswer::Unreadable => (Some(false), None),
             // Without the helper the token-free /health still says whether it answers; since
             // MIO-104 its 401 counts too (see gateway_health).
-            Err(HelperRefusal::Unavailable) => (gateway_health(gateway_port), previous.gateway.clone()),
-            Err(HelperRefusal::PortTaken) => (Some(false), None),
+            HelperAnswer::NoHelper => (gateway_health(gateway_port), previous.gateway.clone()),
         }
     } else {
         (None, None)
     };
     let pianissimo = if transcription_running {
-        match helper_answer(&Command::ReadPianissimoHealth) {
-            Ok(Some((_, body))) => PianissimoHealth::parse(&body),
-            // No answer while the process runs means the model is loading.
-            Ok(None) => Some(PianissimoHealth { status: "loading".into(), ..PianissimoHealth::default() }),
-            Err(HelperRefusal::PortTaken) => Some(PianissimoHealth { status: PORT_TAKEN.into(), ..PianissimoHealth::default() }),
-            Err(HelperRefusal::Unavailable) => None,
-        }
+        pianissimo_from(helper_answer(&Command::ReadPianissimoHealth))
     } else {
         None
     };
@@ -160,6 +179,18 @@ mod tests {
             String::from_utf8_lossy(&request[..read]).into_owned()
         });
         (port, handle)
+    }
+
+    #[test]
+    fn pianissimo_is_only_loading_when_nobody_listens() {
+        let status = |output: &str| pianissimo_from(parse_helper_answer(output.as_bytes())).map(|health| health.status);
+        assert_eq!(status(r#"{"httpStatus":200,"body":{"status":"ready"}}"#).as_deref(), Some("ready"));
+        assert_eq!(status(r#"{"httpStatus":503,"body":{"status":"failed"}}"#).as_deref(), Some("failed"));
+        assert_eq!(status(r#"{"httpStatus":null,"reason":"refused"}"#).as_deref(), Some("loading"));
+        assert_eq!(status(r#"{"httpStatus":null,"reason":"untrusted"}"#).as_deref(), Some(PORT_TAKEN));
+        assert_eq!(status(r#"{"httpStatus":null,"reason":"unreadable"}"#), None);
+        assert_eq!(status(r#"{"httpStatus":401,"body":{"detail":"unauthorized"}}"#), None);
+        assert_eq!(pianissimo_from(HelperAnswer::NoHelper), None);
     }
 
     #[test]
