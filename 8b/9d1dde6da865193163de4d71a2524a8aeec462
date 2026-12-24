@@ -1,0 +1,22 @@
+Mio/MioBackupViews.swift
+  h_a759e5206b5e79 105-106
+Mio/Models/TranscriptionModels.swift
+  h_a759e5206b5e79 23-24,27-30
+Mio/Services/MioBackupService.swift
+  h_a759e5206b5e79 59-67
+Mio/Services/MioCloudService.swift
+  h_a759e5206b5e79 85,90,95
+MioTests/MioSimplicityTests.swift
+  h_a759e5206b5e79 107-134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8b9d1dde6da865193163de4d71a2524a8aeec462",
+  "prompts": {},
+  "humans": {
+    "h_a759e5206b5e79": {
+      "author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
