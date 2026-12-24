@@ -1,3 +1,15 @@
+## Ljudets klocka räknar med sömn, 2026-12-24
+
+[MIO-127](https://linear.app/kanonmaten/issue/MIO-127). Fångsten räknade tid med `systemUptime`, som [står still när telefonen sover](https://developer.apple.com/documentation/foundation/processinfo/systemuptime). Under ett samtal med släckt skärm kan den göra det, och då blev senare text stämplad för tidigt medan väntande ljud kunde leva längre än 60 sekunder.
+
+`AudioUptime` lägger till sömnen: skillnaden mellan `ContinuousClock`, som går under sömn, och `SuspendingClock`, som inte gör det. Pipelinens klocka, mikrofonens stämplar och ljudtapens `hostTime` går alla genom den, så att de fortfarande går att jämföra.
+
+**Bortvalt:** väggklockan, som hoppar när tiden ställs om; att märka sömnen i efterhand och flytta ankaret, eftersom ljud som redan väntar då också måste få ny ålder på flera ställen.
+
+I samma ärende börjar `SpeechPauseDetector` leta från delens början i stället för strax före 8 s. En paus som börjar tidigare och varar förbi 8 s ger då ett snitt vid 8 s, som beslutet [Pausdelar mäts där pausen är](#pausdelar-mäts-där-pausen-är-2026-12-05) säger.
+
+**Inte provat:** en riktig sömn under ett avbrott. Den går inte att framkalla i testerna eller i simulatorn.
+
 ## Cubics gratistak är en pott av granskade rader, 2026-12-19
 
 [MIO-86](https://linear.app/kanonmaten/issue/MIO-86) ändrade `cubic.yaml` när granskningarna slutade komma, men beslutet hamnade aldrig i den här filen. Avsnittet [Cubic granskar i stället för CodeRabbit](#cubic-granskar-i-stället-för-coderabbit-2026-12-07) säger dessutom att Cubic granskar publika repon ”gratis utan det taket”: det stämde för CodeRabbits tak per timme, men Cubic har ett eget tak. Gratis för ett publikt repo gäller inom en fair-use-pott som mäts i **granskade rader**, alltså de ändrade rader som faktiskt granskats i slutförda granskningar ([MIO-101](https://linear.app/kanonmaten/issue/MIO-101), källa: <https://docs.cubic.dev/account/ai-review-usage>).

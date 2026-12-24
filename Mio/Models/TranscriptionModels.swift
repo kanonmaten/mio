@@ -267,8 +267,28 @@ struct STTDiagnostic: Codable, Sendable {
     }
 }
 
+/// The one clock for captured audio. `systemUptime` and the tap's host time stand still while the
+/// phone sleeps, which it can do during an interruption. Audio would then outlive its 60 seconds in
+/// memory and later text would be stamped too early, so the time asleep is added everywhere.
+enum AudioUptime {
+    private static let start = (continuous: ContinuousClock.now, suspending: SuspendingClock.now)
+
+    static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime + slept() }
+
+    /// Seconds the device has slept since the clock was first read.
+    static func slept() -> TimeInterval {
+        let start = start
+        let elapsed = start.continuous.duration(to: .now)
+        return slept(elapsed: elapsed, awake: start.suspending.duration(to: .now))
+    }
+
+    static func slept(elapsed: Duration, awake: Duration) -> TimeInterval {
+        max(0, (elapsed - awake) / .seconds(1))
+    }
+}
+
 struct AudioPipelineClock: Sendable {
-    var uptime: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var uptime: @Sendable () -> TimeInterval = { AudioUptime.now() }
     var date: @Sendable () -> Date = { .now }
     var sleep: @Sendable (TimeInterval) async throws -> Void = { seconds in
         try await Task.sleep(for: .seconds(max(0, seconds)))

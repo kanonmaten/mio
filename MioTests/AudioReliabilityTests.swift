@@ -6,6 +6,17 @@ import AVFoundation
 @testable import Mio
 
 final class AudioReliabilityTests: XCTestCase {
+    /// The phone cannot be put to sleep in a test, so the sum is checked with given durations and the
+    /// real clock against the uptime it adds to.
+    func testAudioClockCountsTheTimeThePhoneSleeps() {
+        XCTAssertEqual(AudioUptime.slept(elapsed: .seconds(900), awake: .seconds(60)), 840, accuracy: 1e-9)
+        XCTAssertEqual(AudioUptime.slept(elapsed: .seconds(60), awake: .seconds(60.001)), 0)
+        let before = ProcessInfo.processInfo.systemUptime
+        let first = AudioPipelineClock().uptime()
+        XCTAssertGreaterThanOrEqual(first, before)
+        XCTAssertGreaterThanOrEqual(AudioPipelineClock().uptime(), first - 0.001)
+    }
+
     func testRepeatedCaptureFormatDoesNotProduceDiagnosticPerTap() async throws {
         let epoch = UUID()
         let stamps: [AudioCaptureStamp] = (0..<23).map { (index: Int) -> AudioCaptureStamp in
