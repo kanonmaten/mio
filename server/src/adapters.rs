@@ -186,6 +186,10 @@ fn chat_request(profile: Profile, api_key: &str, generation: &Generation) -> Pro
         _ => {}
     }
     body.insert("response_format".to_owned(), json!({ "type": kind, "json_schema": json_schema }));
+    // Left out, OpenAI follows the project's logging setting, which may keep the text.
+    if profile.provider == "openai" {
+        body.insert("store".to_owned(), json!(false));
+    }
     // OpenRouter forwards to an upstream endpoint: only one that supports every parameter sent
     // (the schema, reasoning off, temperature), collects no data and retains nothing may answer.
     // Without a match the call fails; it never falls back to a laxer endpoint.
@@ -212,9 +216,7 @@ fn messages_request(profile: Profile, api_key: &str, generation: &Generation) ->
     let schema = generation.structured_output.get("schema").cloned().ok_or(Incompatible::Options)?;
     let mut body = Map::new();
     body.insert("model".to_owned(), json!(profile.requested_model));
-    // OpenAI's reasoning models document `max_completion_tokens`; `max_tokens` is not listed for them.
-    let limit = if profile.provider == "openai" { "max_completion_tokens" } else { "max_tokens" };
-    body.insert(limit.to_owned(), json!(generation.max_output_tokens));
+    body.insert("max_tokens".to_owned(), json!(generation.max_output_tokens));
     body.insert("stream".to_owned(), json!(false));
     body.insert("thinking".to_owned(), json!({ "type": "disabled" }));
     body.insert("output_config".to_owned(), json!({ "effort": "medium", "format": { "type": "json_schema", "schema": schema } }));
@@ -267,6 +269,12 @@ pub struct ResponseError(pub &'static str);
 
 const INVALID: ResponseError = ResponseError("provider_invalid_response");
 const REASONING: ResponseError = ResponseError("provider_parameters");
+/// A finished answer longer than the phone takes. The app divides the lesson part when it hears
+/// this; called invalid, the same part was sent and paid for once more first.
+const TOO_LARGE: ResponseError = ResponseError("upstream_response_too_large");
+
+/// The longest answer text passed on. The app reads at most 32,768 bytes with the envelope.
+const MAX_ANSWER_BYTES: usize = 24_000;
 
 fn safe_id(value: Option<&Value>, model: bool) -> Option<String> {
     let id = value?.as_str()?;
@@ -376,8 +384,11 @@ pub fn normalize_provider_response(data: &Value, profile: &Profile, headers: Hea
         else { return Err(INVALID) };
     let text = if finish == Finish::Completed {
         let content = content.ok_or(INVALID)?;
-        if is_blank(content) || content.len() > 24_000 {
+        if is_blank(content) {
             return Err(INVALID);
+        }
+        if content.len() > MAX_ANSWER_BYTES {
+            return Err(TOO_LARGE);
         }
         Some(content.to_owned())
     } else {
@@ -413,8 +424,11 @@ fn normalize_messages_response(envelope: &Map<String, Value>, profile: &Profile,
             return Err(INVALID);
         }
         let text = get(&content[0], "text").and_then(Value::as_str).ok_or(INVALID)?;
-        if is_blank(text) || text.len() > 24_000 {
+        if is_blank(text) {
             return Err(INVALID);
+        }
+        if text.len() > MAX_ANSWER_BYTES {
+            return Err(TOO_LARGE);
         }
         Some(text.to_owned())
     } else {

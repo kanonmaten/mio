@@ -236,7 +236,8 @@ fn trial_answers(index: usize) -> Value {
                 "sourceIDs": [OLD], "evidence": "Gör uppgift 7 till fredag." }],
             "sections": [{ "heading": "Procent", "body": "Procent betyder hundradelar.\n1. 20 % är 0,20.\n2. 0,20 · 50 = 10.",
                 "sourceIDs": [OLD], "evidence": "20 procent av 50 är 0,20 gånger 50 = 10." }],
-            "uncertainties": [] }),
+            "examHints": [{ "text": "Procent betyder hundradelar.", "sourceIDs": [OLD], "evidence": "Procent betyder hundradelar, och det kommer på provet." }],
+            "subject": "Matematik", "uncertainties": [] }),
     }
 }
 
@@ -251,6 +252,9 @@ fn a_trial_sends_one_synthetic_call_per_task_and_reports_each() {
     let tasks: Vec<(Value, Value)> = answer["tasks"].as_array().unwrap().iter().map(|task| (task["task"].clone(), task["ok"].clone())).collect();
     assert_eq!(tasks, [(json!("ask"), json!(true)), (json!("everyday"), json!(true)), (json!("lesson"), json!(true))]);
     assert_eq!(provider.count(), 3);
+    // The lesson is the request the app sends: v2, with the teacher marked.
+    let lesson = provider.calls.lock().unwrap()[2].body.clone();
+    assert!(lesson.contains("examHints") && lesson.contains("teacher"), "{lesson}");
     // A refused or invalid answer fails the trial, and no task is retried.
     let failing = Provider::new(|index, _| if index == 1 { Upstream::completion(&json!({ "nonsense": true })) } else { Upstream::completion(&trial_answers(index)) });
     let answer: Value = serde_json::from_str(&trial(&env_file, "groq", "qwen/qwen3.8-27b", &Link(failing.clone())).unwrap_err()).unwrap();
@@ -316,6 +320,7 @@ fn openai_candidate_turns_reasoning_off_and_sends_max_completion_tokens() {
     assert!(request.body["max_completion_tokens"].is_u64() && request.body.get("max_tokens").is_none());
     assert_eq!(request.body["response_format"]["json_schema"]["strict"], true);
     assert!(request.body.get("provider").is_none());
+    assert_eq!(request.body["store"], false, "left out, the project's logging setting decides");
 }
 
 #[test]
@@ -323,6 +328,7 @@ fn openrouter_candidate_pins_strict_private_endpoints_and_excludes_reasoning() {
     let profile = candidate_profile("openrouter", "openai/gpt-6-luna").unwrap();
     let request = build_for_profile(profile.clone(), "fixture-openrouter", &create_task_request(Mode::Analyze, &payload())).unwrap();
     assert_eq!(request.url, "https://openrouter.ai/api/v1/chat/completions");
+    assert!(request.body.get("store").is_none(), "only OpenAI's own API documents it");
     assert_eq!(request.body["provider"], json!({ "require_parameters": true, "data_collection": "deny", "zdr": true }));
     assert_eq!(request.body["reasoning"], json!({ "effort": "none", "exclude": true }));
     assert!(request.body.get("reasoning_effort").is_none() && request.body["max_tokens"].is_u64());

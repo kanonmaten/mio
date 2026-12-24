@@ -266,9 +266,10 @@ fn trial_payloads() -> [(&'static str, Mode, Value); 3] {
             "fragments": [{ "id": NEW, "text": "Jag måste lämna in labbrapporten i kemi senast fredag klockan 16.", "occurredAt": "2026-09-30T12:01:00Z" }],
             "contextFragments": [{ "id": OLD, "text": "Vi hade laboration om syror och baser i dag.", "occurredAt": "2026-09-30T12:00:00Z" }],
             "priorDecisions": [], "contextLimited": false })),
-        ("lesson", Mode::Lesson, json!({ "mode": "lesson", "timeZone": "Europe/Stockholm", "fragments": [{ "id": OLD,
-            "occurredAt": "2026-09-28T08:00:00Z",
-            "text": "Procent betyder hundradelar. 20 procent av 50 är 0,20 gånger 50 = 10. Gör uppgift 7 till fredag." }] })),
+        // The request the app sends: v2, with the teacher marked and something pointed out for the exam.
+        ("lesson", Mode::LessonV2, json!({ "mode": "lesson", "timeZone": "Europe/Stockholm", "fragments": [{ "id": OLD,
+            "occurredAt": "2026-09-28T08:00:00Z", "speakerRole": "teacher",
+            "text": "Procent betyder hundradelar, och det kommer på provet. 20 procent av 50 är 0,20 gånger 50 = 10. Gör uppgift 7 till fredag." }] })),
     ]
 }
 
