@@ -461,7 +461,7 @@ impl Updates for Winget {
     }
 
     fn terminal_note(&self) -> &'static str {
-        "Stegen körs i PowerShell och stannar vid första fel."
+        "Stegen körs i PowerShell och stannar vid första fel. Panelen byts ut när du har stängt den."
     }
 
     fn parts(&self) -> &'static [Part] {
@@ -497,8 +497,17 @@ impl Updates for Winget {
                         repo
                     }
                     // The panel's own installer, so the binary the window runs is replaced too.
-                    Part::Panel if keep_autostart => vec![r"  & '.\control\install.ps1'".to_owned()],
-                    Part::Panel => vec![r"  & '.\control\install.ps1' -UtanAutostart".to_owned()],
+                    // Windows keeps a running program's file locked and the installer refuses to
+                    // start then, so the step waits until the panel this was launched from is closed.
+                    // The installer ends with `exit 1` on a failure, which does not throw here.
+                    Part::Panel => vec![
+                        "  if (Get-Process -Name 'mio-control' -ErrorAction SilentlyContinue) {".to_owned(),
+                        "    Write-Host 'Välj Avsluta i Mio Kontrolls ikonmeny. Installationen fortsätter när panelen har stängts.'".to_owned(),
+                        "    while (Get-Process -Name 'mio-control' -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 1 }".to_owned(),
+                        "  }".to_owned(),
+                        format!(r"  & '.\control\install.ps1'{}", if keep_autostart { "" } else { " -UtanAutostart" }),
+                        "  if ($LASTEXITCODE -ne 0) { throw 'Mio Kontroll gick inte att installera.' }".to_owned(),
+                    ],
                     Part::System => vec![
                         "  winget upgrade --all --silent --accept-package-agreements --accept-source-agreements".to_owned(),
                         "  if ($LASTEXITCODE -ne 0) { throw 'winget upgrade --all misslyckades.' }".to_owned(),
@@ -510,7 +519,7 @@ impl Updates for Winget {
             );
         }
         if steps.contains(&Part::Panel) {
-            lines.push("  Write-Host 'Mio Kontroll är ny: välj Avsluta i ikonens meny och starta den igen.'".to_owned());
+            lines.push("  Write-Host 'Mio Kontroll är ny. Starta den från Startmenyn.'".to_owned());
         }
         lines.push("  Step 'Klart'".to_owned());
         lines.push("} catch {".to_owned());

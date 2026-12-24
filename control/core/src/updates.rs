@@ -476,6 +476,33 @@ mod tests {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
 
+    /// The panel step run for real, against an installer that fails and one that works. A failed
+    /// installer used to end in "Klart" (MIO-111). The process name is swapped for one that does not
+    /// exist, so a panel that is open on this computer cannot hold the test.
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_panel_install_stops_the_windows_script() {
+        let text = script(Path::new(r"C:\Mio"), &[Part::Panel], true);
+        assert!(text.contains("while (Get-Process -Name 'mio-control'"), "{text}");
+        for (code, ends_with_success) in [(1, false), (0, true)] {
+            let repo = tempfile::tempdir().unwrap();
+            std::fs::create_dir(repo.path().join("control")).unwrap();
+            // The real installer runs cargo before it can succeed, which is what sets the code.
+            std::fs::write(repo.path().join("control").join("install.ps1"), format!("cmd /c exit 0\r\nif ({code}) {{ exit {code} }}\r\n")).unwrap();
+            let text = script(repo.path(), &[Part::Panel], true).replace("'mio-control'", "'mio-control-finns-inte'").replace("  Read-Host", "  # Read-Host");
+            let path = repo.path().join("steg.ps1");
+            std::fs::write(&path, [b"\xEF\xBB\xBF".as_slice(), text.as_bytes()].concat()).unwrap();
+            let output = std::process::Command::new("powershell.exe")
+                .args(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            let shown = String::from_utf8_lossy(&output.stdout);
+            assert_eq!(shown.contains("==> Klart"), ends_with_success, "{shown}");
+            assert_eq!(shown.contains("Stoppade vid ett fel"), !ends_with_success, "{shown}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_script_stops_at_the_first_error_and_quotes_the_path() {
