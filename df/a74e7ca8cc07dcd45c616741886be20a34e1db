@@ -1,0 +1,19 @@
+server/src/facts.rs
+  s_24c2053db3df0b::t_f8bfaf513a1e93 336-337,397
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dfa74e7ca8cc07dcd45c616741886be20a34e1db",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
