@@ -17,6 +17,11 @@ as_service() {
     (cd "$app_dir" && runuser -u mio-transcription -- env HF_HOME="$state_dir/models" \
         HF_HUB_DISABLE_TELEMETRY=1 "$python" "$@")
 }
+# One run at a time: the timer and "Uppdatera nu" would otherwise undo each other's revision. The
+# second one waits and then reads what the first one left.
+exec 9>"$app_dir/update.lock"
+flock 9
+
 # The revision to go back to while a new one is being tried. It survives a reboot in the middle, so
 # the next run can tell a tried revision from one that became ready.
 trying="$app_dir/update-from"

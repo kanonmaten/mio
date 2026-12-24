@@ -170,9 +170,12 @@ step "Väntar på att modellen laddas (högst 5 min)"
 "$app_dir/check.sh" --wait
 
 step "Senaste Pianissimo-version"
-# The service already runs with a working model here, so a failed update does not stop the install.
-sudo "$app_dir/update-model.sh" \
-    || echo "Modellen uppdaterades inte. Tjänsten fortsätter med den version som laddades ovan."
+# A model that could not be updated does not stop the install, as long as the service answers with
+# the one it had. If it does not, check.sh says why and the install stops here.
+if ! sudo "$app_dir/update-model.sh"; then
+    "$app_dir/check.sh" --wait
+    echo "Modellen uppdaterades inte. Tjänsten fortsätter med den version den hade."
+fi
 
 # The commit this was installed from; Mio Kontroll compares it with the repo to show updates.
 if commit="$(git -C "$source_dir" rev-parse HEAD 2>/dev/null)"; then
