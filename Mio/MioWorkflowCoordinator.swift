@@ -775,6 +775,8 @@ final class MioWorkflowCoordinator {
         guard !loadedPresentation else { return }
         loadedPresentation = true
         await content.bootstrap(); await assistant.bootstrap(); await capture.bootstrap()
+        // `resumePendingLessons` runs right after this and registers them.
+        capture.recoveredLessonIDs.forEach(markLessonPending)
     }
 
     /// Explicit approval; one stable draft ID preserves later user edits on retries. With a

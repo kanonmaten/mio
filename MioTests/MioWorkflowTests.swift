@@ -360,6 +360,37 @@ final class MioWorkflowTests: XCTestCase {
         XCTAssertFalse(second.workflow.pendingLessonIDs.contains(session.id))
     }
 
+    /// iOS may close the app during a lesson. The next launch ends the session, and has to register
+    /// the lesson too, or it never gets any notes.
+    @MainActor
+    func testALessonCutOffByAClosedAppIsRegisteredAtTheNextLaunch() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "MioWorkflowTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let repository = SessionRepository(storageURL: root.appendingPathComponent("sessions.json"))
+        let lesson = MioSession(startedAt: .now.addingTimeInterval(-3_600), title: "Avbruten lektion", captureMode: .lesson)
+        let everyday = MioSession(startedAt: .now.addingTimeInterval(-7_200), title: "Vardag")
+        for session in [lesson, everyday] {
+            let token = try await repository.operationToken(for: session.id, generation: await repository.operationGeneration())
+            _ = try await repository.saveCaptureCheckpoint(session, token: token)
+        }
+        let capture = MioViewModel(repository: repository)
+        let assistant = MioAssistantViewModel(repository: MioAssistantRepository(storageURL: root.appendingPathComponent("assistant.json")))
+        let content = MioContentViewModel(repository: MioContentRepository(storageURL: root.appendingPathComponent("content.json")))
+        let workflow = MioWorkflowCoordinator(capture: capture, content: content, assistant: assistant,
+            analysis: MioAnalysisCoordinator(), journal: MioDeletionJournal(storageURL: root.appendingPathComponent("operations.json")),
+            diagnostics: MioDiagnosticsRepository(storageURL: root.appendingPathComponent("diagnostics.json")),
+            systemActions: MioSystemActionPort(cancel: { _ in .success }, removeAll: { .success }),
+            clearCredentials: {}, pendingLessonDefaults: defaults)
+        await workflow.bootstrap()
+        for _ in 0..<10_000 { if !assistant.lessons.isEmpty { break }; await Task.yield() }
+        XCTAssertEqual(assistant.lessons.map(\.sessionID), [lesson.id])
+        XCTAssertNotNil(capture.session(id: lesson.id)?.endedAt)
+        XCTAssertTrue(workflow.pendingLessonIDs.isEmpty)
+    }
+
     @MainActor
     func testSessionDeletionRemovesExportsThatMayContainIt() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

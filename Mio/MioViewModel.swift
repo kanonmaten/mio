@@ -77,6 +77,9 @@ final class MioViewModel {
     /// Receives finalized text only; the assistant never observes or stores audio buffers.
     @ObservationIgnored var onFinalizedTranscript: ((MioSession) -> Void)?
     @ObservationIgnored var onLessonFinished: ((MioSession) -> Void)?
+    /// Lessons this launch ended because the app was closed during them. The workflow registers
+    /// them, since `onLessonFinished` only runs when she stops a lesson herself.
+    @ObservationIgnored private(set) var recoveredLessonIDs: [UUID] = []
     /// Local-notification fallback when iOS refuses a background microphone restart.
     @ObservationIgnored var onResumeNotice: ((MioResumeNotice) -> Void)?
     /// "Lyssnar Mio fortfarande?" after 20 minutes without speech in everyday capture.
@@ -170,6 +173,7 @@ final class MioViewModel {
                 )
                 let token = try await operationToken(for: sessions[unfinishedIndex].id)
                 sessions[unfinishedIndex] = try await repository.saveCaptureCheckpoint(sessions[unfinishedIndex], token: token)
+                if sessions[unfinishedIndex].isLesson { recoveredLessonIDs.append(sessions[unfinishedIndex].id) }
             }
             previousSessions = sessions.sorted { $0.startedAt > $1.startedAt }
             currentSession = previousSessions.first
@@ -188,6 +192,7 @@ final class MioViewModel {
         let generation = connectionGeneration
         let client = TranscriptionClient(connection: try TranscriptionSettings.connection())
         defer { client.cancel() }
+        let previous = connectionState == .connecting ? .unchecked : connectionState
         connectionState = .connecting
         do {
             let health = try await client.health()
@@ -200,7 +205,9 @@ final class MioViewModel {
             connectionCheckedAt = .now
         } catch {
             if generation == connectionGeneration {
-                connectionState = .init(after: error)
+                // Closing the view cancels its check, which says nothing about the PC.
+                let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+                connectionState = cancelled ? previous : .init(after: error)
             }
             throw error
         }
@@ -1286,6 +1293,8 @@ final class MioViewModel {
             return
         }
         guard listening, !isLessonActive else { return }
+        // Without the PC no text arrives however much is said, so nothing is known about silence.
+        guard connectionState == .connected else { silenceWatch.reset(at: now); return }
         switch silenceWatch.evaluate(now: now) {
         case .none: break
         case .ask:
