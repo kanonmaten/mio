@@ -1,0 +1,39 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_7a535cd546f53c 29
+control/install.ps1
+  s_24c2053db3df0b::t_f517c79006f968 54-56,172,184,194
+docs/DECISIONS.md
+  s_24c2053db3df0b::t_330682db03f3a6 157,159
+server/README.md
+  s_24c2053db3df0b::t_fe386bd53996fe 68,78
+server/install.ps1
+  s_24c2053db3df0b::t_3601b4f14da38c 30,85,93-158,200-209,213-215,266,268-272,274,296-299,395-396,411
+server/install.sh
+  s_24c2053db3df0b::t_f05cc84472f995 183-187,230-233
+tools/src/project.rs
+  s_24c2053db3df0b::t_fc6a14a38c98e3 329-333,587-594
+tools/tests/verification_tools.rs
+  s_24c2053db3df0b::t_fdf3bfe5a59ee9 5,177-183
+transcription-server/README.md
+  s_24c2053db3df0b::t_3993bf326929fe 54
+transcription-server/install.ps1
+  s_24c2053db3df0b::t_dc66a2c9027b93 1,16,99,126,192-218,234-237,239-242
+transcription-server/run-service.ps1
+  s_24c2053db3df0b::t_784f3c39db730f 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fef9f7e30e9aa39b0afd6fb9343223cfd4f96084",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
