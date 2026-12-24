@@ -688,6 +688,98 @@ final class MioAnalysisCoordinatorContextTests: XCTestCase {
         XCTAssertEqual(sent, [["Del ett.", "Del två."], ["Del ett."], ["Del två."]],
                        "A refusal is never resent unchanged: split at once, then each half marked")
     }
+
+    /// Lessons and everyday text share one queue; a full day of lessons must not end everyday AI (MIO-116).
+    @MainActor
+    func testLongLessonsNeverFillTheQueueForEverydayText() async throws {
+        let assistant = assistant(self)
+        var clock = Date.now
+        var sent: [MioCaptureMode] = []
+        let metadata = MioAnalysisMetadata(provider: "groq", model: "qwen/qwen3.8-27b", promptVersion: "test", lessonIntervalSeconds: 60)
+        let coordinator = MioAnalysisCoordinator(loadConnection: { syntheticCloudConnection() }, configurationMatches: { _ in true },
+            prepareConnection: { try await syntheticPreparedConnection($0, task: $1) },
+            send: { request, _ in
+                sent.append(request.mode)
+                return MioAnalysisResult(candidates: [], highlights: [], uncertainties: [], sections: [],
+                                         metadata: request.mode == .lesson ? metadata : nil)
+            },
+            wait: { clock.addTimeInterval($0) }, now: { clock })
+        defer { coordinator.disable() }
+        try await coordinator.enable(existingSessions: [])
+        let long = (0..<120).map { TranscriptSegment(createdAt: clock, text: "\($0) " + String(repeating: "A", count: 3400), containsMio: false) }
+        let lesson = MioSession(startedAt: clock, endedAt: clock.addingTimeInterval(60), transcripts: long, captureMode: .lesson)
+        XCTAssertGreaterThan(MioAnalysisRequest.batches(mode: .lesson, fragments: MioAnalysisFragment.lessonFragments(in: lesson)).count, 100)
+        coordinator.summarizeLesson(lesson, assistant: assistant)
+        coordinator.observe(MioSession(transcripts: [TranscriptSegment(createdAt: clock, text: "Vi ses på torsdag.", containsMio: false)]),
+                            assistant: assistant)
+        // Saving parts of a lesson this long takes real time, so the wait is bounded by the clock.
+        let deadline = Date.now.addingTimeInterval(60)
+        while !sent.contains(.everyday), coordinator.enabled, Date.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(coordinator.enabled)
+        XCTAssertNil(coordinator.errorMessage)
+        XCTAssertTrue(coordinator.hasPendingLessonNotes(sessionID: lesson.id))
+        // The five-minute window at one lesson part a minute, instead of all 120 parts first.
+        XCTAssertEqual(sent.last, .everyday)
+        XCTAssertLessThanOrEqual(sent.count, 8)
+    }
+
+    @MainActor
+    func testAMisconfiguredLessonTaskLeavesEverydayRunning() async throws {
+        let assistant = assistant(self)
+        var clock = Date.now
+        var sent: [MioCaptureMode] = []
+        var lessonChecks = 0
+        let coordinator = MioAnalysisCoordinator(loadConnection: { syntheticCloudConnection() }, configurationMatches: { _ in true },
+            prepareConnection: { connection, task in
+                if task == .lesson { lessonChecks += 1; throw MioCloudError.gateway(422, .taskConfigurationInvalid) }
+                return try await syntheticPreparedConnection(connection, task: task)
+            },
+            send: { request, _ in sent.append(request.mode); return MioAnalysisResult(candidates: [], highlights: [], uncertainties: []) },
+            wait: { clock.addTimeInterval($0) }, now: { clock })
+        defer { coordinator.disable() }
+        try await coordinator.enable(existingSessions: [])
+        let lesson = MioSession(startedAt: clock, endedAt: clock.addingTimeInterval(60),
+            transcripts: [TranscriptSegment(createdAt: clock, text: "Del ett.", containsMio: false)], captureMode: .lesson)
+        coordinator.summarizeLesson(lesson, assistant: assistant)
+        coordinator.observe(MioSession(transcripts: [TranscriptSegment(createdAt: clock, text: "Vi ses på torsdag.", containsMio: false)]),
+                            assistant: assistant)
+        for _ in 0..<40_000 { if coordinator.sentBatches == 1 || !coordinator.enabled { break }; await Task.yield() }
+        XCTAssertTrue(coordinator.enabled, "Only the lesson notes wait")
+        XCTAssertEqual(sent, [.everyday])
+        XCTAssertEqual(lessonChecks, 1, "The notes were queued and tried once")
+        XCTAssertFalse(MioLessonDocument(session: lesson, records: assistant.analyses).isComplete, "They are still to be written")
+        XCTAssertFalse(coordinator.hasPendingLessonNotes(sessionID: lesson.id))
+    }
+
+    /// The export holds the snapshot while the answer is refused; the part is marked afterwards.
+    @MainActor
+    func testARejectedLessonPartWaitsForAnExport() async throws {
+        let assistant = assistant(self)
+        var clock = Date.now
+        let refused = expectation(description: "Refused during the export")
+        let coordinator = MioAnalysisCoordinator(loadConnection: { syntheticCloudConnection() }, configurationMatches: { _ in true },
+            prepareConnection: { try await syntheticPreparedConnection($0, task: $1) },
+            send: { _, _ in
+                let acquired = await MioMaintenanceState.shared.beginExclusive(deleting: false)
+                XCTAssertTrue(acquired)
+                refused.fulfill()
+                throw MioCloudError.gateway(502, .providerRefusal)
+            },
+            wait: { clock.addTimeInterval($0) }, now: { clock })
+        defer { MioMaintenanceState.shared.endExclusive(); coordinator.disable() }
+        try await coordinator.enable(existingSessions: [])
+        let lesson = MioSession(startedAt: clock, endedAt: clock.addingTimeInterval(60),
+            transcripts: [TranscriptSegment(createdAt: clock, text: "Del ett.", containsMio: false)], captureMode: .lesson)
+        coordinator.summarizeLesson(lesson, assistant: assistant)
+        await fulfillment(of: [refused], timeout: 2)
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertTrue(coordinator.enabled, "Waiting for the export must not stop AI")
+        MioMaintenanceState.shared.endExclusive()
+        for _ in 0..<40_000 { if !coordinator.hasPendingLessonNotes(sessionID: lesson.id) || !coordinator.enabled { break }; await Task.yield() }
+        XCTAssertTrue(coordinator.enabled)
+        XCTAssertTrue(MioLessonDocument(session: lesson, records: assistant.analyses).isComplete)
+    }
+
     /// Ultrareview A2: a request body the gateway refuses (400) depends on the batch; it is
     /// logged and skipped, never a silent AI stop and never resent.
     @MainActor

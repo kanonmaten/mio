@@ -260,7 +260,7 @@ struct LessonDetailView: View {
                 if continuationID == id { continuationTask = nil; isPreparingContinuation = false }
             }
             do {
-                try await analysis.enable(existingSessions: model.allSessions, task: .lesson)
+                try await analysis.enable(existingSessions: model.allSessions, task: .lesson, assistant: assistant)
                 try Task.checkCancellation()
                 guard continuationID == id, model.session(id: approvedSession.id) != nil else { return }
                 continuationError = nil

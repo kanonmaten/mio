@@ -339,8 +339,9 @@ final class MioAnalysisCoordinator {
               !queue.contains(where: { $0.session.id == session.id }) else { return }
         let processed = assistant.analyzedFragmentIDs(for: session.id, detailedLesson: true)
         let fragments = MioAnalysisFragment.lessonFragments(in: session).filter { !processed.contains($0.id) }
-        let remaining = MioAnalysisRequest.batches(mode: .lesson, fragments: fragments)
-        queue += remaining.prefix(max(0, 100 - queue.count)).map { Work(session: session, request: $0) }
+        // Every part is queued: the queue bound counts everyday text only (MIO-116), since a part
+        // left out here would wait for the next app start.
+        queue += MioAnalysisRequest.batches(mode: .lesson, fragments: fragments).map { Work(session: session, request: $0) }
         startWorker(assistant: assistant)
     }
 
@@ -407,7 +408,8 @@ final class MioAnalysisCoordinator {
                      eligibleSegmentIDs: group.eligible, isFinal: group.isFinal)
             }
         }
-        guard queue.count <= 100 else {
+        // Lesson parts never count: a few long lessons would otherwise turn everyday AI off.
+        guard queue.count(where: { $0.request.mode == .everyday }) <= 100 else {
             fail("För mycket väntande text. AI-tolkningen har stoppats; originaltexten finns kvar lokalt."); return
         }
         startWorker(assistant: assistant)
@@ -417,11 +419,8 @@ final class MioAnalysisCoordinator {
     /// merged into queued everyday work, which is what batches it.
     private func waitUntilDue(token: UUID) async throws {
         guard generation == token, let work = queue.first else { return }
-        let input = MioAnalysisSchedule.Input(kind: work.request.mode == .lesson ? .lesson : .everyday,
-            enqueuedAt: work.enqueuedAt, isFinal: work.isFinal, lastSentAt: lastSentAt, windowOpenedAt: windowOpenedAt,
-            lessonInterval: lessonInterval, pausedUntil: pausedUntil)
         let current = now()
-        let delay = MioAnalysisSchedule.nextSendTime(input, now: current).timeIntervalSince(current)
+        let delay = sendTime(for: work, now: current).timeIntervalSince(current)
         guard delay > 0 else { return }
         if pausedUntil.map({ $0 <= current }) ?? true {
             status = work.request.mode == .lesson ? "Väntar mellan lektionsdelar för att begränsa förbrukningen …"
@@ -429,6 +428,23 @@ final class MioAnalysisCoordinator {
         }
         try await waitFor(delay, token: token)
         try Task.checkCancellation()
+    }
+
+    private func sendTime(for work: Work, now current: Date) -> Date {
+        MioAnalysisSchedule.nextSendTime(MioAnalysisSchedule.Input(kind: work.request.mode == .lesson ? .lesson : .everyday,
+            enqueuedAt: work.enqueuedAt, isFinal: work.isFinal, lastSentAt: lastSentAt, windowOpenedAt: windowOpenedAt,
+            lessonInterval: lessonInterval, pausedUntil: pausedUntil), now: current)
+    }
+
+    /// Everyday text whose window is over goes before the next lesson part. A long lesson takes an
+    /// hour or more to work through, and suggestions from the day should not wait for it.
+    private func promoteDueEverydayText() {
+        guard queue.first?.request.mode == .lesson else { return }
+        let current = now()
+        guard let index = queue.firstIndex(where: { $0.request.mode == .everyday && sendTime(for: $0, now: current) <= current })
+        else { return }
+        queue.insert(queue.remove(at: index), at: 0)
+        workerMode = .everyday
     }
 
     private func pause(until deadline: Date, after error: Error) {
@@ -478,7 +494,11 @@ final class MioAnalysisCoordinator {
                           let connection = self.connection, try await self.connectionStillMatches(connection, token: token)
                     else { throw MioCloudError.changedConfiguration }
                     guard !self.queue.isEmpty else { break }
+                    self.promoteDueEverydayText()
                     let work = self.queue.removeFirst()
+                    // Marks the part as taken during the connection check too, so the notes button
+                    // cannot queue it a second time.
+                    if work.request.mode == .lesson { self.activeSessionID = work.session.id }
                     do {
                         let prepared = try await self.prepareConnection(connection, work.request.mode == .lesson ? .lesson : .everyday)
                         try Task.checkCancellation()
@@ -552,7 +572,16 @@ final class MioAnalysisCoordinator {
                                 let key = MioLessonRetry.key(work.request.fragments)
                                 self.lessonRejections[key] = max(self.lessonRejections[key] ?? 0, MioLessonRetry.attemptsPerPart - 1)
                             }
-                            try await self.handleRejectedLessonPart(work, assistant: assistant)
+                            try await self.handleRejectedLessonPart(work, assistant: assistant, token: token)
+                            continue
+                        }
+                        // The lesson task has its own model on the PC. When that one is set up
+                        // wrong the notes wait for the next start and everyday goes on (MIO-44).
+                        if work.request.mode == .lesson, case MioCloudError.gateway(_, .taskConfigurationInvalid) = error,
+                           self.generation == token, self.enabled {
+                            self.queue.removeAll { $0.request.mode == .lesson }
+                            self.isWorking = false; self.activeSessionID = nil
+                            self.status = "Lektionsanteckningarna väntar: AI för lektioner är fel inställd på datorn. Övrig AI fortsätter."
                             continue
                         }
                         if work.request.mode == .everyday, needsSmaller || rejected,
@@ -594,7 +623,7 @@ final class MioAnalysisCoordinator {
 
     /// Retries, splits or marks a lesson part whose answer was rejected; never stops AI, so
     /// everyday analysis keeps running. The lesson interval still spaces every new attempt.
-    private func handleRejectedLessonPart(_ work: Work, assistant: MioAssistantViewModel) async throws {
+    private func handleRejectedLessonPart(_ work: Work, assistant: MioAssistantViewModel, token: UUID) async throws {
         isWorking = false; activeSessionID = nil
         let key = MioLessonRetry.key(work.request.fragments)
         let failures = (lessonRejections[key] ?? 0) + 1
@@ -611,6 +640,10 @@ final class MioAnalysisCoordinator {
             queue.insert(contentsOf: parts, at: 0)
             status = "AI gav ogiltiga svar för en lektionsdel. Delar upp den i mindre delar."
         case .markUnprocessed:
+            // An export or backup refuses writes while it reads; wait for it like a saved part does.
+            await MioMaintenanceState.shared.waitForExclusive()
+            try Task.checkCancellation()
+            guard enabled, generation == token, !MioMaintenanceState.shared.blocksWork else { throw CancellationError() }
             lessonRejections[key] = nil
             try await assistant.markLessonPartUnprocessed(request: work.request, session: work.session)
             status = MioLessonDocument(session: work.session, records: assistant.analyses).progress
