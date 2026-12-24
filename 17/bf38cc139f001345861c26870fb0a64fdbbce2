@@ -1,0 +1,23 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_2e001caad29373 27
+transcription-server/install.ps1
+  s_24c2053db3df0b::t_742251bc999f07 181-188,262-264
+transcription-server/install.sh
+  s_24c2053db3df0b::t_ecadec1803414f 186-187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "17bf38cc139f001345861c26870fb0a64fdbbce2",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
