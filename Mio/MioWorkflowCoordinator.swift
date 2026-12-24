@@ -477,6 +477,12 @@ final class MioWorkflowCoordinator {
         var allSaved = true
         for suggestion in suggestions {
             guard let origin = suggestion.direct else { continue }
+            // A time that was misheard or has passed would become a reminder that never rings.
+            if origin.isTimeUncertain == true, origin.destination == .reminders {
+                MioDirectNoteTally.record(.waiting, in: pendingLessonDefaults)
+                allSaved = false
+                continue
+            }
             let record = MioDirectRecord(destination: origin.destination, savedAt: .now)
             let outcome: MioOperationOutcome
             switch origin.destination {
