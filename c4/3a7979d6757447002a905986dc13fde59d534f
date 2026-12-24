@@ -1,0 +1,25 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_cd35ca522971ab 50
+transcription-server/install.sh
+  s_24c2053db3df0b::t_e34d501f050b94 173-175
+transcription-server/systemd/mio-pianissimo-update.service
+  s_24c2053db3df0b::t_0a28ecd24f8a8d 8
+transcription-server/update-model.sh
+  s_24c2053db3df0b::t_9cebc8a034b513 5,20-23,28-41,55-59,67,71,86,88
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c43a7979d6757447002a905986dc13fde59d534f",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
