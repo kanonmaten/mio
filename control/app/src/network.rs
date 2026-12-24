@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 use mio_control_core::command::{Command, Unit, UnitAction};
 use mio_control_core::pairing::{Pairing, SHOW_SECONDS};
+use mio_control_core::platform;
 use mio_control_core::settings::SettingsFile;
 
 use crate::model::StatusModel;
@@ -238,7 +239,7 @@ impl Render for NetworkPage {
                 .child(h_flex().child(Button::new("setup-serve").label("Ställ in serve").icon(IconName::Settings)
                     .loading(self.busy == Some("setup-serve")).disabled(self.busy.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.setup_serve(window, cx)))))))
-            .when(tailscale.installed && !tailscale.logged_in, |page| page.child(muted("Logga in med `sudo tailscale up` i en terminal och slå på MagicDNS och HTTPS i Tailscales adminpanel.", &theme)))
+            .when(tailscale.installed && !tailscale.logged_in, |page| page.child(muted(&format!("Inte inloggad. {}", platform::hints().tailscale_login), &theme)))
             .child(section("Parning"))
             .child(self.render_pairing(cx))
             .child(section("Token"))

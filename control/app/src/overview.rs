@@ -251,10 +251,14 @@ pub fn local_offset(seconds: u64) -> i64 {
 pub fn pianissimo_card(overview: &Overview) -> StatusCard {
     let unit = &overview.transcription_unit;
     let (tone, state) = match (unit, &overview.pianissimo) {
-        (UnitState::Running, Some(health)) if health.is_ready() => (Tone::Ok, "Redo".into()),
-        (UnitState::Running, Some(health)) if health.status == "failed" => (Tone::Error, "Fel".into()),
-        (UnitState::Running, Some(health)) if health.status == PORT_TAKEN => (Tone::Error, "Porten är upptagen".into()),
-        (UnitState::Running, Some(_)) => (Tone::Warning, "Laddar".into()),
+        (UnitState::Running, Some(health)) => {
+            let tone = match health.status.as_str() {
+                "ready" => Tone::Ok,
+                "failed" | PORT_TAKEN => Tone::Error,
+                _ => Tone::Warning,
+            };
+            (tone, health.label().into())
+        }
         (UnitState::Running, None) => (Tone::Warning, "Går inte att läsa".into()),
         (state, _) => (unit_tone(state), SharedString::from(state.label())),
     };
@@ -266,12 +270,7 @@ pub fn pianissimo_card(overview: &Overview) -> StatusCard {
         if let Some(precision) = &health.precision {
             card = card.row("Precision", precision.to_uppercase());
         }
-        let speakers = match health.speaker_labels.as_deref() {
-            Some("ready") => "På",
-            Some("loading") => "Laddar",
-            _ => "Av",
-        };
-        card = card.row("Talarmärkning", speakers);
+        card = card.row("Talarmärkning", health.speakers_label());
         if let Some(words) = health.vocabulary {
             card = card.row("Egna ord", count(words));
         }

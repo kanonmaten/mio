@@ -95,6 +95,23 @@ impl PianissimoHealth {
     pub fn is_ready(&self) -> bool {
         self.status == "ready"
     }
+
+    pub fn label(&self) -> &'static str {
+        match self.status.as_str() {
+            "ready" => "Redo",
+            "failed" => "Fel",
+            PORT_TAKEN => "Porten är upptagen",
+            _ => "Laddar",
+        }
+    }
+
+    pub fn speakers_label(&self) -> &'static str {
+        match self.speaker_labels.as_deref() {
+            Some("ready") => "På",
+            Some("loading") => "Laddar",
+            _ => "Av",
+        }
+    }
 }
 
 /// One task in the gateway's `/v2/status`. `reasoning` and `schema_dialect` are `None` when the

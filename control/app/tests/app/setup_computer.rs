@@ -84,7 +84,20 @@ fn step(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle, act: impl Fn
     cx.run_until_parked();
 }
 
-/// The gateway and Pianissimo are installed by the Linux scripts; Windows has no step to click.
+/// The gateway's installer needs an elevated window, so the guide names the command instead.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn the_guide_names_the_windows_installers(cx: &mut TestAppContext) {
+    let (handle, _shell, _fakes) = open(cx, Page::Setup);
+    for (index, script) in [(1, r".\server\install.ps1"), (3, r".\transcription-server\install.ps1")] {
+        step(cx, handle, |window, cx| window.click(gpui_kit::ElementId::NamedInteger("trigger".into(), index), cx));
+        step(cx, handle, |window, _| {
+            assert!(window.find("install-by-hand").label().is_some_and(|text| text.contains(script)), "{script}");
+        });
+    }
+}
+
+/// Windows has no button for the installers; see the test above.
 #[cfg(unix)]
 #[gpui_kit::test]
 fn the_guide_starts_at_the_gateway_and_installs_it_in_the_terminal(cx: &mut TestAppContext) {
