@@ -118,7 +118,7 @@ impl Fixture {
                 _ => Err(HttpError::Refused),
             }
         };
-        let system = System { root: self.root.path().to_owned(), programs: programs(), runner: &self.programs, http: &http };
+        let system = System { root: self.root.path().to_owned(), programs: programs(), runner: &self.programs, http: &http, pianissimo_account: "mio-transcription".to_owned() };
         execute(&system, &command, stdin)
     }
 

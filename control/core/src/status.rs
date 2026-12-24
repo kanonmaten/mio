@@ -62,6 +62,9 @@ pub struct TimerStatus {
     pub last_result: Option<String>,
 }
 
+/// `PianissimoHealth::status` when another program listens on its port; never sent by Pianissimo.
+pub const PORT_TAKEN: &str = "port_taken";
+
 /// Pianissimo's `/health`.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct PianissimoHealth {
@@ -387,13 +390,14 @@ impl Overview {
         }
         let down = units.iter().any(|unit| matches!(unit, UnitState::Stopped | UnitState::Failed))
             || self.gateway_health == Some(false) && self.gateway_unit == UnitState::Running
-            || self.pianissimo.as_ref().is_some_and(|health| health.status == "failed")
+            || self.pianissimo.as_ref().is_some_and(|health| health.status == "failed" || health.status == PORT_TAKEN)
             || self.tailscale.as_ref().is_some_and(|tailscale| !tailscale.logged_in);
         if down {
             return Some(TrayStatus::Error);
         }
         let busy = units.iter().any(|unit| matches!(unit, UnitState::Starting | UnitState::Stopping | UnitState::NotInstalled | UnitState::Unknown))
-            || self.pianissimo.as_ref().is_some_and(|health| !health.is_ready())
+            // Running with a health nobody could read is not known to be fine.
+            || self.transcription_unit == UnitState::Running && !self.pianissimo.as_ref().is_some_and(PianissimoHealth::is_ready)
             || self.gateway.as_ref().is_some_and(GatewayStatus::quota_is_low)
             || self.gateway.as_ref().is_some_and(|gateway| gateway.backup_is_stale(now_seconds));
         Some(if busy { TrayStatus::Warning } else { TrayStatus::Ok })
@@ -417,7 +421,9 @@ impl Overview {
         let pianissimo = match (&self.transcription_unit, &self.pianissimo) {
             (UnitState::Running, Some(health)) if health.is_ready() => "Pianissimo redo".to_owned(),
             (UnitState::Running, Some(health)) if health.status == "failed" => "Pianissimo fel".to_owned(),
-            (UnitState::Running, _) => "Pianissimo laddar".to_owned(),
+            (UnitState::Running, Some(health)) if health.status == PORT_TAKEN => "Pianissimos port är upptagen".to_owned(),
+            (UnitState::Running, Some(_)) => "Pianissimo laddar".to_owned(),
+            (UnitState::Running, None) => "Pianissimos läge går inte att läsa".to_owned(),
             (state, _) => format!("Pianissimo {}", state.label().to_lowercase()),
         };
         let tailscale = match &self.tailscale {
@@ -610,6 +616,13 @@ mod tests {
         overview.pianissimo = Some(PianissimoHealth { status: "loading".into(), ..Default::default() });
         assert_eq!(overview.tray_status(), Some(TrayStatus::Warning));
         assert_eq!(overview.summary(), "Gateway kör · Pianissimo laddar · Tailscale ok");
+        // MIO-117: a health that could not be read was green, with "laddar" in the tooltip.
+        overview.pianissimo = None;
+        assert_eq!(overview.tray_status(), Some(TrayStatus::Warning));
+        assert_eq!(overview.summary(), "Gateway kör · Pianissimos läge går inte att läsa · Tailscale ok");
+        overview.pianissimo = Some(PianissimoHealth { status: PORT_TAKEN.into(), ..Default::default() });
+        assert_eq!(overview.tray_status(), Some(TrayStatus::Error));
+        assert_eq!(overview.summary(), "Gateway kör · Pianissimos port är upptagen · Tailscale ok");
         overview.transcription_unit = UnitState::Stopped;
         assert_eq!(overview.tray_status(), Some(TrayStatus::Error));
         assert_eq!(overview.summary(), "Gateway kör · Pianissimo stoppad · Tailscale ok");

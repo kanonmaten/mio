@@ -17,7 +17,7 @@ use mio_control_core::backup::backup_directory;
 use mio_control_core::command::{Command, Unit, UnitAction};
 use mio_control_core::format::{ago, count, now_seconds};
 use mio_control_core::platform;
-use mio_control_core::status::{Overview, UnitState};
+use mio_control_core::status::{Overview, PORT_TAKEN, UnitState};
 use mio_control_core::verification::Receipt;
 
 use crate::model::StatusModel;
@@ -253,7 +253,9 @@ pub fn pianissimo_card(overview: &Overview) -> StatusCard {
     let (tone, state) = match (unit, &overview.pianissimo) {
         (UnitState::Running, Some(health)) if health.is_ready() => (Tone::Ok, "Redo".into()),
         (UnitState::Running, Some(health)) if health.status == "failed" => (Tone::Error, "Fel".into()),
-        (UnitState::Running, _) => (Tone::Warning, "Laddar".into()),
+        (UnitState::Running, Some(health)) if health.status == PORT_TAKEN => (Tone::Error, "Porten är upptagen".into()),
+        (UnitState::Running, Some(_)) => (Tone::Warning, "Laddar".into()),
+        (UnitState::Running, None) => (Tone::Warning, "Går inte att läsa".into()),
         (state, _) => (unit_tone(state), SharedString::from(state.label())),
     };
     let mut card = StatusCard::new("pianissimo", IconName::Mic, "Pianissimo", tone, state);

@@ -710,9 +710,28 @@ impl PortOwner for ServiceSid {
 }
 
 /// The SID of `account`. A Mio service runs as the virtual account `NT SERVICE\<name>` on Windows,
-/// so that name is tried first; the plain name covers a computer where the account is a user.
+/// so that name is tried first; the plain name covers a computer where the account is a user. A SID
+/// in text form is taken as it is: Pianissimo runs as the user, whom the service knows by SID only.
 fn account_sid(account: &str) -> Option<Vec<u8>> {
+    if account.starts_with("S-1-") {
+        return sid_from_text(account);
+    }
     lookup_sid(&format!("NT SERVICE\\{account}")).or_else(|| lookup_sid(account))
+}
+
+/// A SID in text form (`S-1-5-21-…`) as its binary form.
+fn sid_from_text(text: &str) -> Option<Vec<u8>> {
+    let text = wide(text);
+    let mut sid: PSID = std::ptr::null_mut();
+    // SAFETY: the string outlives the call; the SID it allocates is copied, then freed once.
+    unsafe {
+        if ConvertStringSidToSidW(text.as_ptr(), &mut sid) == 0 || sid.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(sid.cast::<u8>(), GetLengthSid(sid) as usize).to_vec();
+        LocalFree(sid);
+        Some(bytes)
+    }
 }
 
 /// One account name as a SID in binary form, or `None` when this computer does not know the name.
@@ -977,6 +996,21 @@ mod tests {
         assert!(!PORT_OWNER.port_owned_by(port, "no-such-account-for-mio"));
         // A name nobody has never owns anything, and neither does a wrong case of a real one.
         assert!(!PORT_OWNER.port_owned_by(port, &format!("{name}x")));
+        // Pianissimo's owner is given as a SID, and another SID or a broken one is refused.
+        let sid = current_user_sid().unwrap();
+        assert!(PORT_OWNER.port_owned_by(port, &sid), "{sid} listens on {port}");
+        assert!(!PORT_OWNER.port_owned_by(port, "S-1-5-18"));
+        assert!(!PORT_OWNER.port_owned_by(port, "S-1-inte-en-sid"));
+    }
+
+    #[test]
+    fn a_silent_port_is_told_apart_from_one_somebody_else_took() {
+        use crate::{http::HttpError, privileged::real_http};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert_eq!(real_http(port, "/health", Some("token"), "S-1-5-18").unwrap_err(), HttpError::Untrusted);
+        drop(listener);
+        assert_eq!(real_http(port, "/health", Some("token"), "S-1-5-18").unwrap_err(), HttpError::Refused);
     }
 
     /// Both address families are read, and `dwLocalPort` is network-ordered in an IPv6 row as in an

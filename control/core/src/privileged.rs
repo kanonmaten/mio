@@ -56,6 +56,9 @@ pub struct System<'a> {
     pub programs: Programs,
     pub runner: &'a dyn Runner,
     pub http: HttpGet<'a>,
+    /// Who may listen on Pianissimo's port: its service account on Linux. On Windows it runs as the
+    /// user, so there this is the SID the service was installed for (MIO-117).
+    pub pianissimo_account: String,
 }
 
 /// The real system: programs run with a clean environment and no stdin unless given.
@@ -106,7 +109,10 @@ fn environment() -> Vec<(&'static str, String)> {
 /// token.
 pub fn real_http(port: u16, path: &str, bearer: Option<&str>, account: &str) -> Result<Response, HttpError> {
     if bearer.is_some() && !platform::port_owner().port_owned_by(port, account) {
-        return Err(HttpError::Untrusted);
+        // Nobody listens yet while a model loads; only an answering port belongs to someone else.
+        let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
+        let taken = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok();
+        return Err(if taken { HttpError::Untrusted } else { HttpError::Refused });
     }
     crate::http::get(port, path, bearer, Duration::from_secs(5))
 }
@@ -313,7 +319,9 @@ fn http_answer(result: Result<Response, HttpError>) -> Vec<u8> {
             let body: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
             json_bytes(&json!({ "httpStatus": response.status, "body": body }))
         }
-        Err(error) => json_bytes(&json!({ "httpStatus": Value::Null, "error": error.to_string() })),
+        Err(error) => json_bytes(&json!({
+            "httpStatus": Value::Null, "error": error.to_string(), "untrusted": error == HttpError::Untrusted
+        })),
     }
 }
 
@@ -321,7 +329,7 @@ fn http_answer(result: Result<Response, HttpError>) -> Vec<u8> {
 fn pianissimo_health(system: &System) -> Answer {
     let env = system.read_env(SettingsFile::Transcription)?;
     let token = env.get(SettingsFile::Transcription.token_key()).unwrap_or_default();
-    Ok(http_answer((system.http)(8_765, "/health", Some(&token), "mio-transcription")))
+    Ok(http_answer((system.http)(8_765, "/health", Some(&token), &system.pianissimo_account)))
 }
 
 /// `{"set": {KEY: value}, "remove": [KEY]}` with keys from the file's writable list only.

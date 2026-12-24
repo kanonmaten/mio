@@ -13,7 +13,7 @@ use crate::helper_client::run_helper;
 use crate::journal::{LogUnit, recent_starts};
 use crate::platform;
 use crate::status::{
-    GatewayStatus, GpuStatus, NVIDIA_SMI_QUERY, Overview, PianissimoHealth, RecentStarts, TailscaleStatus, UnitState,
+    GatewayStatus, GpuStatus, NVIDIA_SMI_QUERY, Overview, PORT_TAKEN, PianissimoHealth, RecentStarts, TailscaleStatus, UnitState,
 };
 use crate::watch::WINDOW_SECONDS;
 
@@ -70,10 +70,22 @@ pub fn gateway_health(port: u16) -> Option<bool> {
     }
 }
 
+/// Why the helper gave no health to show.
+enum HelperRefusal {
+    /// No helper, or one that refused this panel.
+    Unavailable,
+    /// Another program listens on the service's port, so no token was sent.
+    PortTaken,
+}
+
 /// `(HTTP status, body)` from the helper's status commands; `Ok(None)` when the service did
 /// not answer, `Err` when the helper itself could not run (not installed yet).
-fn helper_answer(command: &Command) -> Result<Option<(u64, Value)>, crate::helper_client::HelperError> {
-    let answer: Value = serde_json::from_slice(&run_helper(command, None)?).unwrap_or(Value::Null);
+fn helper_answer(command: &Command) -> Result<Option<(u64, Value)>, HelperRefusal> {
+    let output = run_helper(command, None).map_err(|_| HelperRefusal::Unavailable)?;
+    let answer: Value = serde_json::from_slice(&output).unwrap_or(Value::Null);
+    if answer.get("untrusted").and_then(Value::as_bool) == Some(true) {
+        return Err(HelperRefusal::PortTaken);
+    }
     Ok(answer.get("httpStatus").and_then(Value::as_u64).map(|status| (status, answer.get("body").cloned().unwrap_or(Value::Null))))
 }
 
@@ -91,7 +103,8 @@ pub fn overview(gateway_port: u16, previous: &Overview) -> Overview {
             Ok(None) => (Some(false), None),
             // Without the helper the token-free /health still says whether it answers; since
             // MIO-104 its 401 counts too (see gateway_health).
-            Err(_) => (gateway_health(gateway_port), previous.gateway.clone()),
+            Err(HelperRefusal::Unavailable) => (gateway_health(gateway_port), previous.gateway.clone()),
+            Err(HelperRefusal::PortTaken) => (Some(false), None),
         }
     } else {
         (None, None)
@@ -99,8 +112,10 @@ pub fn overview(gateway_port: u16, previous: &Overview) -> Overview {
     let pianissimo = if transcription_running {
         match helper_answer(&Command::ReadPianissimoHealth) {
             Ok(Some((_, body))) => PianissimoHealth::parse(&body),
+            // No answer while the process runs means the model is loading.
             Ok(None) => Some(PianissimoHealth { status: "loading".into(), ..PianissimoHealth::default() }),
-            Err(_) => None,
+            Err(HelperRefusal::PortTaken) => Some(PianissimoHealth { status: PORT_TAKEN.into(), ..PianissimoHealth::default() }),
+            Err(HelperRefusal::Unavailable) => None,
         }
     } else {
         None
