@@ -117,6 +117,7 @@ final class MioSimplicityTests: XCTestCase {
         }
         XCTAssertTrue((MioBackupError.unsupported.errorDescription ?? "").contains("Uppdatera Mio"))
         XCTAssertTrue((MioCloudError.incompatibleGateway.errorDescription ?? "").contains("uppdateras"))
+        XCTAssertTrue((MioCloudError.gateway(502, .upstreamResponseTooLarge).errorDescription ?? "").contains("kortare fråga"))
     }
 
     /// A TLS or certificate failure means something answered, so the phone must not be called

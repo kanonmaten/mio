@@ -104,6 +104,7 @@ enum MioCloudError: LocalizedError {
             case .budgetStoreFailed: "Datorn kunde inte kontrollera dagens AI-gräns, så inget skickades. Starta om datorn om det händer igen."
             case .providerModelIncompatible: "AI-modellen på datorn passar inte Mio. Välj en annan modell i Mio Kontroll på datorn."
             case .upstreamTimeout, .requestTimeout: "AI-anropet tog för lång tid. Försök igen."
+            case .upstreamResponseTooLarge: "Svaret från AI-tjänsten var för långt. Försök igen med en kortare fråga."
             case .rateLimited, .dailyLimitReached, .requestLimit: "AI-kvoten är nådd. Vänta och fortsätt manuellt senare."
             case .invalidUpstreamAnswer, .invalidUpstreamResponse, .incompleteUpstreamResponse, .invalidAnalysisResult, .invalidLessonResult, .providerInvalidResponse: "AI-tjänsten gav ett svar Mio inte kunde använda. Försök igen."
             case .upstreamUnavailable, .providerInfrastructure: "AI-tjänsten svarar inte just nu. Försök igen om en stund."

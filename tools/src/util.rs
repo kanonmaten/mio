@@ -49,6 +49,11 @@ pub fn swift_executable_name() -> String {
 /// Windows names its programs with an extension (`cargo.exe`), so there `name` is also tried with
 /// each extension in `PATHEXT`, the way a shell resolves it.
 pub fn which(name: &str) -> Option<PathBuf> {
+    which_where(name, |_| true)
+}
+
+/// [`which`] among the programs `accept` lets through.
+fn which_where(name: &str, accept: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     if name.is_empty() {
         return None;
     }
@@ -60,7 +65,7 @@ pub fn which(name: &str) -> Option<PathBuf> {
     candidates(name)
         .iter()
         .find_map(|candidate| {
-            std::env::split_paths(&paths).map(|directory| directory.join(candidate)).find(|path| is_executable(path))
+            std::env::split_paths(&paths).map(|directory| directory.join(candidate)).find(|path| is_executable(path) && accept(path))
         })
 }
 
@@ -106,9 +111,10 @@ fn is_executable(path: &Path) -> bool {
 /// `bash`, which the workflow lint pipes every `run:` script into.
 ///
 /// Git for Windows installs it outside `PATH` when only Git's `cmd` directory is on it, so the
-/// usual install locations are tried before giving up.
+/// usual install locations are tried before giving up. Windows' own `bash.exe` is skipped: it starts
+/// WSL, which fails without a Linux distribution and otherwise sees other paths.
 pub fn bash() -> Option<PathBuf> {
-    if let Some(found) = which("bash") {
+    if let Some(found) = which_where("bash", |path| !(cfg!(windows) && starts_wsl(path))) {
         return Some(found);
     }
     if !cfg!(windows) {
@@ -128,6 +134,11 @@ pub fn bash() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Whether this `bash` lies where Windows keeps its WSL launchers.
+fn starts_wsl(path: &Path) -> bool {
+    path.to_string_lossy().split(['/', '\\']).any(|part| ["system32", "sysnative", "windowsapps"].contains(&part.to_ascii_lowercase().as_str()))
 }
 
 /// Python's `str.splitlines()`: it also breaks on \v, \f, \x1c–\x1e, U+0085, U+2028 and U+2029,
@@ -286,6 +297,16 @@ fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_own_bash_is_wsl_and_gits_is_not() {
+        for wsl in [r"C:\Windows\System32\bash.exe", r"C:\WINDOWS\system32\bash.EXE", r"C:\Users\namn\AppData\Local\Microsoft\WindowsApps\bash.exe"] {
+            assert!(starts_wsl(Path::new(wsl)), "{wsl}");
+        }
+        for git in [r"C:\Program Files\Git\bin\bash.exe", r"C:\Users\namn\AppData\Local\Programs\Git\usr\bin\bash.exe", "/usr/bin/bash"] {
+            assert!(!starts_wsl(Path::new(git)), "{git}");
+        }
+    }
 
     #[test]
     fn splitlines_matches_python() {

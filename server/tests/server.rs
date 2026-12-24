@@ -335,8 +335,13 @@ async fn failed_generations_that_reached_the_provider_still_count_against_the_da
         "choices": [{ "finish_reason": "content_filter", "message": { "role": "assistant", "content": "" } }] }));
     let rejected = Upstream::json(&json!({ "usage": { "prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50 },
         "choices": [{ "finish_reason": "stop", "message": { "role": "assistant", "content": "{\"fel\":true}" } }] }));
+    // Two answers the adapter itself turns down: an unknown finish reason, and one too long for the phone.
+    let unreadable = Upstream::json(&json!({ "usage": { "prompt_tokens": 60, "completion_tokens": 20, "total_tokens": 80 },
+        "choices": [{ "finish_reason": "nytt", "message": { "role": "assistant", "content": "{}" } }] }));
+    let long = Upstream::json(&json!({ "usage": { "prompt_tokens": 100, "completion_tokens": 100, "total_tokens": 200 },
+        "choices": [{ "finish_reason": "stop", "message": { "role": "assistant", "content": "a".repeat(24_001) } }] }));
     for (upstream, code, remaining) in [(truncated, "provider_truncated", 700), (refused, "provider_refusal", 900),
-        (rejected, "invalid_upstream_answer", 950)] {
+        (rejected, "invalid_upstream_answer", 950), (unreadable, "provider_invalid_response", 920), (long, "upstream_response_too_large", 800)] {
         let (provider, clock) = (Provider::fixed(upstream), Clock::at(NOON));
         let server = clock.serve(Config { tokens_per_day: Some(1_000), ..config() }, &provider).await;
         let failed = server.post("/v1/ask", &payload()).await;
