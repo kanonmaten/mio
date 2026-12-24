@@ -355,7 +355,11 @@ final class MioWorkflowTests: XCTestCase {
         // A restart restores the pending ID and completes the local registration.
         let second = launch()
         await second.workflow.bootstrap()
-        for _ in 0..<10_000 { if !second.assistant.lessons.isEmpty { break }; await Task.yield() }
+        // The lesson shows up just before its ID stops being pending, so wait for both.
+        for _ in 0..<10_000 {
+            if !second.assistant.lessons.isEmpty, !second.workflow.pendingLessonIDs.contains(session.id) { break }
+            await Task.yield()
+        }
         XCTAssertEqual(second.assistant.lessons.map(\.sessionID), [session.id])
         XCTAssertFalse(second.workflow.pendingLessonIDs.contains(session.id))
     }
@@ -389,7 +393,7 @@ final class MioWorkflowTests: XCTestCase {
             systemActions: MioSystemActionPort(cancel: { _ in .success }, removeAll: { .success }),
             clearCredentials: {}, pendingLessonDefaults: defaults)
         await workflow.bootstrap()
-        for _ in 0..<10_000 { if assistant.lessons.count == 2 { break }; await Task.yield() }
+        for _ in 0..<10_000 { if assistant.lessons.count == 2, workflow.pendingLessonIDs.isEmpty { break }; await Task.yield() }
         XCTAssertEqual(Set(assistant.lessons.map(\.sessionID)), [lesson.id, waiting.id])
         XCTAssertNotNil(capture.session(id: lesson.id)?.endedAt)
         XCTAssertTrue(workflow.pendingLessonIDs.isEmpty)
