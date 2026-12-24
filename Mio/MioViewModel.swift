@@ -200,7 +200,7 @@ final class MioViewModel {
             connectionCheckedAt = .now
         } catch {
             if generation == connectionGeneration {
-                connectionState = error is URLError ? .offline : .actionRequired
+                connectionState = .init(after: error)
             }
             throw error
         }
@@ -439,7 +439,7 @@ final class MioViewModel {
             }
             runState = .paused
             errorMessage = MioErrorText.sentence(for: error)
-            connectionState = error is URLError ? .offline : .actionRequired
+            connectionState = .init(after: error)
             statusMessage = "Mikrofonen är av. Kontrollera anslutningen och tryck Fortsätt."
             appendEvent(kind: .error, message: statusMessage)
             await finishFailedLessonPreparation()

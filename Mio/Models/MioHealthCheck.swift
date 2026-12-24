@@ -33,6 +33,8 @@ enum MioReachability: Equatable, Sendable {
     case unreachable
     /// It answered but did not accept this phone: pair again.
     case refused
+    /// The PC answered, but Mio's program on it is stopped, starting or busy.
+    case notReady
     /// It answered with something Mio cannot use (wrong version, misconfigured).
     case incompatible
 }
@@ -94,6 +96,7 @@ enum MioHealthCheck {
         switch state {
         case .connected: .reachable
         case .offline: .unreachable
+        case .refused: .refused
         case .actionRequired: .incompatible
         case .unchecked, .connecting: .unknown
         }
@@ -143,7 +146,7 @@ enum MioHealthCheck {
         guard inputs.paired else {
             return MioHealthRow(item: .tailscale, state: .problem, detail: "Datorn är inte parad än.", action: .pair)
         }
-        let answers: Set<MioReachability> = [.reachable, .refused, .incompatible]
+        let answers: Set<MioReachability> = [.reachable, .refused, .notReady, .incompatible]
         if answers.contains(inputs.gateway) || answers.contains(inputs.pianissimo) {
             return MioHealthRow(item: .tailscale, state: .ok, detail: "Telefonen når datorn via Tailscale.", action: nil)
         }
@@ -164,9 +167,13 @@ enum MioHealthCheck {
         case .refused:
             return MioHealthRow(item: .computer, state: .problem,
                                 detail: "Datorn känner inte igen telefonen. Para om den.", action: .pair)
+        case .notReady:
+            return MioHealthRow(item: .computer, state: .problem,
+                                detail: "Datorn är på, men Mio på den är inte igång än. Vänta en stund, eller starta om datorn.",
+                                action: .checkAgain)
         case .incompatible:
             return MioHealthRow(item: .computer, state: .problem,
-                                detail: "Mio på datorn behöver uppdateras. Kör install.sh på datorn.", action: .checkAgain)
+                                detail: "Mio på datorn behöver uppdateras. Gör det i Mio Kontroll på datorn.", action: .checkAgain)
         case .unreachable:
             return MioHealthRow(item: .computer, state: .problem,
                                 detail: "Datorn svarar inte. Kontrollera att den är på och vaken.", action: .checkAgain)
@@ -185,7 +192,7 @@ enum MioHealthCheck {
         case .refused:
             return MioHealthRow(item: .pianissimo, state: .problem,
                                 detail: "Pianissimo känner inte igen telefonen. Para om datorn.", action: .pair)
-        case .incompatible:
+        case .notReady, .incompatible:
             return MioHealthRow(item: .pianissimo, state: .problem,
                                 detail: "Pianissimo behöver ses över på datorn. Starta om datorn och kontrollera igen.", action: .checkAgain)
         case .unreachable:
@@ -206,7 +213,7 @@ enum MioHealthCheck {
         if inputs.gateway == .unknown && !inputs.aiWorking {
             return MioHealthRow(item: .ai, state: .unknown, detail: "Inte kontrollerat än.", action: .checkAgain)
         }
-        guard inputs.aiWorking, inputs.gateway != .unreachable, inputs.gateway != .refused else {
+        guard inputs.aiWorking, ![.unreachable, .refused, .notReady].contains(inputs.gateway) else {
             return MioHealthRow(item: .ai, state: .problem,
                                 detail: "AI kan inte arbeta just nu. Kontrollera datorn och försök igen.", action: .checkAgain)
         }

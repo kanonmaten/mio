@@ -56,6 +56,15 @@ struct MioBackupReceipt: Equatable, Sendable {
     let kept: Int
 }
 
+/// The backup page's texts for the states that are not a `MioBackupError`. Kept beside the error
+/// texts and out of the view so a test can hold every update advice to the same rule (MIO-120):
+/// never point at install.sh, which cannot run on Windows, and never name a place that cannot
+/// update the gateway there — Mio Kontroll's Windows update list is repo, panel and system only.
+enum MioBackupAdvice {
+    static let statusUnknown = "Mio har inte kunnat fråga datorn än. Kontrollera att Tailscale är på och öppna sidan igen."
+    static let notAvailable = "Datorn tar inte emot säkerhetskopior än. Uppdatera Mio på datorn, så visas kopiorna här."
+}
+
 /// Every failure as one sentence and one thing to do, in plain Swedish (fas 6). `code` is the
 /// text-free name kept for the last attempt and the error report.
 enum MioBackupError: Error, Equatable, LocalizedError, CaseIterable {
@@ -84,7 +93,7 @@ enum MioBackupError: Error, Equatable, LocalizedError, CaseIterable {
         switch self {
         case .notPaired: "Datorn är inte parad. Para den under Inställningar → Avancerat → Parning."
         case .keychainLocked: "Mio kunde inte läsa parningen eftersom telefonen var låst. Lås upp telefonen och försök igen; parningen och AI är som förut."
-        case .unsupported: "Datorn tar inte emot säkerhetskopior än. Uppdatera Mio på datorn med install.sh."
+        case .unsupported: "Datorn tar inte emot säkerhetskopior än. Uppdatera Mio på datorn i Mio Kontroll."
         case .capturing: "Mio lyssnar just nu. Stoppa lyssningen och försök igen."
         case .dataBusy: "Mio arbetar med dina data just nu. Vänta en stund och försök igen."
         case .unauthorized: "Datorn kände inte igen telefonen. Para om den under Inställningar → Avancerat → Parning."

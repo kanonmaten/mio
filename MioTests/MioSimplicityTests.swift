@@ -67,11 +67,68 @@ final class MioSimplicityTests: XCTestCase {
     func testEveryRowIsOneSentenceInSwedishWithoutCodes() {
         let variants: [MioHealthInputs] = [working, MioHealthInputs(), {
             var inputs = working; inputs.gateway = .incompatible; inputs.pianissimo = .refused; return inputs
+        }(), {
+            var inputs = working; inputs.gateway = .notReady; inputs.pianissimo = .incompatible; return inputs
         }()]
         for row in variants.flatMap(MioHealthCheck.rows) {
             XCTAssertFalse(row.detail.contains { $0.isNumber }, row.detail)
             XCTAssertFalse(row.detail.lowercased().contains("http") || row.detail.contains("error"), row.detail)
             XCTAssertTrue(row.detail.hasSuffix("."), row.detail)
+            XCTAssertFalse(row.detail.contains("install.sh"), row.detail)
+        }
+    }
+
+    /// Tailscale answers for a stopped gateway, so the phone reaches the PC and an update is the
+    /// wrong advice (MIO-120).
+    func testAStoppedGatewayIsNotCalledOutdated() {
+        var inputs = working
+        inputs.gateway = .notReady
+        inputs.pianissimo = .unreachable
+        let rows = Dictionary(uniqueKeysWithValues: MioHealthCheck.rows(inputs).map { ($0.item, $0) })
+        XCTAssertEqual(rows[.tailscale]?.state, .ok)
+        XCTAssertEqual(rows[.computer]?.state, .problem)
+        XCTAssertEqual(rows[.computer]?.detail.contains("uppdateras"), false)
+        XCTAssertEqual(rows[.ai]?.state, .problem)
+    }
+
+    func testPianissimoThatDoesNotKnowThePhoneAsksForPairing() {
+        for (error, state) in [(TranscriptionError.http(401, retryAfter: 1) as any Error, TranscriptionConnectionState.refused),
+                               (TranscriptionError.http(403, retryAfter: 1), .refused),
+                               (TranscriptionError.http(500, retryAfter: 1), .actionRequired),
+                               (TranscriptionError.incompatible, .actionRequired),
+                               (URLError(.timedOut), .offline)] {
+            XCTAssertEqual(TranscriptionConnectionState(after: error), state)
+        }
+        var inputs = working
+        inputs.pianissimo = MioHealthCheck.reachability(.refused)
+        XCTAssertEqual(MioHealthCheck.rows(inputs).first { $0.item == .pianissimo }?.action, .pair)
+    }
+
+    /// MIO-120: every place that asks the user to update Mio on the PC must give an action that
+    /// works there. `install.sh` cannot run on Windows, and Mio Kontroll cannot update the gateway
+    /// there either, so neither may come back unnoticed.
+    func testEveryUpdateAdviceAsksForAnUpdateThatWorksOnWindows() {
+        let advice = [MioBackupAdvice.statusUnknown, MioBackupAdvice.notAvailable,
+                      MioBackupError.unsupported.errorDescription ?? "",
+                      MioCloudError.incompatibleGateway.errorDescription ?? ""]
+        for text in advice {
+            XCTAssertFalse(text.contains("install.sh"), text)
+            XCTAssertTrue(text.hasSuffix("."), text)
+        }
+        XCTAssertTrue((MioBackupError.unsupported.errorDescription ?? "").contains("Uppdatera Mio"))
+        XCTAssertTrue((MioCloudError.incompatibleGateway.errorDescription ?? "").contains("uppdateras"))
+    }
+
+    /// A TLS or certificate failure means something answered, so the phone must not be called
+    /// offline and told to check that the PC is on.
+    func testTLSFailuresAskForActionInsteadOfLookingOffline() {
+        for code in [URLError.Code.secureConnectionFailed, .serverCertificateUntrusted,
+                     .serverCertificateHasBadDate, .serverCertificateNotYetValid] {
+            XCTAssertEqual(TranscriptionConnectionState(after: URLError(code)), .actionRequired, "\(code)")
+        }
+        for code in [URLError.Code.notConnectedToInternet, .cannotConnectToHost, .timedOut,
+                     .networkConnectionLost, .dnsLookupFailed] {
+            XCTAssertEqual(TranscriptionConnectionState(after: URLError(code)), .offline, "\(code)")
         }
     }
 
@@ -79,6 +136,12 @@ final class MioSimplicityTests: XCTestCase {
     func testConnectionResultsMapToReachability() {
         XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.network), .unreachable)
         XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.serverStatus(401)), .refused)
+        XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.gateway(401, .unauthorized)), .refused)
+        for status in [429, 500, 502, 503] {
+            XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.serverStatus(status)), .notReady, "\(status)")
+        }
+        XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.rateLimited(30)), .notReady)
+        XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.serverStatus(404)), .incompatible)
         XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.incompatibleGateway), .incompatible)
         XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.gateway(504, .upstreamTimeout)), .unreachable)
         XCTAssertEqual(MioHealthCheck.reachability(.connected), .reachable)

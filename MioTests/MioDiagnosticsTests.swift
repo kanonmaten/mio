@@ -142,7 +142,7 @@ final class MioDiagnosticsTests: XCTestCase {
         let encoded = String(decoding: try JSONEncoder().encode(metadata), as: UTF8.self)
         XCTAssertFalse(encoded.contains(secret))
         let error = MioCloudError.gateway(503, .gatewayNotConfigured)
-        XCTAssertTrue(error.localizedDescription.contains("konfigurerad"))
+        XCTAssertTrue(error.localizedDescription.contains("inte färdigt inställt"))
     }
 
     func testHTTPFailuresKeepAuthSeparateAndBoundRetryAfter() throws {

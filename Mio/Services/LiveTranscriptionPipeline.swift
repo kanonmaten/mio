@@ -483,7 +483,7 @@ actor LiveTranscriptionPipeline: MioCapturePipeline {
                     inFlight = nil; request = nil; scheduleExpiry()
                     diagnose(.init(kind: .failure, chunkID: id, category: "response_rejected"))
                     await handlers.event(.captureGap(gap))
-                    await handlers.event(.connection(.actionRequired, nil)); await handlers.failure(error)
+                    await handlers.event(.connection(.init(after: error), nil)); await handlers.failure(error)
                     return
                 }
             }
