@@ -166,6 +166,7 @@ fn pure_functions_answer_as_the_recorded_gateway_did() {
     let mut failures = Vec::new();
     let cases = golden["cases"].as_array().unwrap();
     let mut later_providers = 0;
+    let mut too_long = 0;
     for (index, case) in cases.iter().enumerate() {
         let kind = case["kind"].as_str().unwrap();
         let later = kind == "configuration" && ["openai", "openrouter", "gemini"].contains(&case["input"]["env"]["MIO_AI_PROVIDER"].as_str().unwrap_or(""));
@@ -184,6 +185,12 @@ fn pure_functions_answer_as_the_recorded_gateway_did() {
                 capabilities.push(json!("analysis-backlog-v1"));
             }
         }
+        // Node called an answer over 24,000 bytes invalid. It has its own code since MIO-135, so the
+        // app divides the lesson part at once instead of sending it again first.
+        if actual == json!({ "error": "upstream_response_too_large" }) && wanted == json!({ "error": "provider_invalid_response" }) {
+            too_long += 1;
+            continue;
+        }
         if actual != wanted {
             let clip = |value: &Value| value.to_string().chars().take(700).collect::<String>();
             failures.push(format!("#{index} {kind}\n  input    {}\n  expected {}\n  actual   {}", clip(&case["input"]), clip(&wanted), clip(&actual)));
@@ -191,6 +198,7 @@ fn pure_functions_answer_as_the_recorded_gateway_did() {
     }
     assert!(cases.len() > 2_000);
     assert_eq!(later_providers, 1, "only one recorded case differs because a provider was added after the recording");
+    assert_eq!(too_long, 3, "only the recorded answers over 24,000 bytes changed code");
     assert!(failures.is_empty(), "{} of {} cases differ:\n{}", failures.len(), cases.len(), failures.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
 }
 
