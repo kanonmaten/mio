@@ -419,11 +419,8 @@ final class MioAnalysisCoordinator {
     /// merged into queued everyday work, which is what batches it.
     private func waitUntilDue(token: UUID) async throws {
         guard generation == token, let work = queue.first else { return }
-        let input = MioAnalysisSchedule.Input(kind: work.request.mode == .lesson ? .lesson : .everyday,
-            enqueuedAt: work.enqueuedAt, isFinal: work.isFinal, lastSentAt: lastSentAt, windowOpenedAt: windowOpenedAt,
-            lessonInterval: lessonInterval, pausedUntil: pausedUntil)
         let current = now()
-        let delay = MioAnalysisSchedule.nextSendTime(input, now: current).timeIntervalSince(current)
+        let delay = sendTime(for: work, now: current).timeIntervalSince(current)
         guard delay > 0 else { return }
         if pausedUntil.map({ $0 <= current }) ?? true {
             status = work.request.mode == .lesson ? "Väntar mellan lektionsdelar för att begränsa förbrukningen …"
@@ -431,6 +428,23 @@ final class MioAnalysisCoordinator {
         }
         try await waitFor(delay, token: token)
         try Task.checkCancellation()
+    }
+
+    private func sendTime(for work: Work, now current: Date) -> Date {
+        MioAnalysisSchedule.nextSendTime(MioAnalysisSchedule.Input(kind: work.request.mode == .lesson ? .lesson : .everyday,
+            enqueuedAt: work.enqueuedAt, isFinal: work.isFinal, lastSentAt: lastSentAt, windowOpenedAt: windowOpenedAt,
+            lessonInterval: lessonInterval, pausedUntil: pausedUntil), now: current)
+    }
+
+    /// Everyday text whose window is over goes before the next lesson part. A long lesson takes an
+    /// hour or more to work through, and suggestions from the day should not wait for it.
+    private func promoteDueEverydayText() {
+        guard queue.first?.request.mode == .lesson else { return }
+        let current = now()
+        guard let index = queue.firstIndex(where: { $0.request.mode == .everyday && sendTime(for: $0, now: current) <= current })
+        else { return }
+        queue.insert(queue.remove(at: index), at: 0)
+        workerMode = .everyday
     }
 
     private func pause(until deadline: Date, after error: Error) {
@@ -480,6 +494,7 @@ final class MioAnalysisCoordinator {
                           let connection = self.connection, try await self.connectionStillMatches(connection, token: token)
                     else { throw MioCloudError.changedConfiguration }
                     guard !self.queue.isEmpty else { break }
+                    self.promoteDueEverydayText()
                     let work = self.queue.removeFirst()
                     // Marks the part as taken during the connection check too, so the notes button
                     // cannot queue it a second time.
