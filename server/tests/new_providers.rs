@@ -253,8 +253,11 @@ fn a_trial_sends_one_synthetic_call_per_task_and_reports_each() {
     assert_eq!(tasks, [(json!("ask"), json!(true)), (json!("everyday"), json!(true)), (json!("lesson"), json!(true))]);
     assert_eq!(provider.count(), 3);
     // The lesson is the request the app sends: v2, with the teacher marked.
-    let lesson = provider.calls.lock().unwrap()[2].body.clone();
-    assert!(lesson.contains("examHints") && lesson.contains("teacher"), "{lesson}");
+    let lesson: Value = serde_json::from_str(&provider.calls.lock().unwrap()[2].body).unwrap();
+    assert!(lesson.to_string().contains("examHints"), "{lesson}");
+    // The system prompt names the roles too, so only the payload shows that one was sent.
+    let payload: Value = serde_json::from_str(lesson["messages"][1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(payload["fragments"][0]["speakerRole"], "teacher", "{payload}");
     // A refused or invalid answer fails the trial, and no task is retried.
     let failing = Provider::new(|index, _| if index == 1 { Upstream::completion(&json!({ "nonsense": true })) } else { Upstream::completion(&trial_answers(index)) });
     let answer: Value = serde_json::from_str(&trial(&env_file, "groq", "qwen/qwen3.8-27b", &Link(failing.clone())).unwrap_err()).unwrap();
