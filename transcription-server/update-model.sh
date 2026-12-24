@@ -69,10 +69,20 @@ from huggingface_hub import snapshot_download
 snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2], allow_patterns=["*.nemo"])
 PY
 
+# Any stop before the new revision is ready goes back, also a failed restart or a stopped script.
+go_back() {
+    echo "Den nya versionen blev inte redo. Återgår till ${current:0:12}." >&2
+    set_revision "$current"
+    rm -f "$trying"
+    systemctl restart mio-transcription.service || true
+    "$script_dir/check.sh" --wait || true
+}
 printf '%s\n' "$current" >"$trying"
+trap go_back EXIT
 set_revision "$latest"
 systemctl restart mio-transcription.service
 if MIO_EXPECT_REVISION="$latest" "$script_dir/check.sh" --wait; then
+    trap - EXIT
     rm -f "$trying" "$rejected"
     # Keep only the active Pianissimo revision (about 2.5 GB each). Other repos in
     # the cache, such as the pinned speaker model, are left untouched.
@@ -87,11 +97,6 @@ if old:
 PY
     echo "Uppdaterad till ${latest:0:12}."
 else
-    echo "Den nya versionen blev inte redo. Återgår till ${current:0:12}." >&2
     printf '%s\n' "$latest" >"$rejected"
-    set_revision "$current"
-    rm -f "$trying"
-    systemctl restart mio-transcription.service
-    "$script_dir/check.sh" --wait || true
     exit 1
 fi
