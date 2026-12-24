@@ -1,0 +1,45 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_5126b2478e3c24 31
+control/app/src/ai.rs
+  s_24c2053db3df0b::t_81b43aa5a2f5b0 21,23,28,124,234-240,256-258,263-267,271-283,317-318,322-323,326,424-428,455,458,461-463,465,467-474,476-478,480-485,487,489-491,511,514-516,524,527,530,558-562,677-678,709,783
+control/app/src/desktop.rs
+  s_24c2053db3df0b::t_2975f402e1980f 3-5,8-19
+control/app/src/model.rs
+  s_24c2053db3df0b::t_1d849fbf9225ac 33-35,77-87
+control/app/src/network.rs
+  s_24c2053db3df0b::t_a8be41571e5e97 16,22,116,127-156,159-160,169
+control/app/src/operation.rs
+  s_24c2053db3df0b::t_66450bf9b50f28 6,8,11,78-150
+control/app/src/overview.rs
+  s_24c2053db3df0b::t_42577b06c3cc14 147-150
+control/app/src/transcription.rs
+  s_24c2053db3df0b::t_827f367faa298b 16,23,44-45,51-54,58,63-70,76-83,85-97,114,126,135,152,156-185,242,246
+control/app/src/tray/mod.rs
+  s_24c2053db3df0b::t_d60665f5b5c2f2 154-156
+control/app/src/words.rs
+  s_24c2053db3df0b::t_c7c89c32414492 11,16,82-83,85,87-90,92,94-103,105-107
+control/app/tests/app/ai.rs
+  s_24c2053db3df0b::t_09e7c2d014daac 500-543
+control/app/tests/app/transcription.rs
+  s_24c2053db3df0b::t_f292fdd2845a6c 8-9,13,20-24,29-31,36-45,47,99-190
+control/core/src/ai_settings.rs
+  s_24c2053db3df0b::t_ce70374fb91742 248-249,264-266,277-281,490-499,558,567,569,571,576-578,584-597,1030-1032,1034,1036-1037,1050-1063,1080
+docs/DECISIONS.md
+  s_24c2053db3df0b::t_987046eee5e07e 58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d57536216493db79ad1e475c5abfb8456ca20398",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
