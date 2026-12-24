@@ -30,8 +30,9 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ, RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 use windows_sys::Win32::System::Services::{
-    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS,
-    SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS_PROCESS, SERVICE_STOP_PENDING, SERVICE_STOPPED,
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW, QueryServiceConfigW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
+    SC_STATUS_PROCESS_INFO, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS_PROCESS,
+    SERVICE_STOP_PENDING, SERVICE_STOPPED,
 };
 use windows_sys::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 
@@ -183,6 +184,55 @@ fn query(name: &str) -> UnitState {
             },
             _ => UnitState::Unknown,
         }
+    }
+}
+
+/// The process the service manager runs `name` in, when the service is running as LocalSystem.
+///
+/// This is how the panel tells the real service from another process that took its pipe name. The
+/// panel runs without elevation, and Windows does not let such a process open one that runs as
+/// SYSTEM, so asking the process for its token always fails against the real service
+/// ([MIO-109](https://linear.app/kanonmaten/issue/MIO-109)). The service manager answers any
+/// signed-in user, and only an administrator can change what it says about a service.
+pub(crate) fn system_service_process(name: &str) -> Option<u32> {
+    // SAFETY: both handles are closed on every path below and never leave this function, and the
+    // account name is read while the buffer that holds it is alive.
+    unsafe {
+        let manager = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
+        if manager.is_null() {
+            return None;
+        }
+        let service = OpenServiceW(manager, wide(name).as_ptr(), SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG);
+        CloseServiceHandle(manager);
+        if service.is_null() {
+            return None;
+        }
+        let mut status = SERVICE_STATUS_PROCESS::default();
+        let mut needed = 0u32;
+        let asked = QueryServiceStatusEx(
+            service,
+            SC_STATUS_PROCESS_INFO,
+            (&raw mut status).cast(),
+            std::mem::size_of::<SERVICE_STATUS_PROCESS>() as u32,
+            &mut needed,
+        );
+        let mut size = 0u32;
+        // A null buffer asks for the size. u64s keep the structure at the front aligned.
+        QueryServiceConfigW(service, std::ptr::null_mut(), 0, &mut size);
+        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+        let config = buffer.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
+        let configured = size as usize >= std::mem::size_of::<QUERY_SERVICE_CONFIGW>() && QueryServiceConfigW(service, config, size, &mut needed) != 0;
+        CloseServiceHandle(service);
+        if asked == 0 || !configured || status.dwCurrentState != SERVICE_RUNNING || status.dwProcessId == 0 {
+            return None;
+        }
+        let account = (*config).lpServiceStartName;
+        if account.is_null() {
+            return None;
+        }
+        let length = (0..).take_while(|&at| *account.add(at) != 0).count();
+        let account = String::from_utf16_lossy(std::slice::from_raw_parts(account, length));
+        account.eq_ignore_ascii_case("LocalSystem").then_some(status.dwProcessId)
     }
 }
 
