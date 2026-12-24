@@ -18,14 +18,14 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
-use mio_control_core::ai_settings::{AiForm, Catalog, ChoiceKind, GatewayFile, LIMITS, Pair, REASONING_TASK, TASKS, parse_openrouter_models, provider_name, reasoning_level_name};
+use mio_control_core::ai_settings::{AiForm, Catalog, ChoiceKind, GatewayFile, LIMITS, Moved, Pair, REASONING_TASK, TASKS, parse_openrouter_models, provider_name, reasoning_level_name};
 use mio_control_core::credit::{CreditLevel, CreditMeter, format_limit, parse_limit};
-use mio_control_core::command::{Command, PROVIDER_IDS, Unit, UnitAction};
+use mio_control_core::command::{Command, PROVIDER_IDS, Unit};
 use mio_control_core::settings::{PROVIDER_SECRET_KEYS, SettingsFile};
 use serde_json::Value;
 
 use crate::model::StatusModel;
-use crate::operation;
+use crate::{desktop, operation};
 use crate::parts::render_changes;
 
 type Choice = SelectState<Vec<SharedString>>;
@@ -121,7 +121,7 @@ struct Editor {
     key_input: Entity<InputState>,
     limits_open: bool,
     /// What `move_stale_tasks` moved and why, shown above the task rows (MIO-78).
-    moved: Vec<String>,
+    moved: Vec<Moved>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -231,6 +231,13 @@ impl AiPage {
     /// Reads `gateway.env` through the helper (KDE asks for the password once) and the model list.
     pub fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stage = Stage::Loading;
+        self.read_file(window, cx);
+    }
+
+    /// Reads the file and shows it. An editor that is open stays on screen meanwhile, and what the
+    /// user has chosen there without saving it is carried over: a saved key or a passed trial
+    /// changes what the choices may be, and none of them.
+    fn read_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reading += 1;
         let reading = self.reading;
         cx.notify();
@@ -246,20 +253,33 @@ impl AiPage {
                 if this.reading != reading {
                     return;
                 }
-                this.stage = match (settings, catalog) {
-                    (Err(error), _) => Stage::Failed(error.to_string().into()),
-                    (_, Err(message)) => Stage::Failed(message.into()),
+                let read: Result<(GatewayFile, Catalog), SharedString> = match (settings, catalog) {
+                    (Err(error), _) => Err(error.to_string().into()),
+                    (_, Err(message)) => Err(message.into()),
                     (Ok(settings), Ok(catalog)) => {
                         let file = serde_json::from_slice::<Value>(&settings).ok().and_then(|json| GatewayFile::parse(&json));
                         let catalog = serde_json::from_slice::<Value>(&catalog).ok().and_then(|json| Catalog::parse(&json));
                         match (file, catalog) {
-                            (Some(file), Some(catalog)) => Stage::Editing(Box::new(this.build_editor(file, catalog, window, cx))),
-                            (None, _) => Stage::Failed(
-                                format!("AI-gatewayen är inte installerad. Kör {} först.", mio_control_core::platform::install_command(Unit::Gateway)).into(),
-                            ),
-                            (_, None) => Stage::Failed("Gatewayens modellista gick inte att läsa.".into()),
+                            (Some(file), Some(catalog)) => Ok((file, catalog)),
+                            (None, _) => {
+                                Err(format!("AI-gatewayen är inte installerad. Kör {} först.", mio_control_core::platform::install_command(Unit::Gateway)).into())
+                            }
+                            (_, None) => Err("Gatewayens modellista gick inte att läsa.".into()),
                         }
                     }
+                };
+                let open = match std::mem::replace(&mut this.stage, Stage::Loading) {
+                    Stage::Editing(editor) => Some(editor),
+                    _ => None,
+                };
+                this.stage = match (read, open) {
+                    (Ok((file, catalog)), open) => Stage::Editing(Box::new(this.build_editor(file, catalog, open, window, cx))),
+                    // The choices are worth more than a fresh file; the next save reads it again.
+                    (Err(message), Some(editor)) => {
+                        window.push_notification(Notification::error(message), cx);
+                        Stage::Editing(editor)
+                    }
+                    (Err(message), None) => Stage::Failed(message),
                 };
                 cx.notify();
             });
@@ -294,14 +314,16 @@ impl AiPage {
         .detach();
     }
 
-    fn build_editor(&mut self, file: GatewayFile, catalog: Catalog, window: &mut Window, cx: &mut Context<Self>) -> Editor {
+    /// `open` is the editor this one replaces, when the user had one open.
+    fn build_editor(&mut self, file: GatewayFile, catalog: Catalog, open: Option<Box<Editor>>, window: &mut Window, cx: &mut Context<Self>) -> Editor {
         // A candidate that passed "Prova" is listed in the file the helper just read, so it is
         // offered here at once, without restarting the panel.
         let catalog = catalog.with_approved(&file);
-        let mut form = AiForm::from_file(&file);
+        let mut form = open.as_ref().map_or_else(|| AiForm::from_file(&file), |open| open.form.clone());
+        let mut moved = open.as_ref().map(|open| form.return_moved(&open.moved, &catalog)).unwrap_or_default();
         // A task on a pair whose approval was made with a key that has since been replaced moves
         // to a pair the gateway still accepts, and the page says what moved and why (MIO-78).
-        let moved = form.move_stale_tasks(&catalog);
+        moved.extend(form.move_stale_tasks(&catalog, &file));
         // A level the lesson model is not reviewed for (left from another model) goes back to the
         // model's own at once, so the select shows what runs and the preview shows the removal.
         form.fit_lesson_reasoning(&catalog);
@@ -399,8 +421,11 @@ impl AiPage {
             limit_inputs.push((key, input));
         }
 
-        let key_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Klistra in nyckeln"));
-        Editor { file, catalog, form, rows, reasoning, limit_inputs, key_editing: None, key_input, limits_open: false, moved, _subscriptions: subscriptions }
+        let (key_editing, key_input, limits_open) = match open {
+            Some(open) => (open.key_editing, open.key_input, open.limits_open),
+            None => (None, cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Klistra in nyckeln")), false),
+        };
+        Editor { file, catalog, form, rows, reasoning, limit_inputs, key_editing, key_input, limits_open, moved, _subscriptions: subscriptions }
     }
 
     /// The lesson model's reasoning level under the lesson row: a select when more than one level
@@ -427,39 +452,38 @@ impl AiPage {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Stage::Editing(editor) = &self.stage else { return };
         let changes = editor.form.changes(&editor.file);
-        if changes.is_empty() || !editor.form.problems(&editor.catalog, &editor.file).is_empty() || self.saving {
+        if (changes.is_empty() && !self.status.read(cx).gateway_outdated()) || !editor.form.problems(&editor.catalog, &editor.file).is_empty() || self.saving {
             return;
         }
         self.saving = true;
         cx.notify();
-        let request = AiForm::request(&changes).to_string().into_bytes();
-        let write = operation::run(Command::WriteSettings(SettingsFile::Gateway), Some(request), cx);
+        let write = (!changes.is_empty())
+            .then(|| (Command::WriteSettings(SettingsFile::Gateway), Some(AiForm::request(&changes).to_string().into_bytes())));
+        let save = operation::save_and_restart(write, Unit::Gateway, cx);
         let status = self.status.clone();
+        let desktop = desktop::notifier(cx);
         cx.spawn_in(window, async move |this, cx| {
-            let written = write.await;
-            let restarted = match &written {
-                Ok(_) => Some(this.update(cx, |_, cx| operation::run(Command::Unit(UnitAction::Restart, Unit::Gateway), None, cx)).ok()),
-                Err(_) => None,
-            };
-            let restarted = match restarted.flatten() {
-                Some(task) => Some(task.await),
-                None => None,
-            };
-            let _ = this.update_in(cx, |this, window, cx| {
+            let saved = save.await;
+            let written = saved.is_written();
+            if written {
+                let outdated = !matches!(saved, operation::Saved::Done);
+                status.update(cx, |status, cx| status.set_gateway_outdated(outdated, cx));
+            }
+            let told = saved.told(Unit::Gateway, "Sparat. Gatewayen startades om; telefonen läser in den nya konfigurationen själv.", "Sparat");
+            let shown = this.update_in(cx, |this, window, cx| {
                 this.saving = false;
-                if written.is_ok() {
-                    cx.emit(AiSaved);
-                }
-                let notification = match (written, restarted) {
-                    (Err(error), _) => Notification::error(error.to_string()),
-                    (Ok(_), Some(Err(error))) => Notification::warning(format!("Sparat, men gatewayen gick inte att starta om: {error}")),
-                    _ => Notification::success("Sparat. Gatewayen startades om; telefonen läser in den nya konfigurationen själv."),
-                };
-                window.push_notification(notification, cx);
+                window.push_notification(told.notification(), cx);
                 status.update(cx, |status, cx| status.request_refresh(cx));
-                // Read the file again so the list of changes starts from what is saved.
-                this.open_editor(window, cx);
+                if written {
+                    cx.emit(AiSaved);
+                    // Read the file again so the list of changes starts from what is saved.
+                    this.open_editor(window, cx);
+                }
+                cx.notify();
             });
+            if shown.is_err() {
+                desktop(&told.alert());
+            }
         })
         .detach();
     }
@@ -479,8 +503,12 @@ impl AiPage {
         self.saving_key = true;
         cx.notify();
         let task = operation::run(Command::WriteSecret(variable), Some(key.into_bytes()), cx);
+        let status = self.status.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
+            if result.is_ok() {
+                status.update(cx, |status, cx| status.set_gateway_outdated(true, cx));
+            }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.saving_key = false;
                 if let (Ok(_), Stage::Editing(editor)) = (&result, &mut this.stage) {
@@ -488,12 +516,13 @@ impl AiPage {
                 }
                 if result.is_ok() {
                     cx.emit(AiSaved);
+                    this.read_file(window, cx);
                 }
                 window.push_notification(match result {
-                    Ok(_) => Notification::success(format!("Nyckeln för {} sparades. Den används när gatewayen startas om, till exempel med Spara och starta om.", provider_name(provider))),
+                    Ok(_) => Notification::success(format!("Nyckeln för {} sparades. Gatewayen använder den när du har startat om den med knappen längst ner.", provider_name(provider))),
                     Err(error) => Notification::error(error.to_string()),
                 }, cx);
-                this.open_editor(window, cx);
+                cx.notify();
             });
         })
         .detach();
@@ -521,7 +550,11 @@ impl AiPage {
                 // A passed candidate is now in `MIO_APPROVED_CANDIDATES`; reading the file again
                 // makes it selectable (`Catalog::with_approved`).
                 if this.trial.as_ref().is_some_and(|trial| trial.passed) {
-                    this.open_editor(window, cx);
+                    // The running gateway does not know an approval made after it started.
+                    if matches!(&this.stage, Stage::Editing(editor) if editor.catalog.find(&pair.provider, &pair.model).is_none()) {
+                        this.status.update(cx, |status, cx| status.set_gateway_outdated(true, cx));
+                    }
+                    this.read_file(window, cx);
                 }
                 cx.notify();
             });
@@ -636,7 +669,8 @@ impl AiPage {
     fn render_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
         let changes = editor.form.changes(&editor.file);
         let problems = editor.form.problems(&editor.catalog, &editor.file);
-        let can_save = !changes.is_empty() && problems.is_empty() && !self.saving;
+        let outdated = self.status.read(cx).gateway_outdated();
+        let can_save = (!changes.is_empty() || outdated) && problems.is_empty() && !self.saving;
         let theme = cx.theme().clone();
         let section = |title: &str| div().pt_2().font_semibold().child(title.to_owned());
         let muted = |text: String| div().text_sm().text_color(theme.muted_foreground).child(text);
@@ -667,7 +701,7 @@ impl AiPage {
                         .border_color(theme.warning)
                         .text_sm()
                         .child(h_flex().gap_2().child(Icon::new(IconName::TriangleAlert).text_color(theme.warning)).child("Ett godkännande gällde en nyckel som bytts ut"))
-                        .children(editor.moved.iter().map(|line| div().child(line.clone())))
+                        .children(editor.moved.iter().filter_map(|step| step.line.clone()).map(|line| div().child(line)))
                         .child(muted("Spara för att gatewayen ska starta med de nya valen. Provet gäller bara den nyckel det gjordes med.".into())),
                 )
             })
@@ -741,7 +775,7 @@ impl AiPage {
                 h_flex().justify_end().child(
                     Button::new("save-ai")
                         .primary()
-                        .label("Spara och starta om")
+                        .label(if changes.is_empty() && outdated { "Starta om gatewayen" } else { "Spara och starta om" })
                         .loading(self.saving)
                         .disabled(!can_save || self.saving)
                         .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),

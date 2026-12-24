@@ -3,18 +3,17 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
-use mio_control_core::command::{Command, Unit, UnitAction};
+use mio_control_core::command::{Command, Unit};
 use mio_control_core::settings::{VOCABULARY_MAX_BYTES, VOCABULARY_MAX_PHRASES, check_vocabulary, vocabulary_is_writable};
 use mio_control_core::transcription_settings::sort_vocabulary;
 
 use crate::model::StatusModel;
-use crate::operation;
+use crate::{desktop, operation};
 use crate::parts::page_header;
 
 enum Stage {
@@ -80,25 +79,27 @@ impl WordsPage {
         }
         self.saving = true;
         cx.notify();
-        let write = operation::run(Command::WriteVocabulary, Some(text.into_bytes()), cx);
+        // Pianissimo reads the list when it loads the model.
+        let save = operation::save_and_restart(Some((Command::WriteVocabulary, Some(text.into_bytes()))), Unit::Transcription, cx);
         let status = self.status.clone();
+        let desktop = desktop::notifier(cx);
         cx.spawn_in(window, async move |this, cx| {
-            let mut result = write.await;
-            if result.is_ok() {
-                // Pianissimo reads the list when it loads the model.
-                if let Ok(restart) = this.update(cx, |_, cx| operation::run(Command::Unit(UnitAction::Restart, Unit::Transcription), None, cx)) {
-                    result = restart.await;
-                }
-            }
-            let _ = this.update_in(cx, |this, window, cx| {
+            let saved = save.await;
+            let written = saved.is_written();
+            let told = saved.told(Unit::Transcription, "Ordlistan sparades. Pianissimo startas om och läser in den.", "Ordlistan är sparad");
+            let shown = this.update_in(cx, |this, window, cx| {
                 this.saving = false;
-                window.push_notification(match result {
-                    Ok(_) => Notification::success("Ordlistan sparades. Pianissimo startas om och läser in den."),
-                    Err(error) => Notification::error(error.to_string()),
-                }, cx);
+                window.push_notification(told.notification(), cx);
                 status.update(cx, |status, cx| status.request_refresh(cx));
-                this.open_editor(window, cx);
+                // What was typed stays in the editor until it is in the file.
+                if written {
+                    this.open_editor(window, cx);
+                }
+                cx.notify();
             });
+            if shown.is_err() {
+                desktop(&told.alert());
+            }
         })
         .detach();
     }

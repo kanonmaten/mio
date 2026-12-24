@@ -146,6 +146,9 @@ impl OverviewPage {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = None;
+                if result.is_ok() && unit == Unit::Gateway {
+                    status.update(cx, |status, cx| status.set_gateway_outdated(false, cx));
+                }
                 let name = unit_name(unit);
                 let notification = match result {
                     Ok(_) if action == UnitAction::Start => Notification::success(format!("{name} startades.")),

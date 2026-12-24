@@ -13,14 +13,14 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
 use mio_control_core::ai_settings::GatewayFile;
-use mio_control_core::command::{Command, Unit, UnitAction};
+use mio_control_core::command::{Command, Unit};
 use mio_control_core::platform;
 use mio_control_core::settings::SettingsFile;
 use mio_control_core::transcription_settings::TranscriptionForm;
 use serde_json::Value;
 
 use crate::model::StatusModel;
-use crate::operation;
+use crate::{desktop, operation};
 use crate::parts::{page_header, render_changes, section};
 
 struct Editor {
@@ -96,7 +96,7 @@ impl TranscriptionPage {
     }
 
     /// Runs one helper command with progress on its button and a notification when done.
-    fn run(&mut self, id: &'static str, (command, stdin): (Command, Option<Vec<u8>>), done: &'static str, then_restart: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn run(&mut self, id: &'static str, (command, stdin): (Command, Option<Vec<u8>>), done: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
         }
@@ -105,13 +105,7 @@ impl TranscriptionPage {
         let first = operation::run(command, stdin, cx);
         let status = self.status.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let mut result = first.await;
-            if result.is_ok() && then_restart {
-                let restart = this.update(cx, |_, cx| operation::run(Command::Unit(UnitAction::Restart, Unit::Transcription), None, cx));
-                if let Ok(restart) = restart {
-                    result = restart.await;
-                }
-            }
+            let result = first.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = None;
                 window.push_notification(match result {
@@ -119,9 +113,6 @@ impl TranscriptionPage {
                     Err(error) => Notification::error(error.to_string()),
                 }, cx);
                 status.update(cx, |status, cx| status.request_refresh(cx));
-                if then_restart {
-                    this.open_editor(window, cx);
-                }
                 cx.notify();
             });
         })
@@ -131,12 +122,35 @@ impl TranscriptionPage {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Stage::Editing(editor) = &self.stage else { return };
         let changes = editor.form.changes(&editor.file);
-        if changes.is_empty() || !editor.form.problems().is_empty() {
+        if changes.is_empty() || !editor.form.problems().is_empty() || self.busy.is_some() {
             return;
         }
         let request = TranscriptionForm::request(&changes).to_string().into_bytes();
-        self.run("save-transcription", (Command::WriteSettings(SettingsFile::Transcription), Some(request)),
-            "Sparat. Pianissimo startas om och laddar modellen igen (cirka en minut).", true, window, cx);
+        self.busy = Some("save-transcription");
+        cx.notify();
+        let write = (Command::WriteSettings(SettingsFile::Transcription), Some(request));
+        let save = operation::save_and_restart(Some(write), Unit::Transcription, cx);
+        let status = self.status.clone();
+        let desktop = desktop::notifier(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = save.await;
+            let written = saved.is_written();
+            let told = saved.told(Unit::Transcription, "Sparat. Pianissimo startas om och laddar modellen igen (cirka en minut).", "Sparat");
+            let shown = this.update_in(cx, |this, window, cx| {
+                this.busy = None;
+                window.push_notification(told.notification(), cx);
+                status.update(cx, |status, cx| status.request_refresh(cx));
+                // The choices stay in the editor until they are in the file.
+                if written {
+                    this.open_editor(window, cx);
+                }
+                cx.notify();
+            });
+            if shown.is_err() {
+                desktop(&told.alert());
+            }
+        })
+        .detach();
     }
 
     fn render_current(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -193,11 +207,11 @@ impl TranscriptionPage {
                 .child(Button::new("update-model").label("Uppdatera nu").icon(IconName::RefreshCw).loading(self.busy == Some("update-model"))
                     .disabled(self.busy.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.run("update-model", (Command::UpdateModel, None),
-                        "Pianissimo är uppdaterad (eller redan senaste versionen).", false, window, cx))))
+                        "Pianissimo är uppdaterad (eller redan senaste versionen).", window, cx))))
                 .child(Switch::new("nightly").label("Uppdatera varje natt").checked(timer_on).disabled(self.busy.is_some())
                     .on_change(cx.listener(|this, on: &bool, window, cx| {
                         let done = if *on { "Nattuppdateringen är på." } else { "Nattuppdateringen är av." };
-                        this.run("nightly", (Command::UpdateTimer(*on), None), done, false, window, cx)
+                        this.run("nightly", (Command::UpdateTimer(*on), None), done, window, cx)
                     }))))
             .child(muted("En ny version som inte blir redo inom fem minuter rullas tillbaka automatiskt."))
             .child(section("Talarmodellen"))

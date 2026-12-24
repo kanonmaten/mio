@@ -30,6 +30,9 @@ pub struct StatusModel {
     requests: u64,
     /// Decides which changes become desktop notifications and keeps them from repeating.
     monitor: Monitor,
+    /// A key or an approval was saved after the gateway last started. Kept here so that both AI
+    /// views and a window opened later know that the gateway must be restarted.
+    gateway_outdated: bool,
 }
 
 /// Changes for the worse, for desktop notifications, already filtered for repeats.
@@ -67,6 +70,17 @@ impl StatusModel {
         self.requests += 1;
         if self.refreshing.is_none() {
             self.refreshing = Some(Instant::now());
+            cx.notify();
+        }
+    }
+
+    pub fn gateway_outdated(&self) -> bool {
+        self.gateway_outdated
+    }
+
+    pub fn set_gateway_outdated(&mut self, outdated: bool, cx: &mut Context<Self>) {
+        if self.gateway_outdated != outdated {
+            self.gateway_outdated = outdated;
             cx.notify();
         }
     }
