@@ -135,6 +135,31 @@ final class MioDirectNoteTests: XCTestCase {
         XCTAssertEqual(command("Mio, kom ihåg att vi ska på en fest klockan 20")?.destination, .calendar)
         XCTAssertEqual(command("Mio, kom ihåg biblioteket på torsdag")?.destination, .reminders, "a place without a time is a reminder")
         XCTAssertEqual(command("Mio, kom ihåg att ringa i morgon klockan 17")?.destination, .reminders, "i morgon is a day, not a place")
+        for text in ["svara på mejlet klockan 15", "titta på matchen klockan 20", "sätta på ugnen klockan 17",
+                     "se på matchen klockan 20", "svara gärna på mejlet klockan 15"] {
+            XCTAssertEqual(command("Mio, kom ihåg att \(text)")?.destination, .reminders, text)
+        }
+        XCTAssertEqual(command("Mio, kom ihåg att svara på mejlet i skolan klockan 15")?.destination, .calendar, "the place still counts")
+        XCTAssertEqual(command("Mio, kom ihåg att träna på gymmet klockan 15")?.destination, .calendar)
+    }
+
+    /// The button reads sessions that are days old: "i morgon" is the day after she said it.
+    func testDaysCountFromWhenTheWordsWereSaid() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = MioAssistantRepository(storageURL: root.appendingPathComponent("assistant.json"))
+        let calendar = Calendar.current
+        let now = Date.now, spoken = try XCTUnwrap(calendar.date(byAdding: .day, value: -3, to: now))
+        func said(_ text: String) -> TranscriptSegment {
+            TranscriptSegment(createdAt: spoken, audioStartedAt: spoken, audioEndedAt: spoken, text: text, containsMio: true)
+        }
+        let session = MioSession(startedAt: spoken, endedAt: spoken.addingTimeInterval(60), transcripts: [
+            said("Mio, kom ihåg att ringa mamma i morgon"), said("Mio, kom ihåg att köpa mjölk")])
+        let found = try await repository.detectNewSuggestions(in: session, now: now)
+        XCTAssertEqual(found.count, 2)
+        XCTAssertEqual(found[0].scheduledAt, calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: spoken)))
+        XCTAssertEqual(found[0].direct?.isTimeUncertain, true, "the day has passed, so it waits under Förslag")
+        XCTAssertNil(found[1].direct?.isTimeUncertain, "no day was said, so nothing has passed")
     }
 
     func testNothingUsableAfterTheWakePhraseIsNotUnderstood() {
@@ -367,6 +392,9 @@ final class MioDirectNoteTests: XCTestCase {
         let outcome = await f.workflow.detectDirectCommands(in: session)
         XCTAssertEqual(outcome, .success)
         XCTAssertEqual(reminders.saved.map(\.title), ["Köpa mjölk"])
+        // What the first search saved is not found again, so the button says that nothing is new.
+        let again = await f.workflow.findDirectCommands(in: session)
+        XCTAssertEqual(again, 0)
     }
 
     @MainActor
@@ -508,8 +536,8 @@ final class MioDirectNoteTests: XCTestCase {
                                  transcripts: [TranscriptSegment(text: "Mio, kom ihåg att ringa mormor", containsMio: true)])
         f.capture.currentSession = session
         // The button, without any finalized-transcript callback.
-        let outcome = await f.workflow.detectDirectCommands(in: session)
-        XCTAssertEqual(outcome, .success)
+        let found = await f.workflow.findDirectCommands(in: session)
+        XCTAssertEqual(found, 1, "saved at once, and still counted as found")
         XCTAssertEqual(reminders.saved.map(\.title), ["Ringa mormor"])
         let items = try await f.content.loadItems()
         XCTAssertEqual(items.first?.direct?.destination, .reminders, "saved with Ångra, not left for a Ja")
