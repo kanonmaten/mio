@@ -24,6 +24,7 @@ pub mod privileged;
 pub mod probe;
 pub mod settings;
 pub mod setup;
+pub mod single;
 pub mod socket_owner;
 pub mod status;
 // The default terminal is a freedesktop matter; Windows runs scripts through PowerShell instead
