@@ -456,6 +456,11 @@ pub const LIMITS: [Limit; 15] = [
     Limit { key: "MIO_MAX_OUTPUT_TOKENS_LESSON", label: "Svarslängd, Lektioner (token)", help: "1 200–32 000, tomt för gatewayens 3 500, eller 12 000 när modellen resonerar. Resonemanget räknas in.", min: 1_200, max: 32_000, optional: true },
 ];
 
+/// Groq's budget per minute, the one limit where a missing line does not mean "none": the gateway
+/// then uses the free tier's 8,000. No limit is therefore saved as 0.
+const GROQ_TOKENS_KEY: &str = "MIO_TOKENS_PER_MINUTE";
+const GROQ_TOKENS_WHEN_MISSING: &str = "8000";
+
 /// The `gateway.env` key for a task's chosen answer budget.
 pub fn output_tokens_key(task: &str) -> String {
     format!("MIO_MAX_OUTPUT_TOKENS_{}", task.to_uppercase())
@@ -521,7 +526,10 @@ impl AiForm {
                 }
             }
         }
-        let limits = LIMITS.iter().map(|limit| (limit.key.to_owned(), file.value(limit.key).unwrap_or_default().to_owned())).collect();
+        let limits = LIMITS.iter().map(|limit| {
+            let missing = if limit.key == GROQ_TOKENS_KEY { GROQ_TOKENS_WHEN_MISSING } else { "" };
+            (limit.key.to_owned(), file.value(limit.key).unwrap_or(missing).to_owned())
+        }).collect();
         let lesson_reasoning = file.value(LESSON_REASONING_KEY).unwrap_or_default().to_owned();
         Self { default_pair, per_task, limits, kept_options, lesson_reasoning }
     }
@@ -693,6 +701,13 @@ impl AiForm {
         wanted
             .into_iter()
             .filter_map(|(key, after)| {
+                if key == GROQ_TOKENS_KEY {
+                    let none_is_zero = |value: &str| if value.is_empty() { "0".to_owned() } else { value.to_owned() };
+                    let after = none_is_zero(&after);
+                    let changed = none_is_zero(file.value(&key).unwrap_or(GROQ_TOKENS_WHEN_MISSING)) != after;
+                    let before = file.value(&key).filter(|value| !value.is_empty()).map(str::to_owned);
+                    return changed.then_some(Change { key, before, after: Some(after) });
+                }
                 let before = file.value(&key).filter(|value| !value.is_empty()).map(str::to_owned);
                 let after = Some(after).filter(|value| !value.is_empty());
                 (before != after).then_some(Change { key, before, after })
@@ -799,8 +814,25 @@ mod tests {
         form.limits.insert("MIO_REQUESTS_PER_MINUTE".into(), "20".into());
         let changes = form.changes(&file());
         let keys: Vec<(&str, Option<&str>)> = changes.iter().map(|change| (change.key.as_str(), change.after.as_deref())).collect();
-        assert_eq!(keys, [("MIO_REQUESTS_PER_MINUTE", Some("20")), ("MIO_TOKENS_PER_MINUTE", None), ("MIO_TOKENS_PER_DAY", Some("150000"))]);
-        assert_eq!(AiForm::request(&changes), json!({ "set": { "MIO_REQUESTS_PER_MINUTE": "20", "MIO_TOKENS_PER_DAY": "150000" }, "remove": ["MIO_TOKENS_PER_MINUTE"] }));
+        assert_eq!(keys, [("MIO_REQUESTS_PER_MINUTE", Some("20")), ("MIO_TOKENS_PER_MINUTE", Some("0")), ("MIO_TOKENS_PER_DAY", Some("150000"))]);
+        assert_eq!(AiForm::request(&changes), json!({ "set": { "MIO_REQUESTS_PER_MINUTE": "20", "MIO_TOKENS_PER_MINUTE": "0", "MIO_TOKENS_PER_DAY": "150000" }, "remove": [] }));
+    }
+
+    /// The gateway reads a missing Groq budget as 8,000 and an empty or 0 one as no limit.
+    #[test]
+    fn a_missing_groq_budget_is_shown_as_the_gateways_own() {
+        let mut missing = file();
+        missing.values.remove("MIO_TOKENS_PER_MINUTE");
+        let mut form = AiForm::from_file(&missing);
+        assert_eq!(form.limits["MIO_TOKENS_PER_MINUTE"], "8000");
+        assert_eq!(form.changes(&missing), [], "opening the page changes nothing");
+        form.limits.insert("MIO_TOKENS_PER_MINUTE".into(), String::new());
+        assert_eq!(AiForm::request(&form.changes(&missing)), json!({ "set": { "MIO_TOKENS_PER_MINUTE": "0" }, "remove": [] }));
+        for none in ["", "0"] {
+            let mut unlimited = file();
+            unlimited.values.insert("MIO_TOKENS_PER_MINUTE".into(), none.into());
+            assert_eq!(AiForm::from_file(&unlimited).changes(&unlimited), [], "{none:?} already means no limit");
+        }
     }
 
     #[test]

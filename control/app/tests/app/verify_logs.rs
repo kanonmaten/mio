@@ -93,6 +93,32 @@ fn verification_streams_its_output_then_shows_the_receipt(cx: &mut TestAppContex
     });
 }
 
+/// Closing the window to the tray while a run is going must lose neither its output nor its result.
+#[gpui_kit::test]
+fn a_verification_goes_on_while_the_window_is_closed(cx: &mut TestAppContext) {
+    let (first, _) = open(cx, Page::Verify);
+    // The click only queues the run: nothing is parked before the window is gone, so the whole run
+    // happens without one.
+    cx.update_window(first, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("run-verify", cx);
+        window.remove_window();
+    })
+    .unwrap();
+    assert!(cx.update(|cx| mio_control::verify::page(cx).read(cx).is_running()), "the run is not finished when the window closes");
+    cx.run_until_parked();
+    let status = cx.update(|cx| cx.new(|_| StatusModel::default()));
+    let (second, shell) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| Shell::new(status, window, cx))).expect("open test window")
+    });
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.show(Page::Verify, cx)));
+    step(cx, second, |window, _| {
+        assert_eq!(window.find("verify-output").label(), Some("2 rader"));
+        assert_eq!(window.find("verify-result").label(), Some("Alla grindar som går att köra här gick igenom."));
+        assert_eq!(window.find("receipt").label(), Some("PASS (Linux synthetic gates)"));
+    });
+}
+
 #[gpui_kit::test]
 fn logs_filter_by_level_and_follow_new_lines(cx: &mut TestAppContext) {
     let (handle, reads) = open(cx, Page::Logs);

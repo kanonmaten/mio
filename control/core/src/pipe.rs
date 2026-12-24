@@ -93,8 +93,10 @@ const MAX_ARGUMENTS: usize = 512;
 
 /// How long a call waits for the service to be free, and how long one read or write phase of the
 /// call may take. A gateway trial holds the pipe while it talks to the provider, so the wait is
-/// generous; every other command answers at once.
-const CLIENT_WAIT: Duration = Duration::from_secs(180);
+/// generous; every other command answers at once. It must stay above the gateway's own limit for a
+/// reasoning lesson model (`LESSON_REASONING_TIMEOUT_MS`, 180 s), or the panel gives up just as the
+/// answer or the real error arrives.
+const CLIENT_WAIT: Duration = Duration::from_secs(240);
 
 /// How long one phase on the service side may take: the whole header read, the whole payload read,
 /// and the whole answer with the wait for the client to take it. Each phase gets one absolute

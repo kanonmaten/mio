@@ -112,7 +112,7 @@ impl Shell {
         let status_for_setup = status.clone();
         let network = cx.new(|cx| NetworkPage::new(status, window, cx));
         let updates = cx.new(|_| UpdatesPage::new());
-        let verify = cx.new(VerifyPage::new);
+        let verify = crate::verify::page(cx);
         let logs = cx.new(|_| LogsPage::new());
         let setup = cx.new(|cx| SetupPage::new(status_for_setup, window, cx));
         let computer = cx.new(|_| ComputerPage);
