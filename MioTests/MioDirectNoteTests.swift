@@ -135,7 +135,8 @@ final class MioDirectNoteTests: XCTestCase {
         XCTAssertEqual(command("Mio, kom ihåg att vi ska på en fest klockan 20")?.destination, .calendar)
         XCTAssertEqual(command("Mio, kom ihåg biblioteket på torsdag")?.destination, .reminders, "a place without a time is a reminder")
         XCTAssertEqual(command("Mio, kom ihåg att ringa i morgon klockan 17")?.destination, .reminders, "i morgon is a day, not a place")
-        for text in ["svara på mejlet klockan 15", "titta på matchen klockan 20", "sätta på ugnen klockan 17"] {
+        for text in ["svara på mejlet klockan 15", "titta på matchen klockan 20", "sätta på ugnen klockan 17",
+                     "se på matchen klockan 20", "svara gärna på mejlet klockan 15"] {
             XCTAssertEqual(command("Mio, kom ihåg att \(text)")?.destination, .reminders, text)
         }
         XCTAssertEqual(command("Mio, kom ihåg att svara på mejlet i skolan klockan 15")?.destination, .calendar, "the place still counts")
@@ -391,6 +392,9 @@ final class MioDirectNoteTests: XCTestCase {
         let outcome = await f.workflow.detectDirectCommands(in: session)
         XCTAssertEqual(outcome, .success)
         XCTAssertEqual(reminders.saved.map(\.title), ["Köpa mjölk"])
+        // What the first search saved is not found again, so the button says that nothing is new.
+        let again = await f.workflow.findDirectCommands(in: session)
+        XCTAssertEqual(again, 0)
     }
 
     @MainActor
@@ -532,8 +536,8 @@ final class MioDirectNoteTests: XCTestCase {
                                  transcripts: [TranscriptSegment(text: "Mio, kom ihåg att ringa mormor", containsMio: true)])
         f.capture.currentSession = session
         // The button, without any finalized-transcript callback.
-        let outcome = await f.workflow.detectDirectCommands(in: session)
-        XCTAssertEqual(outcome, .success)
+        let found = await f.workflow.findDirectCommands(in: session)
+        XCTAssertEqual(found, 1, "saved at once, and still counted as found")
         XCTAssertEqual(reminders.saved.map(\.title), ["Ringa mormor"])
         let items = try await f.content.loadItems()
         XCTAssertEqual(items.first?.direct?.destination, .reminders, "saved with Ångra, not left for a Ja")

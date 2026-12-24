@@ -231,13 +231,8 @@ struct SessionEditorView: View {
                         // Direct instructions are never read in lessons, so there is nothing to look for.
                         if !session.isLesson {
                             Button("Hitta lokala Mio-förslag") {
-                                Task {
-                                    func found() -> Int { assistant.suggestions.count { $0.sessionID == session.id } }
-                                    let before = found()
-                                    // The same path as automatic detection: direct instructions are saved at once.
-                                    let outcome = await workflow.detectDirectCommands(in: session)
-                                    foundNoCommands = outcome.isSuccess && found() == before
-                                }
+                                // The same path as automatic detection: direct instructions are saved at once.
+                                Task { foundNoCommands = await workflow.findDirectCommands(in: session) == 0 }
                             }
                             Text(foundNoCommands
                                  ? "Inget nytt hittades. Mio letar efter det du sa efter ”Mio, kom ihåg” eller ”Mio, notera”."
