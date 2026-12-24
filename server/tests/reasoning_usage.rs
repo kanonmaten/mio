@@ -392,9 +392,12 @@ fn the_model_list_tells_the_panel_reasoning_tasks_and_prices() {
 
 #[test]
 fn the_trial_tries_large_4_on_lessons_only() {
+    let mut lesson_v2 = lesson_answer();
+    lesson_v2["examHints"] = json!([]);
+    lesson_v2["subject"] = Value::Null;
     let env_file = format!("MISTRAL_API_KEY={KEY}\nMIO_GATEWAY_TOKEN={TOKEN}\nMIO_AI_PROVIDER=mistral\nMIO_AI_MODEL={SMALL}\n\
         MIO_AI_TASK_PROFILES={{\"lesson\":{{\"model\":\"{LARGE}\"}}}}\n");
-    let provider = Provider::new(|_, _| Upstream::json(&chat(json!([thinking(), { "type": "text", "text": lesson_answer().to_string() }]), "stop",
+    let provider = Provider::new(move |_, _| Upstream::json(&chat(json!([thinking(), { "type": "text", "text": lesson_v2.to_string() }]), "stop",
         json!({ "prompt_tokens": 900, "completion_tokens": 2_000, "completion_tokens_details": { "reasoning_tokens": 1_200 } }))));
     let answer: Value = serde_json::from_str(&trial(&env_file, "mistral", LARGE, &Link(provider.clone())).unwrap()).unwrap();
     assert_eq!(answer["passed"], true, "{answer}");

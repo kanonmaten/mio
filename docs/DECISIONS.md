@@ -1,3 +1,13 @@
+## OpenAI ombeds att inte spara, och för långa svar delas, 2026-12-24
+
+[MIO-135](https://linear.app/kanonmaten/issue/MIO-135). Anrop till OpenAI skickar `store: false`. Utelämnas fältet följer OpenAI projektets [inställning för loggning](https://platform.openai.com/docs/api-reference/chat/create), som kan spara texten. Fältet skickas bara till OpenAI, eftersom de andra leverantörerna inte dokumenterar det.
+
+Ett färdigt svar över 24 000 byte ger `upstream_response_too_large` i stället för `provider_invalid_response`. Appen delar då lektionsdelen direkt. Tidigare skickades och betalades samma del en gång till först. Tre inspelade fall från Node-gatewayen skiljer sig därför med avsikt, och paritetsprovet räknar dem.
+
+**Bortvalt:** att höja gränsen, eftersom appen läser högst 32 768 byte.
+
+"Prova" skickar samma lektionsfråga som appen (v2). Betalda svar som inte går att läsa räknas mot token per dygn. Inget modellanrop har gjorts med ändringarna.
+
 ## Ljudets klocka räknar med sömn, 2026-12-24
 
 [MIO-127](https://linear.app/kanonmaten/issue/MIO-127). Fångsten räknade tid med `systemUptime`, som [står still när telefonen sover](https://developer.apple.com/documentation/foundation/processinfo/systemuptime). Under ett samtal med släckt skärm kan den göra det, och då blev senare text stämplad för tidigt medan väntande ljud kunde leva längre än 60 sekunder.

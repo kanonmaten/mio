@@ -176,11 +176,11 @@ async fn read_upstream(mut response: Box<dyn UpstreamResponse>, profile: &Profil
         return Err(provider_failure(status, data.as_ref(), retry_after.as_deref(), now_ms).into());
     }
     let Some(data) = data else { return Err(RequestError::new(502, "invalid_upstream_response").into()) };
+    // The provider charged this answer whatever happens to it next: unreadable, cut off, refused,
+    // rejected by the validator or followed by a retry (ultrareview C1; Node counted only successes).
+    spent.tokens.fetch_add(usage_tokens(response_usage(&data, profile.wire).as_ref()), Ordering::Relaxed);
     let normalized = normalize_provider_response(&data, profile, &|name| if name == "x-request-id" { request_id.clone() } else { None })
         .map_err(|error| RequestError::new(error_status(error.0), error.0))?;
-    // The provider charged this answer whatever happens to it next: cut off, refused, rejected
-    // by the validator or followed by a retry (ultrareview C1; Node counted only successes).
-    spent.tokens.fetch_add(usage_tokens(normalized.usage.as_ref()), Ordering::Relaxed);
     match normalized.finish {
         Finish::Refused => Err(RequestError::new(502, "provider_refusal").into()),
         Finish::Truncated => Err(RequestError::new(502, "provider_truncated").into()),
