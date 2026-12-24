@@ -41,49 +41,61 @@ enum Stage {
 pub struct TranscriptionPage {
     status: Entity<StatusModel>,
     stage: Stage,
+    /// Counts the readings of the file; an answer from an older one is dropped.
+    reading: u64,
     /// The command running now (save, model update, timer), so its button shows progress.
     busy: Option<&'static str>,
     _observe: Subscription,
 }
 
+fn pinned_speaker_model(file: &GatewayFile) -> Option<String> {
+    file.values.get("MIO_DIARIZATION_REVISION").filter(|value| !value.is_empty()).cloned()
+}
+
 impl TranscriptionPage {
     pub fn new(status: Entity<StatusModel>, cx: &mut Context<Self>) -> Self {
         let observe = cx.observe(&status, |_, _, cx| cx.notify());
-        Self { status, stage: Stage::Closed, busy: None, _observe: observe }
+        Self { status, stage: Stage::Closed, reading: 0, busy: None, _observe: observe }
     }
 
     pub fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stage = Stage::Loading;
+        self.read_file(window, cx);
+    }
+
+    /// Reads the file. An open editor keeps its choices, and its list of changes then starts from
+    /// what is saved. Only the newest reading counts, so a late answer never replaces a newer one.
+    fn read_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reading += 1;
+        let reading = self.reading;
         cx.notify();
         let task = operation::run(Command::ReadSettings(SettingsFile::Transcription), None, cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.stage = match result {
-                    Err(error) => Stage::Failed(error.to_string().into()),
-                    Ok(bytes) => match serde_json::from_slice::<Value>(&bytes).ok().and_then(|json| GatewayFile::parse(&json)) {
-                        None => Stage::Failed(
-                            format!("Pianissimo är inte installerat. Kör {} först.", platform::install_command(Unit::Transcription)).into(),
-                        ),
-                        Some(file) => Stage::Editing(Box::new(Self::build_editor(file, window, cx))),
-                    },
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Reads the file again and keeps the form, so the list of changes starts from what is saved.
-    fn read_file_under_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let task = operation::run(Command::ReadSettings(SettingsFile::Transcription), None, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let read = task.await.ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).and_then(|json| GatewayFile::parse(&json));
-            let _ = this.update(cx, |this, cx| {
-                if let (Some(file), Stage::Editing(editor)) = (read, &mut this.stage) {
-                    editor.file = file;
-                    cx.notify();
+                if this.reading != reading {
+                    return;
                 }
+                let read: Result<GatewayFile, SharedString> = match result {
+                    Err(error) => Err(error.to_string().into()),
+                    Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok().and_then(|json| GatewayFile::parse(&json)).ok_or_else(|| {
+                        format!("Pianissimo är inte installerat. Kör {} först.", platform::install_command(Unit::Transcription)).into()
+                    }),
+                };
+                match (read, &mut this.stage) {
+                    (Ok(file), Stage::Editing(editor)) => {
+                        editor.pinned_speaker_model = pinned_speaker_model(&file);
+                        editor.form.unpin_diarization &= editor.pinned_speaker_model.is_some();
+                        editor.file = file;
+                    }
+                    (Ok(file), _) => this.stage = Stage::Editing(Box::new(Self::build_editor(file, window, cx))),
+                    // The choices are worth more than a fresh file; the next save sends them again.
+                    (Err(message), Stage::Editing(_)) => {
+                        window.push_notification(Notification::error(format!("Sparat, men filen gick inte att läsa om: {message}")), cx);
+                    }
+                    (Err(message), _) => this.stage = Stage::Failed(message),
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -99,7 +111,7 @@ impl TranscriptionPage {
                 cx.notify();
             }
         });
-        let pinned_speaker_model = file.values.get("MIO_DIARIZATION_REVISION").filter(|value| !value.is_empty()).cloned();
+        let pinned_speaker_model = pinned_speaker_model(&file);
         Editor { file, form, boost, pinned_speaker_model, _subscriptions: vec![subscription] }
     }
 
@@ -160,7 +172,7 @@ impl TranscriptionPage {
                 // the save ran.
                 if written {
                     match &this.stage {
-                        Stage::Editing(editor) if editor.form != sent => this.read_file_under_editor(window, cx),
+                        Stage::Editing(editor) if editor.form != sent => this.read_file(window, cx),
                         _ => this.open_editor(window, cx),
                     }
                 }

@@ -26,6 +26,9 @@ fn open_refusing(cx: &mut TestAppContext, page: Page, refused: Option<Command>) 
     cx.update(mio_control::theme::init);
     let calls: Calls = Arc::default();
     let recorded = calls.clone();
+    // The settings file: a save changes what the next reading answers.
+    let values = Mutex::new(json!({ "MIO_MODEL_ID": "KlangAI/pianissimo-sv", "MIO_MODEL_REVISION": "0123456789abcdef0123456789abcdef01234567",
+        "MIO_DIARIZATION_REVISION": "89abcdef0123456789abcdef0123456789abcdef" }));
     cx.update(|cx| {
         cx.set_global(Backend {
             helper: Arc::new(move |command: &Command, stdin: Option<&[u8]>| {
@@ -33,9 +36,15 @@ fn open_refusing(cx: &mut TestAppContext, page: Page, refused: Option<Command>) 
                 if refused.as_ref() == Some(command) {
                     return Err(HelperError::Failed("Nekat i testet.".into()));
                 }
+                let mut values = values.lock().unwrap();
+                if *command == Command::WriteSettings(SettingsFile::Transcription) {
+                    let request: Value = serde_json::from_slice(stdin.unwrap()).unwrap();
+                    let values = values.as_object_mut().unwrap();
+                    values.extend(request["set"].as_object().unwrap().clone());
+                    values.retain(|key, _| !request["remove"].as_array().unwrap().iter().any(|removed| removed == key));
+                }
                 Ok(match command {
-                    Command::ReadSettings(SettingsFile::Transcription) => json!({ "exists": true,
-                        "values": { "MIO_MODEL_ID": "KlangAI/pianissimo-sv", "MIO_MODEL_REVISION": "0123456789abcdef0123456789abcdef01234567" },
+                    Command::ReadSettings(SettingsFile::Transcription) => json!({ "exists": true, "values": *values,
                         "secrets": { "MIO_TRANSCRIPTION_TOKEN": key_fingerprint("fixture_transcription_token") } }).to_string().into_bytes(),
                     Command::ReadVocabulary => "# Egna ord\nÅsa Lindqvist\n".as_bytes().to_vec(),
                     _ => b"{}".to_vec(),
@@ -106,7 +115,7 @@ fn a_save_that_fails_keeps_what_was_typed(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn changes_made_while_a_save_runs_are_kept(cx: &mut TestAppContext) {
-    let (handle, shell, _) = open(cx, Page::Words);
+    let (handle, shell, calls) = open(cx, Page::Words);
     step(cx, handle, |window, cx| window.click("edit-words", cx));
     step(cx, handle, |window, cx| {
         window.click("words-editor", cx);
@@ -128,13 +137,25 @@ fn changes_made_while_a_save_runs_are_kept(cx: &mut TestAppContext) {
     cx.update(|cx| shell.update(cx, |shell, cx| shell.show(Page::Transcription, cx)));
     cx.run_until_parked();
     step(cx, handle, |window, cx| window.click("edit-transcription", cx));
-    step(cx, handle, |window, cx| window.click("speaker-labels", cx));
+    step(cx, handle, |window, cx| window.click("unpin-speakers", cx));
+    calls.lock().unwrap().clear();
     step(cx, handle, |window, cx| {
         window.click("save-transcription", cx);
         window.click("preprocess", cx);
     });
-    // The fake file never changes, so both choices still differ from it.
-    step(cx, handle, |window, _| assert_eq!(window.find("changes").label(), Some("2 ändringar")));
+    let settings: Vec<(Command, Option<Value>)> = calls.lock().unwrap().iter()
+        .filter(|(command, _)| !matches!(command, Command::Unit(..)))
+        .map(|(command, stdin)| (command.clone(), stdin.as_deref().map(|bytes| serde_json::from_slice(bytes).unwrap())))
+        .collect();
+    assert_eq!(settings, [
+        (Command::WriteSettings(SettingsFile::Transcription), Some(json!({ "set": {}, "remove": ["MIO_DIARIZATION_REVISION"] }))),
+        (Command::ReadSettings(SettingsFile::Transcription), None),
+    ]);
+    // Only the choice made during the save is left, and the saved one shows as done.
+    step(cx, handle, |window, _| {
+        assert_eq!(window.find("changes").label(), Some("1 ändringar"));
+        assert!(window.try_find("unpin-speakers").is_none(), "the model is no longer pinned");
+    });
 }
 
 #[gpui_kit::test]
