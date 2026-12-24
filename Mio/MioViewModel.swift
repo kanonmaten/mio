@@ -77,6 +77,11 @@ final class MioViewModel {
     /// Receives finalized text only; the assistant never observes or stores audio buffers.
     @ObservationIgnored var onFinalizedTranscript: ((MioSession) -> Void)?
     @ObservationIgnored var onLessonFinished: ((MioSession) -> Void)?
+    /// A lesson this launch is about to end because the app was closed during it. The workflow
+    /// registers it, since `onLessonFinished` only runs when she stops a lesson herself.
+    @ObservationIgnored var onLessonRecovered: ((UUID) -> Void)?
+    @ObservationIgnored private var connectionCheck = UUID()
+    @ObservationIgnored private var stateBeforeCheck: TranscriptionConnectionState = .unchecked
     /// Local-notification fallback when iOS refuses a background microphone restart.
     @ObservationIgnored var onResumeNotice: ((MioResumeNotice) -> Void)?
     /// "Lyssnar Mio fortfarande?" after 20 minutes without speech in everyday capture.
@@ -169,6 +174,8 @@ final class MioViewModel {
                     )
                 )
                 let token = try await operationToken(for: sessions[unfinishedIndex].id)
+                // Before the save: once the session is stored as ended, no later launch looks for it.
+                if sessions[unfinishedIndex].isLesson { onLessonRecovered?(sessions[unfinishedIndex].id) }
                 sessions[unfinishedIndex] = try await repository.saveCaptureCheckpoint(sessions[unfinishedIndex], token: token)
             }
             previousSessions = sessions.sorted { $0.startedAt > $1.startedAt }
@@ -188,6 +195,9 @@ final class MioViewModel {
         let generation = connectionGeneration
         let client = TranscriptionClient(connection: try TranscriptionSettings.connection())
         defer { client.cancel() }
+        let check = UUID()
+        connectionCheck = check
+        if connectionState != .connecting { stateBeforeCheck = connectionState }
         connectionState = .connecting
         do {
             let health = try await client.health()
@@ -200,7 +210,13 @@ final class MioViewModel {
             connectionCheckedAt = .now
         } catch {
             if generation == connectionGeneration {
-                connectionState = .init(after: error)
+                // Closing the view cancels its check, which says nothing about the PC. A newer check
+                // that still runs keeps its own state.
+                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    if connectionCheck == check { connectionState = stateBeforeCheck }
+                } else {
+                    connectionState = .init(after: error)
+                }
             }
             throw error
         }
@@ -1286,6 +1302,12 @@ final class MioViewModel {
             return
         }
         guard listening, !isLessonActive else { return }
+        // Without the PC no text arrives however much is said, so nothing is known about silence.
+        guard connectionState == .connected else {
+            if silenceWatch.askedAt != nil { onSilenceNotice?(.withdraw) }
+            silenceWatch.reset(at: now)
+            return
+        }
         switch silenceWatch.evaluate(now: now) {
         case .none: break
         case .ask:

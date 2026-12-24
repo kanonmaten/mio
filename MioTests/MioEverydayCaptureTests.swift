@@ -165,6 +165,37 @@ final class MioEverydayCaptureTests: XCTestCase {
         await model.stopListening()
     }
 
+    /// Without the PC no text arrives, so an hour of talking looks like an hour of silence.
+    @MainActor
+    func testAnUnreachablePCIsNotTakenForSilence() async throws {
+        let fixture = fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let model = MioViewModel(repository: fixture.repository, captureFactory: { _, _ in PolicyCapture() })
+        var notices: [MioSilenceNotice] = []
+        model.onSilenceNotice = { notices.append($0) }
+        await model.bootstrap()
+        model.beginListening()
+        await waitUntil { model.runState == .listening }
+        let start = Date.now
+        model.connectionState = .offline
+        model.evaluateAutomaticPause(now: start.addingTimeInterval(21 * 60))
+        model.evaluateAutomaticPause(now: start.addingTimeInterval(60 * 60))
+        XCTAssertTrue(notices.isEmpty)
+        XCTAssertEqual(model.runState, .listening)
+
+        // The twenty minutes start when the PC answers again.
+        model.connectionState = .connected
+        model.evaluateAutomaticPause(now: start.addingTimeInterval(79 * 60))
+        XCTAssertTrue(notices.isEmpty)
+        model.evaluateAutomaticPause(now: start.addingTimeInterval(80 * 60 + 1))
+        XCTAssertEqual(notices, [.post])
+        model.connectionState = .offline
+        model.evaluateAutomaticPause(now: start.addingTimeInterval(81 * 60))
+        model.evaluateAutomaticPause(now: start.addingTimeInterval(82 * 60))
+        XCTAssertEqual(notices, [.post, .withdraw], "the question goes away once, when the PC does")
+        await model.stopListening()
+    }
+
     @MainActor
     func testSilenceNeverPausesALesson() async throws {
         let fixture = fixture()
