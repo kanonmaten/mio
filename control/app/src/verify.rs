@@ -8,7 +8,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
-    App, Context, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    App, AppContext as _, Context, Entity, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
 use mio_control_core::updates::built_from;
@@ -51,6 +51,24 @@ pub struct VerifyPage {
     running: Option<Task<()>>,
     finished: Option<Result<bool, String>>,
     receipt: Option<Receipt>,
+}
+
+struct VerifyState(Entity<VerifyPage>);
+
+impl Global for VerifyState {}
+
+/// The app's one verify page. It outlives the window: a run takes up to 20 minutes, and closing
+/// the window to the tray must not lose its output or its result.
+pub fn page(cx: &mut App) -> Entity<VerifyPage> {
+    if let Some(VerifyState(page)) = cx.try_global::<VerifyState>() {
+        let page = page.clone();
+        // A run in a terminal may have left a newer receipt.
+        page.update(cx, |page, cx| page.receipt = (backend(cx).receipt)());
+        return page;
+    }
+    let page = cx.new(VerifyPage::new);
+    cx.set_global(VerifyState(page.clone()));
+    page
 }
 
 impl VerifyPage {

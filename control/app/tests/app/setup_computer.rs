@@ -13,7 +13,7 @@ use mio_control::shell::{Page, Shell};
 use mio_control::updates::UpdateBackend;
 use mio_control_core::command::Command;
 use mio_control_core::computer::Preferences;
-use mio_control_core::status::{GpuStatus, Overview, TailscaleStatus};
+use mio_control_core::status::{GpuStatus, Overview, TailscaleStatus, UnitState};
 
 const PAYLOAD: &str = r#"{"mio":1,"aiURL":"https://pc.tail1234.ts.net:8443","aiToken":"abc"}"#;
 
@@ -21,12 +21,14 @@ struct Fakes {
     scripts: Arc<Mutex<Vec<String>>>,
     inhibitions: Arc<Mutex<u32>>,
     folder: tempfile::TempDir,
+    status: Entity<StatusModel>,
 }
 
 fn open(cx: &mut TestAppContext, page: Page) -> (gpui_kit::AnyWindowHandle, Entity<Shell>, Fakes) {
     cx.update(gpui_kit::init);
     cx.update(mio_control::theme::init);
-    let fakes = Fakes { scripts: Arc::default(), inhibitions: Arc::default(), folder: tempfile::tempdir().unwrap() };
+    let status = cx.update(|cx| cx.new(|_| StatusModel::default()));
+    let fakes = Fakes { scripts: Arc::default(), inhibitions: Arc::default(), folder: tempfile::tempdir().unwrap(), status: status.clone() };
     let (scripts, inhibitions) = (fakes.scripts.clone(), fakes.inhibitions.clone());
     let folder = fakes.folder.path().to_path_buf();
     cx.update(|cx| {
@@ -54,7 +56,6 @@ fn open(cx: &mut TestAppContext, page: Page) -> (gpui_kit::AnyWindowHandle, Enti
             autostart: Arc::new(crate::fakes::FileLoginEntry(folder.join("autostart/app.mio.control.desktop"))),
         });
     });
-    let status = cx.update(|cx| cx.new(|_| StatusModel::default()));
     // Driver and Tailscale are there; nothing is installed yet.
     let overview = Overview {
         gpu: Some(GpuStatus { name: "NVIDIA GeForce RTX 4070".into(), ..Default::default() }),
@@ -82,6 +83,28 @@ fn step(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle, act: impl Fn
     })
     .unwrap();
     cx.run_until_parked();
+}
+
+/// A step chosen while it was open is left once it is done; one that was already done stays.
+#[gpui_kit::test]
+fn the_guide_moves_on_when_the_chosen_step_is_done(cx: &mut TestAppContext) {
+    let (handle, _shell, fakes) = open(cx, Page::Setup);
+    let choose = |index: usize| gpui_kit::ElementId::NamedInteger("trigger".into(), index as u64);
+    let status = fakes.status.clone();
+    let with_gateway = Overview {
+        gpu: Some(GpuStatus { name: "NVIDIA GeForce RTX 4070".into(), ..Default::default() }),
+        tailscale: Some(TailscaleStatus { installed: true, logged_in: true, ..Default::default() }),
+        gateway_unit: UnitState::Running,
+        gateway_health: Some(true),
+        ..Default::default()
+    };
+    step(cx, handle, |window, cx| window.click(choose(1), cx));
+    step(cx, handle, |window, _| assert_eq!(window.find("setup-step").label(), Some("AI-gatewayen: inte klart")));
+    cx.update(|cx| status.update(cx, |status, cx| status.apply(with_gateway.clone(), cx)));
+    step(cx, handle, |window, _| assert_eq!(window.find("setup-step").label(), Some("AI-leverantör: inte klart")));
+    step(cx, handle, |window, cx| window.click(choose(1), cx));
+    cx.update(|cx| status.update(cx, |status, cx| status.apply(with_gateway, cx)));
+    step(cx, handle, |window, _| assert_eq!(window.find("setup-step").label(), Some("AI-gatewayen: klart")));
 }
 
 /// The gateway's installer needs an elevated window, so the guide names the command instead.

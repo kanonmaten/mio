@@ -93,6 +93,24 @@ fn verification_streams_its_output_then_shows_the_receipt(cx: &mut TestAppContex
     });
 }
 
+/// Closing the window to the tray must not lose a run that took 20 minutes.
+#[gpui_kit::test]
+fn a_finished_verification_is_still_there_in_the_next_window(cx: &mut TestAppContext) {
+    let (first, _) = open(cx, Page::Verify);
+    step(cx, first, |window, cx| window.click("run-verify", cx));
+    step(cx, first, |window, _| window.remove_window());
+    let status = cx.update(|cx| cx.new(|_| StatusModel::default()));
+    let (second, shell) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| Shell::new(status, window, cx))).expect("open test window")
+    });
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.show(Page::Verify, cx)));
+    step(cx, second, |window, _| {
+        assert_eq!(window.find("verify-output").label(), Some("2 rader"));
+        assert_eq!(window.find("verify-result").label(), Some("Alla grindar som går att köra här gick igenom."));
+        assert_eq!(window.find("receipt").label(), Some("PASS (Linux synthetic gates)"));
+    });
+}
+
 #[gpui_kit::test]
 fn logs_filter_by_level_and_follow_new_lines(cx: &mut TestAppContext) {
     let (handle, reads) = open(cx, Page::Logs);

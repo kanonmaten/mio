@@ -34,6 +34,7 @@ pub struct SetupPage {
     status: Entity<StatusModel>,
     /// The step the user clicked; otherwise the first one not done.
     chosen: Option<Step>,
+    chosen_was_open: bool,
     /// "Ställ in serve" is running.
     serving: bool,
     /// The AI page's editor for the AI step: the same view, so what is chosen here can be
@@ -46,9 +47,17 @@ impl EventEmitter<OpenPairing> for SetupPage {}
 
 impl SetupPage {
     pub fn new(status: Entity<StatusModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let observe = cx.observe(&status, |_, _, cx| cx.notify());
+        let observe = cx.observe(&status, |this: &mut Self, status, cx| {
+            // A chosen step that has just become done lets the guide move on; one that was already
+            // done when it was chosen stays, so it can be run again.
+            if this.chosen_was_open && this.chosen.is_some_and(|step| step.done(status.read(cx).overview(), GATEWAY_PORT)) {
+                this.chosen = None;
+                this.chosen_was_open = false;
+            }
+            cx.notify();
+        });
         let ai = cx.new(|cx| AiPage::embedded(status.clone(), window, cx));
-        Self { status, chosen: None, serving: false, ai, _observe: observe }
+        Self { status, chosen: None, chosen_was_open: false, serving: false, ai, _observe: observe }
     }
 
     /// The AI step's editor, so the shell can keep it and the AI page in step.
@@ -183,6 +192,7 @@ impl Render for SetupPage {
             .child(Stepper::new("setup-steps").items(items).selected_index(index)
                 .on_click(cx.listener(|this, index: &usize, _, cx| {
                     this.chosen = Step::ALL.get(*index).copied();
+                    this.chosen_was_open = this.chosen.is_some_and(|step| !step.done(this.status.read(cx).overview(), GATEWAY_PORT));
                     cx.notify();
                 })))
             .child(v_flex().id("setup-step").test_support().aria_label(state.clone()).gap_2().p_4().rounded(theme.radius).border_1().border_color(theme.border)
