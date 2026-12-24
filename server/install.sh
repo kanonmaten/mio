@@ -78,13 +78,13 @@ check_key() {
     fi
 }
 
-# Reads MIO_GATEWAY_TOKEN the way the gateway's own parser reads gateway.env (server/src/tools.rs,
-# environment_file): the last matching line wins, and the value is trimmed, stripped of a leading
-# BOM and freed of one pair of matching quotes, so the check sends exactly the token the gateway
-# loaded.
-gateway_token() {
+# Reads a value from gateway.env the way the gateway's own parser reads the file
+# (server/src/tools.rs, environment_file): the last matching line wins, and the value is trimmed,
+# stripped of a leading BOM and freed of one pair of matching quotes, so the check sends exactly the
+# token the gateway loaded.
+config_value() {
     local value quote
-    value="$(sudo sed -n 's/^[[:space:]]*MIO_GATEWAY_TOKEN[[:space:]]*=[[:space:]]*//p' "$config" | tail -n 1)"
+    value="$(sudo sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$config" | tail -n 1)"
     value="${value#"${value%%[![:space:]]*}"}"
     value="${value%"${value##*[![:space:]]}"}"
     value="${value#$'\xef\xbb\xbf'}"
@@ -105,7 +105,7 @@ gateway_token() {
 # backup commands in README.md.
 gateway_answers() {
     local token
-    token="$(gateway_token)"
+    token="$(config_value MIO_GATEWAY_TOKEN)"
     [[ -n $token ]] || return 1
     printf 'Authorization: Bearer %s\n' "$token" \
         | curl --silent --fail --max-time 2 -H @- "http://127.0.0.1:$port/health" >/dev/null
@@ -176,12 +176,12 @@ sudo install -d -m 700 "$config_dir"
 if sudo test -f "$config" && ! $replace_key; then
     # The phone refuses a token that starts like a provider key (about 1 in 32,000 older ones).
     # --ny-groq-nyckel replaces such a token; the phone is then paired again with mio-pair.
-    if sudo grep -qiE '^MIO_GATEWAY_TOKEN=(sk-|sk_|gsk_|aiza)' "$config"; then
+    if config_value MIO_GATEWAY_TOKEN | grep -qiE '^(sk-|sk_|gsk_|aiza)'; then
         fail "Gatewaytoken börjar som en leverantörsnyckel och godtas inte av telefonen. Kör ./install.sh --ny-groq-nyckel; då får gatewayen en ny token, och du parar telefonen igen med mio-pair."
     fi
     echo "Finns redan; nycklar, vald leverantör och gatewaytoken behålls."
     # An approval from before MIO-78 carries no key fingerprint and no longer counts.
-    outdated="$(sudo sed -n 's/^MIO_APPROVED_CANDIDATES=//p' "$config" | tail -n 1 | tr ',' '\n' | grep -v '@' | grep . | paste -sd, - || true)"
+    outdated="$(config_value MIO_APPROVED_CANDIDATES | tr ',' '\n' | grep -v '@' | grep . | paste -sd, - || true)"
     if [[ -n $outdated ]] && ! $run_trial; then
         echo "OBS: godkännandet av $outdated är från en äldre version och gäller inte längre. Uppgifter som använder modellen har ingen AI förrän den har provats igen: kör ./install.sh --prova-mistral, eller tryck Prova i Mio Kontroll."
     fi
@@ -228,8 +228,8 @@ fi
 unset provider_key
 
 # The port in the file is the one the gateway listens on, also when you have changed it yourself.
-configured_port="$(sudo sed -n 's/^PORT=//p' "$config" | tail -n 1)"
-if [[ $configured_port =~ ^[0-9]+$ ]]; then port=$configured_port; fi
+configured_port="$(config_value PORT)"
+if [[ $configured_port =~ ^\+?([0-9]{1,5})$ ]]; then port=${BASH_REMATCH[1]}; fi
 
 step "systemd-tjänst"
 sudo install -m 644 "$source_dir/systemd/mio-gateway.service" "$unit"

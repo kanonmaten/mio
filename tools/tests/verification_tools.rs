@@ -179,6 +179,8 @@ fn a_powershell_script_with_swedish_text_needs_a_byte_order_mark() {
     assert!(powershell_reads_as_utf8(b"Write-Host 'ok'"));
     assert!(powershell_reads_as_utf8("\u{feff}Write-Host 'går'".as_bytes()));
     assert!(!powershell_reads_as_utf8("Write-Host 'går'".as_bytes()));
+    // The mark alone is not enough: this "å" is Latin-1.
+    assert!(!powershell_reads_as_utf8(b"\xef\xbb\xbfWrite-Host 'g\xe5r'"));
 }
 
 #[test]

@@ -194,18 +194,21 @@ if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $vocabular
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 & icacls $stateDir /inheritance:r /grant:r "*${me}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $stateDir." }
-if (Get-ChildItem -LiteralPath $stateDir -Force) { & icacls "$stateDir\*" /reset /T /C /Q | Out-Null }
+if (Get-ChildItem -LiteralPath $stateDir -Force) {
+    & icacls "$stateDir\*" /reset /T /C /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på allt i $stateDir." }
+}
 
 # --- 6. Modellerna ---------------------------------------------------------------------------
 # Talarmodellen låses till en version även med -SkipModel: utan den stängs talarmärkningen av.
 $speakerLabels = $conf['MIO_SPEAKER_LABELS'] -ne '0'
 $diarizationRevision = $conf['MIO_DIARIZATION_REVISION']
 if ($speakerLabels -and -not $diarizationRevision) {
-    $diarizationRevision = (& $venvPython -c @"
+    $diarizationRevision = (Quiet { & $venvPython -c @"
 import sys
 from huggingface_hub import HfApi
 print(HfApi().model_info(sys.argv[1], revision='main').sha)
-"@ $diarizationModel | Out-String).Trim()
+"@ $diarizationModel } | Out-String).Trim()
     if ($diarizationRevision -match '^[a-f0-9]{40}$') {
         Add-Content -Path $config -Value "MIO_DIARIZATION_REVISION=$diarizationRevision" -Encoding UTF8
         Write-Host "Talarmodellen låst till $($diarizationRevision.Substring(0,12))."
@@ -234,11 +237,15 @@ snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2], allow_patterns=['*.
     if ($speakerLabels -and $diarizationRevision) {
         # Talarmärkningen är frivillig: går den inte att hämta fortsätter tjänsten utan etiketter.
         Step "Hämtar talarmodellen $diarizationModel @ $($diarizationRevision.Substring(0,12)) (ca 0,5 GB första gången)"
-        & $venvPython -c @"
+        # Förloppet skrivs till stderr och ska synas, så här omdirigeras inget.
+        & {
+            $ErrorActionPreference = 'Continue'
+            & $venvPython -c @"
 import sys
 from huggingface_hub import snapshot_download
 snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2], allow_patterns=['*.nemo'])
 "@ $diarizationModel $diarizationRevision
+        }
         if ($LASTEXITCODE -ne 0) { Write-Host 'VARNING: talarmodellen kunde inte hämtas; tjänsten kör utan talarmärkning.' }
     }
 }

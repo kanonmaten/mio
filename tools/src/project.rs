@@ -326,9 +326,10 @@ fn glob_one_level(directory: &Path, suffix: &str) -> Vec<PathBuf> {
     found
 }
 
-/// Whether Windows PowerShell 5.1 reads the script as it was written: plain ASCII, or marked as UTF-8.
+/// Whether Windows PowerShell 5.1 reads the script as it was written: plain ASCII, or UTF-8 marked
+/// as such.
 pub fn powershell_reads_as_utf8(script: &[u8]) -> bool {
-    script.is_ascii() || script.starts_with(b"\xef\xbb\xbf")
+    script.is_ascii() || script.strip_prefix(b"\xef\xbb\xbf").is_some_and(|text| std::str::from_utf8(text).is_ok())
 }
 
 fn relative(root: &Path, path: &Path) -> String {

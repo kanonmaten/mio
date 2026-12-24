@@ -136,9 +136,22 @@ if ($NyckelPaStdin) {
     if ($providerKey) { $providerKey = $providerKey.Trim() } else { $providerKey = '' }
 }
 
+# A value from gateway.env, read the way the gateway's own parser reads the file (server/src/tools.rs,
+# environment_file): the last matching line wins, and the value is trimmed, stripped of a leading BOM
+# and freed of one pair of matching quotes.
+function Get-ConfigValue([string]$name) {
+    $line = Get-Content -LiteralPath $config -Encoding UTF8 | Where-Object { $_ -cmatch "^\s*$name\s*=" } | Select-Object -Last 1
+    if (-not $line) { return '' }
+    $value = $line.Substring($line.IndexOf('=') + 1).Trim().TrimStart([char]0xFEFF).Trim()
+    if ($value.Length -ge 2 -and $value[0] -eq $value[-1] -and ($value[0] -eq '"' -or $value[0] -eq "'")) {
+        $value = $value.Substring(1, $value.Length - 2).TrimStart([char]0xFEFF).Trim()
+    }
+    return $value
+}
+
 $keepConfig = (Test-Path -LiteralPath $config) -and -not $replaceKey
 if ($keepConfig) {
-    if (Get-Content -LiteralPath $config | Where-Object { $_ -match '^MIO_GATEWAY_TOKEN=(sk-|sk_|gsk_|aiza)' }) {
+    if ((Get-ConfigValue 'MIO_GATEWAY_TOKEN') -match '^(sk-|sk_|gsk_|aiza)') {
         Fail 'Gatewaytoken börjar som en leverantörsnyckel och godtas inte av telefonen. Kör ./install.ps1 -NyGroqNyckel; då får gatewayen en ny token, och du parar telefonen igen med ./mio-pair.ps1.'
     }
 } elseif ($keyProvider -eq 'groq') {
@@ -266,8 +279,7 @@ if (Test-Path -LiteralPath $config) {
 if ($keepConfig) {
     Write-Host 'Finns redan; nycklar, vald leverantör och gatewaytoken behålls.'
     # An approval from before MIO-78 carries no key fingerprint and no longer counts.
-    $approvalLine = Get-Content -LiteralPath $config | Where-Object { $_ -match '^MIO_APPROVED_CANDIDATES=' } | Select-Object -Last 1
-    $outdated = @(("$approvalLine" -replace '^[^=]*=', '') -split ',' | Where-Object { $_.Trim() -and $_ -notmatch '@' })
+    $outdated = @((Get-ConfigValue 'MIO_APPROVED_CANDIDATES') -split ',' | Where-Object { $_.Trim() -and $_ -notmatch '@' })
     if ($outdated -and -not $runTrial) {
         Write-Host "OBS: godkännandet av $($outdated -join ', ') är från en äldre version och gäller inte längre. Uppgifter som använder modellen har ingen AI förrän den har provats igen: kör ./install.ps1 -ProvaMistral, eller tryck Prova i Mio Kontroll." -ForegroundColor Yellow
     }
@@ -294,8 +306,7 @@ Set-ConfigLine $config 'MIO_USAGE_FILE' (Join-Path $stateDir 'usage.json')
 Set-ConfigLine $config 'MIO_BACKUP_DIRECTORY' $stateDir
 
 # The port in the file is the one the gateway listens on, also when you have changed it yourself.
-$portLine = Get-Content -LiteralPath $config | Where-Object { $_ -match '^\s*PORT\s*=' } | Select-Object -Last 1
-if ("$portLine" -match '=\s*["'']?(\d+)') { $port = [int]$Matches[1] }
+if ((Get-ConfigValue 'PORT') -match '^\+?(\d{1,5})$') { $port = [int]$Matches[1] }
 
 # --- Start --------------------------------------------------------------------------------
 
@@ -317,14 +328,7 @@ try {
 # environment_file): the last matching line wins, the value is trimmed and one pair of matching
 # quotes is removed, so the check sends exactly the token the gateway loaded. Sent as a header,
 # never in argv.
-$gatewayToken = ''
-$tokenLine = Get-Content -LiteralPath $config | Where-Object { $_ -cmatch '^\s*MIO_GATEWAY_TOKEN\s*=' } | Select-Object -Last 1
-if ($tokenLine) {
-    $gatewayToken = ($tokenLine -replace '^\s*MIO_GATEWAY_TOKEN\s*=\s*', '').Trim()
-    if ($gatewayToken.Length -ge 2 -and (($gatewayToken.StartsWith('"') -and $gatewayToken.EndsWith('"')) -or ($gatewayToken.StartsWith("'") -and $gatewayToken.EndsWith("'")))) {
-        $gatewayToken = $gatewayToken.Substring(1, $gatewayToken.Length - 2).Trim()
-    }
-}
+$gatewayToken = Get-ConfigValue 'MIO_GATEWAY_TOKEN'
 if (-not $gatewayToken) { Fail "Hittar ingen MIO_GATEWAY_TOKEN i $config." }
 $healthHeaders = @{ Authorization = "Bearer $gatewayToken" }
 $healthy = $false
