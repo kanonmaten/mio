@@ -301,7 +301,10 @@ impl BackupStore {
     }
 }
 
+/// At most the 14 copies Mio keeps. A copy that could not be deleted (another program has the file
+/// open) is not counted: an app before 0.10.0 takes a higher number for a PC without backups.
 pub fn summary(entries: &[Entry]) -> Value {
+    let entries = &entries[..entries.len().min(KEPT)];
     json!({ "latestAt": entries.first().map(|entry| entry.created_at.clone()),
         "count": entries.len(), "bytes": entries.iter().map(|entry| entry.bytes).sum::<u64>() })
 }
