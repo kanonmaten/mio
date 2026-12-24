@@ -19,7 +19,11 @@ use crate::watch::WINDOW_SECONDS;
 
 /// Output of a user program with a time limit, or `None` if it is missing or fails.
 fn program_output(program: &str, arguments: &[&str], timeout: Duration) -> Option<String> {
-    let mut child = Process::new(program).args(arguments).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut command = Process::new(program);
+    command.args(arguments).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // The status poll runs this every few seconds, and each call would flash a window.
+    platform::hide_console_window(&mut command);
+    let mut child = command.spawn().ok()?;
     let deadline = std::time::Instant::now() + timeout;
     loop {
         match child.try_wait() {
