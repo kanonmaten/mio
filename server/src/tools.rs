@@ -16,9 +16,10 @@ use crate::model_profiles::{CANDIDATE_MODELS, PROVIDERS, REVIEWED_MODELS, Review
 use crate::task_profiles::{TASK_IDS, resolve_task_profile, task_configuration_identifiers};
 
 /// The value of `NAME=value` on its own line, when it has the shape of a Mio token. A file
-/// saved with Windows line ends still yields its token (ultrareview C3).
+/// saved with Windows line ends still yields its token (ultrareview C3), and so does a first line
+/// after the byte order mark that Windows PowerShell 5.1 writes (MIO-114).
 fn token_in<'a>(text: &'a str, name: &str) -> Option<&'a str> {
-    text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line))
+    text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line).trim_start_matches('\u{feff}'))
         .filter_map(|line| line.strip_prefix(name)?.strip_prefix('='))
         .find(|value| (32..=256).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte)))
 }
