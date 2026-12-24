@@ -6,7 +6,7 @@ Telefonen behöver iOS 27.0 eller senare (först provad på iPhone 16 Pro). GitH
 
 ## Bygg och installera
 
-1. Uppdatera datorn först om serverkoden ändrats: `git pull`, sedan `transcription-server/install.sh` och `server/install.sh` (på Windows `install.ps1` i samma mappar, se [README](../README.md#kom-igång)). Tokens behålls, så telefonen behöver inte paras om.
+1. Uppdatera datorn först om serverkoden ändrats: `git pull`, sedan `transcription-server/install.sh` och `server/install.sh` (på Windows finns kommandona i [README](../README.md#kom-igång); gatewayens körs som administratör). Tokens behålls, så telefonen behöver inte paras om.
 2. Kontrollera att **Verifiera Mio på Linux** är grön för den commit du ska bygga.
 3. **Bygg Mio IPA** startar av sig själv vid varje push till `main` som ändrar appen, och IPA:n är klar efter ett par minuter. Annars: **Actions → Bygg Mio IPA → Run workflow** på `main`. Körningen bygger Release, kontrollerar IPA:n och kör XCTest på en iOS 27-simulator. UI-proven och concurrencydiagnostiken körs varje natt, på `v*`-taggar och när du kryssar i `uitester` och `diagnostik` vid en manuell körning.
 4. Hämta artifacten **Mio-IPA** (sparas 14 dagar) och packa upp ZIP-filen en gång. Den innehåller `Mio-unsigned.ipa` och `Mio-buildinfo.txt` med commit och SHA-256. Flytta IPA:n till Filer på telefonen.
@@ -48,7 +48,7 @@ Kräver en Mac som stöder vald Xcode-version och telefonens iOS. Kontrollera [A
 
 | Situation | Åtgärd |
 |---|---|
-| `mio-pair` visar ingen kod | Kör `server/install.sh` (Windows: `server\install.ps1`) först. Saknar koden transkriptionen: installera Pianissimo och kör `mio-pair` igen |
+| `mio-pair` visar ingen kod | Kör `server/install.sh` först. På Windows: `powershell -ExecutionPolicy Bypass -File .\server\install.ps1` i en PowerShell som administratör. Saknar koden transkriptionen: installera Pianissimo och kör `mio-pair` igen |
 | Transkription offline | Datorn vaken, `transcription-server/check.sh` redo (Windows: aktiviteten `Mio Pianissimo` körs i Schemaläggaren), Tailscale på i båda enheterna. Se [Pianissimo-guiden](../transcription-server/README.md) |
 | AI svarar inte | `systemctl status mio-gateway` på datorn, eller `Get-Service mio-gateway` på Windows; se [gatewayguiden](../server/README.md) |
 | `nvidia-smi` säger `Failed to initialize NVML: Driver/library version mismatch` | Kärnmodulen är äldre än `nvidia-utils` efter en drivrutinsuppdatering. Starta om datorn: modulen kan inte laddas om medan KWin håller den, och den gamla kärnans modulkatalog finns ofta inte kvar. En omstart räcker som åtgärd för drivrutinsfelet; kör `transcription-server/install.sh` bara om installationen inte blev klar. Har du stängt av den nattliga modelluppdateringen förblir den avstängd, och skriptet säger hur du slår på den igen |
@@ -64,7 +64,7 @@ Kräver en Mac som stöder vald Xcode-version och telefonens iOS. Kontrollera [A
 
 Linuxgrinden kör lokala kontroller med syntetiska data. Den publicerar ingenting och gör inga riktiga modellanrop. GitHub kör samma grind vid varje push (workflowen Verifiera Mio på Linux, i en Swift-container som arbetsflödet anger).
 
-Lokalt behövs `git`, Rust 1.92 eller senare (`cargo`, med clippy), `uv` (som hämtar Python 3.12 till Pianissimos tester om det saknas) och `swiftc` (eller `SWIFT_EXECUTABLE`). Verifieraren är ett Rustprogram i `tools/` och kontrollerar arbetskopian den ligger i:
+Lokalt behövs `git`, Rust med `cargo` och clippy (1.92 eller senare; 1.88 räcker på Windows, där kontrollpanelen hoppas över), `uv` (som hämtar Python 3.12 till Pianissimos tester om det saknas) och `swiftc` (eller `SWIFT_EXECUTABLE`). Verifieraren är ett Rustprogram i `tools/` och kontrollerar arbetskopian den ligger i:
 
 ```bash
 mio_repo_directory="$(git rev-parse --show-toplevel)"
