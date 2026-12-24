@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from mio_transcription import backend as backend_module
 from mio_transcription.backend import Pianissimo, apply_vocabulary
 from mio_transcription.core import MAX_VOCABULARY, parse_vocabulary
 from mio_transcription.vocabulary import read_vocabulary
