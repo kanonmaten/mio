@@ -55,7 +55,12 @@ if (-not (Test-Path -LiteralPath $config)) { Fail 'AI-gatewayen är inte install
 # below shows them as pixels, and -Text additionally prints them as readable text.
 $settings = Get-Content -Raw -LiteralPath $config
 $hasTranscription = Test-Path -LiteralPath $transcriptionConfig
-if ($hasTranscription) { $settings += "`n" + (Get-Content -Raw -LiteralPath $transcriptionConfig -Encoding UTF8) }
+$transcriptionPort = '8765'
+if ($hasTranscription) {
+    $transcription = Get-Content -Raw -LiteralPath $transcriptionConfig -Encoding UTF8
+    if ($transcription -match '(?m)^MIO_TRANSCRIPTION_PORT=(\d+)') { $transcriptionPort = $matches[1] }
+    $settings += "`n" + $transcription
+}
 $payload = ($settings | & $exe pairing-payload $tailnetHost)
 if (-not $payload) { Fail 'Hittar ingen gatewaytoken. Kör server/install.ps1 först.' }
 
@@ -63,6 +68,11 @@ $payload | & $exe pairing-qr
 Write-Host 'Skanna i Mio: Inställningar → Parning → Skanna QR-kod.'
 if ($hasTranscription) {
     Write-Host "Dator: $tailnetHost (AI på port 8443, Pianissimo på port 443)"
+    # The code is right either way, but the phone gets no transcription until 443 leads there.
+    $serve = & { $ErrorActionPreference = 'Continue'; & tailscale serve status 2>$null } | Out-String
+    if ($serve -notmatch "127\.0\.0\.1:$transcriptionPort(?!\d)") {
+        Write-Host "VARNING: Tailscale skickar inte port 443 till Pianissimo än. Kör: tailscale serve --bg http://127.0.0.1:$transcriptionPort" -ForegroundColor Yellow
+    }
 } else {
     Write-Host "Dator: $tailnetHost (AI på port 8443; Pianissimo är inte installerat, så koden innehåller bara AI)"
 }
