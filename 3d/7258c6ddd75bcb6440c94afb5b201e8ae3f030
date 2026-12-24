@@ -1,0 +1,23 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_715ddc48249ccd 15
+Mio/Models/MioDirectCommands.swift
+  s_24c2053db3df0b::t_afa1a347451906 252,263,280
+MioTests/MioDirectNoteTests.swift
+  s_24c2053db3df0b::t_999d2187530243 97-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3d7258c6ddd75bcb6440c94afb5b201e8ae3f030",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
