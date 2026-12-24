@@ -1,0 +1,35 @@
+Mio/MioViewModel.swift
+  s_24c2053db3df0b::t_c043079ef5f895 1050-1051
+Mio/MioWorkflowCoordinator.swift
+  s_24c2053db3df0b::t_b474348346b2d1 929-931,936-947
+Mio/Models/MioDirectCommands.swift
+  s_24c2053db3df0b::t_52d69140271905 140-145
+MioTests/MioCaptureLifecycleTests.swift
+  s_24c2053db3df0b::t_bee3256f2527be 32-33
+MioTests/MioDirectNoteTests.swift
+  s_4eba88fb5816ba::t_c3e29be5aac5aa 347-351,372-397
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6d4e57864551c9b44f94f1ae06a59f954b810911",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    },
+    "s_4eba88fb5816ba": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0b8d576a-b830-49c0-b243-0eece12f7027",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
