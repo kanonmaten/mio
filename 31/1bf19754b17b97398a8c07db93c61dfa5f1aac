@@ -1,0 +1,21 @@
+Mio/Models/TranscriptionModels.swift
+  s_24c2053db3df0b::t_b8a1f6e94510ee 276-287
+MioTests/AudioReliabilityTests.swift
+  s_24c2053db3df0b::t_756607259688b6 9-11,15-18,25-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "311bf19754b17b97398a8c07db93c61dfa5f1aac",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
