@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_33e8492e142547 13
+control/core/src/platform/windows.rs
+  s_24c2053db3df0b::t_8c35fc69322eb8 505
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6bbd77cc78a99258405a6bf0c65b0bd3f6464229",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
