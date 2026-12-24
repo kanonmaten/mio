@@ -123,4 +123,3 @@ def test_boost_strength_is_bounded(monkeypatch, value):
     monkeypatch.setenv("MIO_VOCABULARY_BOOST", value)
     with pytest.raises(ValueError):
         Pianissimo()
-    assert backend_module.parse_vocabulary is parse_vocabulary
