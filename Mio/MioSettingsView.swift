@@ -314,7 +314,7 @@ struct MioAISettingsSection: View {
         } header: {
             Text("AI")
         } footer: {
-            Text("Vardagstal skickas samlat högst var femte minut, så att en dag ryms i Groqs gratiskvot. Frågor skickas direkt; är AI-tjänsten upptagen väntar Mio en stund och skickar igen. Förslag sparas först när du väljer Ja. Pausen gäller tills du slår på AI igen.")
+            Text("Vardagstal skickas samlat högst var femte minut för att spara på AI-tjänstens kvot. Frågor skickas direkt; är AI-tjänsten upptagen väntar Mio en stund och skickar igen. Förslag sparas först när du väljer Ja. Pausen gäller tills du slår på AI igen.")
         }
     }
 }

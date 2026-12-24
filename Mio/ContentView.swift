@@ -514,7 +514,7 @@ struct PrivacyCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 PrivacyLine(symbol: "iphone", text: "När du startar Mio skickas mikrofonljud privat via Tailscale till din Pianissimo-server. Text och tidsstämplar sparas på telefonen.")
                 PrivacyLine(symbol: "waveform.slash", text: "Ljud finns endast tillfälligt i minnet. Vid serveravbrott behålls högst 60 sekunder; äldre tal markeras som saknat. Inga ljudfiler sparas.")
-                PrivacyLine(symbol: "cloud", text: "AI är på när datorn är parad och kan pausas. Nytt vardagstal skickas samlat högst var femte minut via din dator till Groq. Förslag sparas först när du väljer Ja.")
+                PrivacyLine(symbol: "cloud", text: "AI är på när datorn är parad och kan pausas. Nytt vardagstal skickas samlat högst var femte minut via din dator till den AI-tjänst som är vald där. Förslag sparas först när du väljer Ja.")
                 PrivacyLine(symbol: "mic.slash", text: "Paus och stopp stänger mikrofonen. Redan fångat ljud kan transkriberas under högst 15 sekunder; du kan avbryta väntan.")
                 PrivacyLine(symbol: "person.2.slash", text: "Testa kontrollerat. Spela inte in andra, en lektion eller en arbetsplats utan tydligt tillstånd och enligt lokala regler.")
             }

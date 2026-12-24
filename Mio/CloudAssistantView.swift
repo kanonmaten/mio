@@ -104,7 +104,7 @@ struct CloudAssistantView: View {
                     Button("Skicka frågan", systemImage: "paperplane") { send() }
                         .disabled(!isPaired || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("mio.question.send")
-                    Text("Bara frågan och vald kontext skickas, via din dator till Groq. Inget ljud och ingen annan historik följer med.")
+                    Text("Bara frågan och vald kontext skickas, via din dator till den AI-tjänst som är vald där. Inget ljud och ingen annan historik följer med.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if let errorMessage {
