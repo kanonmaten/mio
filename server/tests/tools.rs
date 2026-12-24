@@ -74,6 +74,10 @@ fn the_pairing_code_carries_both_services_or_only_ai_and_never_a_provider_key() 
     assert_eq!(both, format!("{{\"mio\":1,\"aiURL\":\"https://dator.tailnet.ts.net:8443\",\"aiToken\":\"{TOKEN}\",\
         \"transcriptionURL\":\"https://dator.tailnet.ts.net\",\"transcriptionToken\":\"transcription_token_0123456789012345678901\"}}"));
     assert!(!both.contains(KEY));
+    // Windows PowerShell 5.1 starts transcription.conf with a byte order mark, right before the
+    // token, and the panel joins the two files as they are.
+    let marked = pairing_payload(&format!("{gateway}\n\u{feff}{}", transcription.replace('\n', "\r\n")), "dator.tailnet.ts.net").unwrap();
+    assert_eq!(marked, both);
     let only_ai: Value = serde_json::from_str(&pairing_payload(&gateway, "dator.tailnet.ts.net").unwrap()).unwrap();
     assert_eq!((&only_ai["transcriptionURL"], &only_ai["transcriptionToken"]), (&Value::Null, &Value::Null));
     assert_eq!(pairing_payload(transcription, "dator.tailnet.ts.net"), None);

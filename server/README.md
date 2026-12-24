@@ -82,7 +82,7 @@ Datorn behöver Windows 11, [Rust](https://rustup.rs) 1.88 eller senare, CMake p
    ./server/mio-pair.ps1
    ```
 
-   Skanna QR-koden i Mio under Inställningar → Parning. `-Text` visar samma värden som text. Pianissimo finns ännu bara på Linux, så koden innehåller bara AI.
+   Skanna QR-koden i Mio under Inställningar → Parning. `-Text` visar samma värden som text. Är Pianissimo installerat på datorn följer dess adress och token med; annars säger skriptet att koden bara innehåller AI.
 
 | Val | Gör |
 |---|---|

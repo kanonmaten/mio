@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Installs or updates Mio's private AI gateway on Windows 11 as a Windows service.
 
