@@ -1,0 +1,35 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_b9d168536ed21f 30
+Mio/Models/SpeechPauseDetector.swift
+  s_24c2053db3df0b::t_363d9f75db3553 65-67
+Mio/Models/TranscriptionModels.swift
+  s_24c2053db3df0b::t_c15c3950798148 270-289,291
+Mio/Services/LiveTranscriptionPipeline.swift
+  s_24c2053db3df0b::t_fffc09c35c592f 107
+Mio/Services/MicrophoneCapture.swift
+  s_24c2053db3df0b::t_51511325867d30 111,137,155,230
+MioTests/AudioReliabilityTests.swift
+  s_24c2053db3df0b::t_4ad959d76e5a40 9-19
+MioTests/MioSpeechPauseDetectorTests.swift
+  s_24c2053db3df0b::t_0a0310b2409d70 40-52
+docs/DECISIONS.md
+  s_24c2053db3df0b::t_cece10cf9fa8e2 1-12
+tools/src/capture.rs
+  s_24c2053db3df0b::t_9e8bf558016191 36-39,61-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bb9052960640d544f589d04e280d78808a8f0888",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
