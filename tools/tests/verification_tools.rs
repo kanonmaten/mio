@@ -2,7 +2,7 @@
 //! workflow contracts catch a missing safety-critical setting.
 
 use mio_verify::concurrency::concurrency_warnings;
-use mio_verify::project::workflow_contract_issues;
+use mio_verify::project::{powershell_reads_as_utf8, workflow_contract_issues};
 use serde_json::{Value, json};
 
 #[test]
@@ -172,6 +172,13 @@ fn windows_workflow_keeps_the_verifier_the_gateway_and_our_checks() {
         workflow_contract_issues("verify-windows.yml", &workflow),
         ["verifierarens lint och tester"]
     );
+}
+
+#[test]
+fn a_powershell_script_with_swedish_text_needs_a_byte_order_mark() {
+    assert!(powershell_reads_as_utf8(b"Write-Host 'ok'"));
+    assert!(powershell_reads_as_utf8("\u{feff}Write-Host 'går'".as_bytes()));
+    assert!(!powershell_reads_as_utf8("Write-Host 'går'".as_bytes()));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-# Installs or updates Mio's private Pianissimo service on Windows with an NVIDIA GPU.
+﻿# Installs or updates Mio's private Pianissimo service on Windows with an NVIDIA GPU.
 # Run as your normal user from any directory:  .\install.ps1
 # Re-running is the update path: code, Python environment and the scheduled task are refreshed;
 # the token in %ProgramData%\Mio\transcription.conf is kept. The model is pinned to a commit the
@@ -13,8 +13,7 @@
 param(
     [string]$Root = (Join-Path $env:ProgramData 'Mio'),
     [string]$PythonVersion = '3.12.14',
-    # The CUDA index the locked torch version is fetched from. It must match the driver: cu132
-    # carries torch 2.15.0 for win_amd64, and the RTX 4060 Ti here runs driver 621.47.
+    # The CUDA index the locked torch version is fetched from. It must match the driver.
     [string]$CudaIndex = 'cu132',
     [int]$Port = 8765,
     [switch]$SkipModel
@@ -97,7 +96,7 @@ if (-not (Test-Path $venvPython)) { Fail "Hittar inte $venvPython efter uv sync.
 # download.pytorch.org. Versionen läses ur den låsta miljön i stället för att skrivas in här, så
 # låsfilen förblir sanningen om vilken version som gäller.
 Step "CUDA-bygget av torch från $CudaIndex"
-$torchVersion = (& $venvPython -c "import importlib.metadata as m; print(m.version('torch'))").Trim()
+$torchVersion = (& $venvPython -c "import importlib.metadata as m; print(m.version('torch'))" | Out-String).Trim()
 if (-not $torchVersion) { Fail 'Kunde inte läsa torch-versionen ur miljön.' }
 Write-Host "Låst torch: $torchVersion"
 & $uv pip install --python $venvPython --reinstall "torch==$torchVersion+$CudaIndex" `
@@ -124,7 +123,7 @@ else {
 import sys
 from huggingface_hub import HfApi
 print(HfApi().model_info(sys.argv[1], revision='main').sha)
-"@ $defaultModel).Trim()
+"@ $defaultModel | Out-String).Trim()
     if ($latest -notmatch '^[a-f0-9]{40}$') { Fail "Kunde inte läsa senaste versionen av $defaultModel från Hugging Face." }
 
     # Token skapas utan att skrivas ut eller hamna i argv, som i install.sh. Telefonen vägrar
@@ -190,7 +189,33 @@ if ($words -ccontains $oldHint) {
 & icacls $vocabulary /inheritance:r /grant:r "$($env:USERNAME):(R,W)" 'SYSTEM:(F)' | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $vocabulary." }
 
-# --- 6. Modellen -----------------------------------------------------------------------------
+# Tillståndsmappen rymmer orden som lagts till från telefonen (vocabulary-phone.txt), och
+# %ProgramData% låter annars alla konton på datorn läsa den. Det som redan ligger där ärver listan.
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+& icacls $stateDir /inheritance:r /grant:r "*${me}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $stateDir." }
+if (Get-ChildItem -LiteralPath $stateDir -Force) { & icacls "$stateDir\*" /reset /T /C /Q | Out-Null }
+
+# --- 6. Modellerna ---------------------------------------------------------------------------
+# Talarmodellen låses till en version även med -SkipModel: utan den stängs talarmärkningen av.
+$speakerLabels = $conf['MIO_SPEAKER_LABELS'] -ne '0'
+$diarizationRevision = $conf['MIO_DIARIZATION_REVISION']
+if ($speakerLabels -and -not $diarizationRevision) {
+    $diarizationRevision = (& $venvPython -c @"
+import sys
+from huggingface_hub import HfApi
+print(HfApi().model_info(sys.argv[1], revision='main').sha)
+"@ $diarizationModel | Out-String).Trim()
+    if ($diarizationRevision -match '^[a-f0-9]{40}$') {
+        Add-Content -Path $config -Value "MIO_DIARIZATION_REVISION=$diarizationRevision" -Encoding UTF8
+        Write-Host "Talarmodellen låst till $($diarizationRevision.Substring(0,12))."
+    }
+    else {
+        $diarizationRevision = ''
+        Write-Host 'VARNING: kunde inte läsa talarmodellens version; tjänsten kör utan talarmärkning.'
+    }
+}
+
 if ($SkipModel) {
     Step 'Hoppar över modellhämtningen (-SkipModel)'
 }
@@ -206,22 +231,15 @@ snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2], allow_patterns=['*.
 "@ $modelId $modelRevision
     if ($LASTEXITCODE -ne 0) { Fail 'Kunde inte hämta modellen.' }
 
-    $diarizationRevision = $conf['MIO_DIARIZATION_REVISION']
-    if (-not $diarizationRevision -and $conf['MIO_SPEAKER_LABELS'] -ne '0') {
-        # Talarmärkningen är frivillig: gåt den inte att hämta fortsätter tjänsten utan etiketter.
-        Step "Hämtar talarmodellen $diarizationModel (ca 0,5 GB första gången)"
-        $diarizationRevision = (& $venvPython -c @"
+    if ($speakerLabels -and $diarizationRevision) {
+        # Talarmärkningen är frivillig: går den inte att hämta fortsätter tjänsten utan etiketter.
+        Step "Hämtar talarmodellen $diarizationModel @ $($diarizationRevision.Substring(0,12)) (ca 0,5 GB första gången)"
+        & $venvPython -c @"
 import sys
-from huggingface_hub import HfApi
-print(HfApi().model_info(sys.argv[1], revision='main').sha)
-"@ $diarizationModel).Trim()
-        if ($diarizationRevision -match '^[a-f0-9]{40}$') {
-            Add-Content -Path $config -Value "MIO_DIARIZATION_REVISION=$diarizationRevision" -Encoding UTF8
-            Write-Host "Talarmodellen låst till $($diarizationRevision.Substring(0,12))."
-        }
-        else {
-            Write-Host 'VARNING: kunde inte läsa talarmodellens version; tjänsten kör utan talarmärkning.'
-        }
+from huggingface_hub import snapshot_download
+snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2], allow_patterns=['*.nemo'])
+"@ $diarizationModel $diarizationRevision
+        if ($LASTEXITCODE -ne 0) { Write-Host 'VARNING: talarmodellen kunde inte hämtas; tjänsten kör utan talarmärkning.' }
     }
 }
 

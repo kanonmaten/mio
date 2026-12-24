@@ -180,6 +180,11 @@ if sudo test -f "$config" && ! $replace_key; then
         fail "Gatewaytoken börjar som en leverantörsnyckel och godtas inte av telefonen. Kör ./install.sh --ny-groq-nyckel; då får gatewayen en ny token, och du parar telefonen igen med mio-pair."
     fi
     echo "Finns redan; nycklar, vald leverantör och gatewaytoken behålls."
+    # An approval from before MIO-78 carries no key fingerprint and no longer counts.
+    outdated="$(sudo sed -n 's/^MIO_APPROVED_CANDIDATES=//p' "$config" | tail -n 1 | tr ',' '\n' | grep -v '@' | grep . | paste -sd, - || true)"
+    if [[ -n $outdated ]] && ! $run_trial; then
+        echo "OBS: godkännandet av $outdated är från en äldre version och gäller inte längre. Uppgifter som använder modellen har ingen AI förrän den har provats igen: kör ./install.sh --prova-mistral, eller tryck Prova i Mio Kontroll."
+    fi
     # 2026-11-15: the old installer default of three requests per minute made asking Mio fail
     # while analysis ran. Requests are now sized to the tokens-per-minute budget instead.
     # A value you changed yourself is left alone.
@@ -221,6 +226,10 @@ else
 fi
 
 unset provider_key
+
+# The port in the file is the one the gateway listens on, also when you have changed it yourself.
+configured_port="$(sudo sed -n 's/^PORT=//p' "$config" | tail -n 1)"
+if [[ $configured_port =~ ^[0-9]+$ ]]; then port=$configured_port; fi
 
 step "systemd-tjänst"
 sudo install -m 644 "$source_dir/systemd/mio-gateway.service" "$unit"

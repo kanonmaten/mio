@@ -51,8 +51,9 @@ function Step($text) { Write-Host ''; Write-Host "==> $text" }
 function Fail($text) { Write-Host "FEL: $text" -ForegroundColor Red; exit 1 }
 
 # Runs sc.exe and hands back its exit code and what it printed, so a refusal is shown instead of a
-# sentence that cannot be acted on. Sc.exe writes its reason to stdout, not to stderr.
-function Sc([string[]]$scArguments) {
+# sentence that cannot be acted on. Sc.exe writes its reason to stdout, not to stderr. The name must
+# not be `Sc`: in Windows PowerShell 5.1 that is an alias for Set-Content, which wins over a function.
+function Invoke-ServiceControl([string[]]$scArguments) {
     $text = (& sc.exe @scArguments 2>&1 | Out-String).Trim()
     [pscustomobject]@{ Code = $LASTEXITCODE; Text = $text }
 }
@@ -168,7 +169,7 @@ if ($Tjanst) {
     if (-not $correct) {
         if ($registered) {
             # Neither the command line nor the account changes on an existing service, so it goes.
-            $removed = Sc @('delete', $service)
+            $removed = Invoke-ServiceControl @('delete', $service)
             if ($removed.Code -ne 0) {
                 Fail "Kunde inte ta bort den gamla tjänsten $service. sc.exe svarade:`n$($removed.Text)`n$(ServiceHint $removed.Code)"
             }
@@ -180,7 +181,7 @@ if ($Tjanst) {
             # A failed create is usually the service still being marked for deletion from the
             # delete above, which doesn't finish until whatever holds it (the Services window,
             # typically) lets go. sc.exe query names that state; the message alone doesn't.
-            $hint = ServiceHint (Sc @('query', $service)).Code
+            $hint = ServiceHint (Invoke-ServiceControl @('query', $service)).Code
             $gone = if ($replaced) { "`nDen gamla registreringen togs bort innan den här raden; kör om så skapas tjänsten igen." } else { '' }
             Fail "Kunde inte skapa tjänsten $service. $($_.Exception.Message)`n$hint$gone"
         }
@@ -190,7 +191,7 @@ if ($Tjanst) {
     # that cannot do what the panel asks, with the log as the sole clue.
     $stored = RegisteredService $service
     if (-not $stored -or $stored.Command -ne $binPath -or $stored.Account -ne 'LocalSystem') {
-        Fail "Tjänsten $service registrerades inte som avsedd. Kommandorad:`n$($stored.Command)`nKonto: $($stored.Account)`nVäntat:`n$binPath`nsom LocalSystem. sc.exe qc svarar:`n$((Sc @('qc', $service)).Text)"
+        Fail "Tjänsten $service registrerades inte som avsedd. Kommandorad:`n$($stored.Command)`nKonto: $($stored.Account)`nVäntat:`n$binPath`nsom LocalSystem. sc.exe qc svarar:`n$((Invoke-ServiceControl @('qc', $service)).Text)"
     }
     # The service checks every client against this registration (MIO-102), so the installed panel
     # is registered here, while the service is stopped and before it starts.

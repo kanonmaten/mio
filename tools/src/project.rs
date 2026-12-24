@@ -326,6 +326,11 @@ fn glob_one_level(directory: &Path, suffix: &str) -> Vec<PathBuf> {
     found
 }
 
+/// Whether Windows PowerShell 5.1 reads the script as it was written: plain ASCII, or marked as UTF-8.
+pub fn powershell_reads_as_utf8(script: &[u8]) -> bool {
+    script.is_ascii() || script.starts_with(b"\xef\xbb\xbf")
+}
+
 fn relative(root: &Path, path: &Path) -> String {
     path.strip_prefix(root).unwrap_or(path).display().to_string()
 }
@@ -577,6 +582,14 @@ fn structure(root: &Path, report: &mut Report) -> Result<(), Fatal> {
             let target = target.split('#').next().unwrap_or_default();
             let parent = path.parent().unwrap_or(root);
             report.check(parent.join(target).exists(), format!("Länk {} → {target}", relative(root, &path)));
+        }
+    }
+    // Windows PowerShell 5.1 reads a script without a byte order mark in the computer's own code page,
+    // where Swedish letters break the text and can end a string too early.
+    for folder in ["control", "server", "transcription-server"] {
+        for path in glob_one_level(&root.join(folder), ".ps1") {
+            let bytes = std::fs::read(&path).map_err(|error| Fatal(format!("{}: {error}", path.display())))?;
+            report.check(powershell_reads_as_utf8(&bytes), format!("{} går att läsa i Windows PowerShell 5.1", relative(root, &path)));
         }
     }
     // The workflow scripts are shell scripts; without a shell the checks cannot run, and a check
