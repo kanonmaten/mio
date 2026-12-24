@@ -29,7 +29,7 @@
 	<key>NSAlarmKitUsageDescription</key>
 	<string>Mio använder alarm bara när du själv sparar ett alarm. Du kan granska och ta bort Mios alarm i appen.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Mio skapar en påminnelse först när du har granskat ett förslag och tryckt Ja, och visar dina kommande påminnelser på Hem. Apple har ingen behörighet som bara låter appar skriva påminnelser. Mio ändrar eller tar aldrig bort dina andra påminnelser.</string>
+	<string>Mio skapar en påminnelse när du säger ”Mio, kom ihåg” eller trycker Ja på ett förslag, och visar dina kommande påminnelser på Hem. Apple har ingen behörighet som bara låter appar skriva påminnelser. Mio ändrar eller tar aldrig bort dina andra påminnelser.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

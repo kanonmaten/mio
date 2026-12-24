@@ -21,7 +21,7 @@ struct MioPairingPayload: Equatable, Sendable {
             case .unsupportedVersion: "Koden har en version som den här Mio-versionen inte känner igen. Uppdatera appen eller gatewayen."
             case .invalidAIAddress: "AI-adressen måste vara en HTTPS-adress utan sökväg, till exempel https://dator.tailnet.ts.net:8443."
             case .invalidAIToken, .invalidTranscriptionToken:
-                "En token ska vara 32–256 bokstäver, siffror, bindestreck eller understreck. Använd aldrig Groq-nyckeln här."
+                "En token ska vara 32–256 bokstäver, siffror, bindestreck eller understreck. Använd aldrig nyckeln till en AI-tjänst här."
             case .invalidTranscriptionAddress: "Transkriptionsadressen måste vara datorns HTTPS-adress i Tailscale, till exempel https://dator.tailnet.ts.net."
             case .incompleteTranscription: "Ange både adress och token för transkriptionen, eller lämna båda tomma."
             }
