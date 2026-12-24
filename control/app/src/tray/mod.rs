@@ -151,6 +151,9 @@ pub fn listen(commands: Receiver<TrayCommand>, cx: &mut App) {
                 Command::Unit(UnitAction::Restart, _) => "AI-gatewayen",
                 _ => "AI på datorn",
             };
+            if result.is_ok() && matches!(command, Command::Unit(UnitAction::Start | UnitAction::Restart, Unit::Gateway)) {
+                cx.update(|cx| model::status(cx).update(cx, |status, cx| status.set_gateway_outdated(false, cx)));
+            }
             match result {
                 Ok(_) => desktop::notify(&Alert { title: format!("{name} {done}"), body: String::new() }),
                 Err(error) => desktop::notify(&Alert { title: format!("{name} gick inte att ändra"), body: error.to_string() }),
