@@ -104,7 +104,7 @@ actor LiveTranscriptionPipeline: MioCapturePipeline {
         self.captureFactory = { MicrophoneCapture(output: $0, event: $1) }
         self.permission = { await SpeechCapabilityService.requestMicrophonePermission() }
         self.isActive = { await MainActor.run { UIApplication.shared.applicationState == .active } }
-        self.wallOrigin = .now; self.uptimeOrigin = ProcessInfo.processInfo.systemUptime
+        self.wallOrigin = .now; self.uptimeOrigin = AudioUptime.now()
     }
     #endif
 

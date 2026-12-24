@@ -37,6 +37,19 @@ final class MioSpeechPauseDetectorTests: XCTestCase {
         XCTAssertNil(detector.coreEnd(energies: short, coreStart: 0))
     }
 
+    /// Speech that ends at 5 s, or at 7.5 s with more speech at 10.5 s: the pause began before the
+    /// earliest cut but lasts past it, so the text must not wait for the forced cut.
+    func testPauseThatBeginsBeforeEightSecondsCutsAtTheMinimum() {
+        var ended = Array(repeating: speech, count: 450)
+        for frame in 250..<450 { ended[frame] = quiet }
+        XCTAssertNil(detector.coreEnd(energies: Array(ended[0..<449]), coreStart: 0), "a second of right context is missing")
+        XCTAssertEqual(detector.coreEnd(energies: ended, coreStart: 0), 400)
+        var resumed = Array(repeating: speech, count: 700)
+        for frame in 375..<525 { resumed[frame] = quiet }
+        XCTAssertEqual(detector.coreEnd(energies: resumed, coreStart: 0), 400)
+        XCTAssertEqual(detector.coreEnd(energies: Array(repeating: speech, count: 50) + resumed, coreStart: 50), 450)
+    }
+
     func testCutWaitsForOneSecondOfRightContext() {
         var energies = Array(repeating: speech, count: 640)
         for frame in 600..<640 { energies[frame] = quiet }

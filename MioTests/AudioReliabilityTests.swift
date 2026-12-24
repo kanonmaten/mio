@@ -6,6 +6,46 @@ import AVFoundation
 @testable import Mio
 
 final class AudioReliabilityTests: XCTestCase {
+    /// The phone cannot be put to sleep in a test, so the sum is checked with the durations a sleep
+    /// produces: `now()` must add the sleep to the uptime the pipeline reads, not only subtract the
+    /// two clocks correctly.
+    func testAudioClockCountsTheTimeThePhoneSleeps() {
+        XCTAssertEqual(AudioUptime.slept(elapsed: .seconds(900), awake: .seconds(60)), 840, accuracy: 1e-9)
+        XCTAssertEqual(AudioUptime.slept(elapsed: .seconds(60), awake: .seconds(60.001)), 0)
+        // Fifteen minutes of continuous time, one minute awake: fourteen minutes of sleep reach the clock.
+        XCTAssertEqual(AudioUptime.now(systemUptime: 100, elapsed: .seconds(900), awake: .seconds(60)), 940, accuracy: 1e-9)
+        // No sleep: the clock is the uptime the system reports.
+        XCTAssertEqual(AudioUptime.now(systemUptime: 100, elapsed: .seconds(60), awake: .seconds(60)), 100, accuracy: 1e-9)
+        let before = ProcessInfo.processInfo.systemUptime
+        let first = AudioPipelineClock().uptime()
+        XCTAssertGreaterThanOrEqual(first, before)
+        XCTAssertGreaterThanOrEqual(AudioPipelineClock().uptime(), first - 0.001)
+    }
+
+    /// The shape a phone sleep leaves behind: the tap captured before it is still queued when the
+    /// tap after it arrives at an uptime fifteen minutes later. The 60-second rule reads that clock,
+    /// so the old tap is expired instead of converted, and never reaches the transport.
+    func testATapQueuedThroughASleepPastSixtySecondsIsNeverConverted() async throws {
+        let epoch = UUID()
+        let stamps = [
+            AudioCaptureStamp(epoch: epoch, sequence: 1, hostUptime: 9.5, sampleTime: 0,
+                sampleRate: 16_000, frames: 16_000, callbackUptime: 10),
+            AudioCaptureStamp(epoch: epoch, sequence: 2, hostUptime: 910, sampleTime: 16_000,
+                sampleRate: 16_000, frames: 16_000, callbackUptime: 910)
+        ]
+        let fixture = AudioPipelineFixture(now: 910, capturedAt: 910, stamps: stamps)
+        let pipeline = fixture.pipeline()
+        _ = try await pipeline.start()
+        // Both, since the tap after the sleep is converted later and on its own turn.
+        await waitUntil { fixture.diagnostics.expired.count == 1 && !fixture.diagnostics.conversions.isEmpty }
+        await settle()
+        XCTAssertTrue(fixture.events.gaps.contains { $0.reason.contains("löpa ut") },
+                      "the tap from before the sleep becomes a visible gap")
+        XCTAssertEqual(fixture.transport.requestCount, 0, "nothing is sent before a chunk is complete")
+        XCTAssertEqual(fixture.diagnostics.conversions.count, 1, "only the tap from after the sleep is converted")
+        await pipeline.stop(discard: true)
+    }
+
     func testRepeatedCaptureFormatDoesNotProduceDiagnosticPerTap() async throws {
         let epoch = UUID()
         let stamps: [AudioCaptureStamp] = (0..<23).map { (index: Int) -> AudioCaptureStamp in
