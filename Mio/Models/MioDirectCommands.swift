@@ -37,6 +37,9 @@ struct MioDirectOrigin: Codable, Hashable, Sendable {
     var hasDate: Bool
     /// The words named a clock time; a reminder then also alerts at that time.
     var hasTime: Bool
+    /// True when the words named a time Mio could not read or that has already passed, so the
+    /// proposal waits for her instead of being saved. Nil otherwise and in older documents.
+    var isTimeUncertain: Bool?
 }
 
 /// Stored on a content item saved straight from a direct instruction. A direct instruction
@@ -68,6 +71,8 @@ struct MioDirectCommand: Equatable, Sendable {
     let destination: MioDirectDestination
     let date: Date?
     let hasTime: Bool
+    /// The time could not be read or has already passed; the instruction waits under Förslag.
+    var isTimeUncertain = false
 }
 
 enum MioDirectParse: Equatable, Sendable {
@@ -134,7 +139,8 @@ enum MioDirectCommandGrammar {
             return .command(MioDirectCommand(phrase: phrase, text: capitalized(full), destination: .mioNote, date: nil, hasTime: false))
         case .reminders, .calendar:
             return .command(MioDirectCommand(phrase: phrase, text: capitalized(first), destination: destination,
-                                             date: when?.date, hasTime: when?.hasTime ?? false))
+                                             date: when?.date, hasTime: when?.hasTime ?? false,
+                                             isTimeUncertain: when?.isUncertain ?? false))
         }
     }
 
@@ -159,8 +165,12 @@ enum MioDirectCommandGrammar {
     // MARK: Day and clock time, without AI
 
     struct SpokenWhen: Equatable, Sendable {
-        let date: Date
+        /// Nil when a time was said that could not be read and no day was named.
+        let date: Date?
         let hasTime: Bool
+        /// A time was said but could not be read, or it has already passed on the day she named.
+        /// Such an instruction waits under Förslag instead of becoming a wrong reminder.
+        var isUncertain = false
     }
 
     static let hourWords: [String: Int] = [
@@ -173,49 +183,130 @@ enum MioDirectCommandGrammar {
         "söndag": 1, "måndag": 2, "tisdag": 3, "onsdag": 4, "torsdag": 5, "fredag": 6, "lördag": 7
     ]
 
-    /// "i dag", "i morgon", "i övermorgon" or a weekday, and "klockan 14", "kl. 14.30", "14:30" or
-    /// "klockan tre". A bare hour from 1 to 6 means the afternoon, since she is at school in the
-    /// morning. A weekday that is today means next week; a time already passed today means
-    /// tomorrow. Nil when neither a day nor a time was said.
+    /// "i dag", "i morgon", "i övermorgon" or a weekday, and a clock time (see `clockReading`).
+    /// A weekday that is today means next week. A time already passed today means tomorrow, unless
+    /// she said today: "i dag klockan åtta" at ten is this evening, and a time that cannot lie
+    /// ahead is uncertain. Nil when neither a day nor a time was said.
     static func spokenWhen(in text: String, now: Date, calendar: Calendar) -> SpokenWhen? {
         let lower = text.lowercased(with: swedish)
         var dayOffset: Int?
         if matches(#"\bi\s?övermorgon\b"#, lower) { dayOffset = 2 }
         else if matches(#"\bi\s?morgon\b"#, lower) { dayOffset = 1 }
-        else if matches(#"\bi\s?(?:dag|kväll|eftermiddag)\b"#, lower) { dayOffset = 0 }
-        else if let name = firstCapture(#"\b(måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag)(?:en)?\b"#, lower),
+        else if matches(#"\bi\s?(?:dag|kväll|eftermiddag|förmiddag)\b"#, lower) { dayOffset = 0 }
+        else if let name = firstCapture(#"\b(måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag)(?:en|s?kväll(?:en)?|s?morgon(?:en)?)?\b"#, lower),
                 let target = weekdays[name] {
             let today = calendar.component(.weekday, from: now)
             let offset = (target - today + 7) % 7
             dayOffset = offset == 0 ? 7 : offset
         }
-        let time = clockTime(in: lower)
-        guard dayOffset != nil || time != nil else { return nil }
+        let reading = clockReading(in: lower)
+        if dayOffset == nil, reading == .none { return nil }
         let today = calendar.startOfDay(for: now)
-        guard var day = calendar.date(byAdding: .day, value: dayOffset ?? 0, to: today) else { return nil }
-        guard let time else { return SpokenWhen(date: day, hasTime: false) }
-        guard var date = calendar.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: day) else { return nil }
-        if dayOffset == nil, date <= now, let tomorrow = calendar.date(byAdding: .day, value: 1, to: day),
-           let later = calendar.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: tomorrow) {
-            day = tomorrow
-            date = later
+        guard let day = calendar.date(byAdding: .day, value: dayOffset ?? 0, to: today) else { return nil }
+        let time: ClockTime
+        switch reading {
+        case .none: return SpokenWhen(date: day, hasTime: false)
+        case .unreadable: return SpokenWhen(date: dayOffset == nil ? nil : day, hasTime: false, isUncertain: true)
+        case .time(let read): time = read
         }
-        return SpokenWhen(date: date, hasTime: true)
+        func moment(_ hour: Int, on day: Date) -> Date? {
+            calendar.date(bySettingHour: hour, minute: time.minute, second: 0, of: day)
+        }
+        guard let date = moment(time.hour, on: day) else { return nil }
+        guard date <= now else { return SpokenWhen(date: date, hasTime: true) }
+        if dayOffset == nil, let tomorrow = calendar.date(byAdding: .day, value: 1, to: day),
+           let later = moment(time.hour, on: tomorrow) {
+            return SpokenWhen(date: later, hasTime: true)
+        }
+        if time.couldBeEvening, let evening = moment(time.hour + 12, on: day), evening > now {
+            return SpokenWhen(date: evening, hasTime: true)
+        }
+        return SpokenWhen(date: date, hasTime: true, isUncertain: true)
     }
 
-    private static func clockTime(in lower: String) -> (hour: Int, minute: Int)? {
-        var hour: Int?
-        var minute = 0
-        if let groups = captures(#"\b(?:klockan|kl\.?)\s*(\d{1,2})(?:[.:](\d{2}))?(?!\d)"#, lower) {
-            hour = groups[0].flatMap { Int($0) }; minute = groups[1].flatMap { Int($0) } ?? 0
-        } else if let groups = captures(#"(?<![\d.:])(\d{1,2})[:.](\d{2})(?!\d)"#, lower) {
-            hour = groups[0].flatMap { Int($0) }; minute = groups[1].flatMap { Int($0) } ?? 0
-        } else if let word = firstCapture(#"\b(?:klockan|kl\.?)\s+(\p{L}+)"#, lower) {
-            hour = hourWords[word]
+    struct ClockTime: Equatable, Sendable {
+        let hour: Int
+        let minute: Int
+        /// An hour before noon said without a part of the day: "klockan åtta" can also be 20.00.
+        var couldBeEvening = false
+    }
+
+    enum ClockReading: Equatable, Sendable {
+        case none
+        /// A time was clearly said, but not in a form the grammar knows.
+        case unreadable
+        case time(ClockTime)
+    }
+
+    private static let minuteWords: [String: Int] = [
+        "fem": 5, "tio": 10, "kvart": 15, "femton": 15, "tjugo": 20, "tjugofem": 25,
+        "trettio": 30, "fyrtio": 40, "fyrtiofem": 45, "femtio": 50
+    ]
+    /// Longest first, so "tjugotvå" is not read as "tjugo".
+    private static let hourPattern = (hourWords.keys.filter { $0 != "en" }.sorted { $0.count > $1.count }).joined(separator: "|") + #"|\d{1,2}"#
+    private static let clockPattern = #"\b(?:klockan|kl\.?)\s*"#
+    /// What may follow a time said without "klockan": the end or a new part of the sentence, so
+    /// "fem i tre veckor" is no time.
+    private static let phraseEnd = #"(?=\s*(?:$|[.,;:!?]|(?:i|på|och|hos|vid|till|från|med|så|att|för|innan|imorgon|ikväll|idag)(?!\p{L})))"#
+
+    /// "klockan 14", "kl. 14.30", "14:30", "klockan tre", "klockan arton trettio", "halv tre",
+    /// "fem i halv tre", "kvart i tre" and "tio över åtta". The part of the day decides between
+    /// morning and evening; without one an hour from 1 to 6 means the afternoon, since she is at
+    /// school in the morning. A written leading zero ("06.30") is always the morning.
+    static func clockReading(in lower: String) -> ClockReading {
+        if let groups = captures(#"\b(?:(fem|5)\s+(?:minuter\s+)?(i|över)\s+)?halv\s+("# + hourPattern + #")(?![\p{L}\d])"#, lower),
+           let next = groups[2].flatMap(number) {
+            let shift = groups[0] == nil ? 0 : groups[1] == "i" ? -5 : 5
+            return resolved(hour: next == 1 ? 12 : next - 1, minute: 30 + shift, in: lower)
         }
-        guard var hour, (0...23).contains(hour), (0...59).contains(minute) else { return nil }
-        if (1...6).contains(hour) { hour += 12 }
-        return (hour, minute)
+        for (prefix, end) in [(clockPattern, #"(?![\p{L}\d])"#), (#"\b"#, phraseEnd)] {
+            let pattern = prefix + #"(?:en\s+)?(fem|tio|kvart|tjugo|5|10|20)\s+(?:minuter\s+)?(i|över)\s+("# + hourPattern + ")" + end
+            guard let groups = captures(pattern, lower), let hour = groups[2].flatMap(number),
+                  let minutes = groups[0].flatMap({ minuteWords[$0] ?? Int($0) }) else { continue }
+            if groups[1] == "över" { return resolved(hour: hour, minute: minutes, in: lower) }
+            return resolved(hour: hour == 1 ? 12 : hour == 0 ? 23 : hour - 1, minute: 60 - minutes, in: lower)
+        }
+        if let groups = captures(clockPattern + #"(\d{1,2})(?:[.:](\d{2}))?(?!\d)"#, lower)
+            ?? captures(#"(?<![\d.:])(\d{1,2}):(\d{2})(?!\d)"#, lower), let digits = groups[0], let hour = Int(digits) {
+            return resolved(hour: hour, minute: groups[1].flatMap { Int($0) } ?? 0, isExact: digits.hasPrefix("0"), in: lower)
+        }
+        // A bare dot is also how prices, chapters and dates are written, so it counts only right
+        // after a day or "vid", and not when the second half could be a month ("fredag 14.12").
+        if let groups = captures(#"\b(?:vid|i\s?dag|i\s?(?:över)?morgon|i\s?kväll|i\s?eftermiddag|(?:mån|tis|ons|tors|fre|lör|sön)dag)\s+(\d{1,2})\.(\d{2})(?![\d.]|\s*(?:kr|kronor|procent|%))"#, lower),
+           let digits = groups[0], let hour = Int(digits), let minute = groups[1].flatMap({ Int($0) }) {
+            guard minute == 0 || minute > 12 else { return .unreadable }
+            return resolved(hour: hour, minute: minute, isExact: digits.hasPrefix("0"), in: lower)
+        }
+        if let groups = captures(#"\b(?:klockan|kl\.?)\s+(\p{L}+)(?:\s+(noll\s+noll|femton|tjugo|trettio|fyrtio|fyrtiofem|femtio)"# + phraseEnd + ")?", lower),
+           let word = groups[0] {
+            if let hour = hourWords[word] {
+                return resolved(hour: hour, minute: groups[1].flatMap { minuteWords[$0] } ?? 0, in: lower)
+            }
+            let startsATime: Set<String> = ["halv", "kvart", "prick", "runt", "ungefär", "cirka", "ca", "strax", "före", "efter", "noll"]
+            if startsATime.contains(word) || minuteWords[word] != nil { return .unreadable }
+        }
+        return .none
+    }
+
+    private static func number(_ text: String) -> Int? { hourWords[text] ?? Int(text) }
+
+    private static func resolved(hour: Int, minute: Int, isExact: Bool = false, in lower: String) -> ClockReading {
+        guard (0...23).contains(hour), (0...59).contains(minute) else { return .unreadable }
+        guard !isExact, (1...12).contains(hour) else { return .time(ClockTime(hour: hour, minute: minute)) }
+        if matches(#"\b(?:på\s+morgonen|bitti|(?:i\s?)?förmiddag(?:en)?|(?:mån|tis|ons|tors|fre|lör|sön)dag(?:s|en)?\s?morgon(?:en)?)\b"#, lower) {
+            return .time(ClockTime(hour: hour, minute: minute))
+        }
+        if matches(#"\b(?:i\s?natt|på\s+natten)\b"#, lower) {
+            return .time(ClockTime(hour: hour == 12 ? 0 : hour >= 10 ? hour + 12 : hour, minute: minute))
+        }
+        let isEvening = matches(#"\bi?kväll(?:en)?\b|dags?kväll(?:en)?\b"#, lower)
+        if isEvening || matches(#"\bi?eftermiddag(?:en)?\b"#, lower) {
+            // "tolv i kväll" is midnight, which belongs to the next day; better to ask her.
+            if hour == 12, isEvening { return .unreadable }
+            return .time(ClockTime(hour: hour == 12 ? 12 : hour + 12, minute: minute))
+        }
+        if hour <= 6 { return .time(ClockTime(hour: hour + 12, minute: minute)) }
+        return .time(ClockTime(hour: hour, minute: minute, couldBeEvening: hour < 12))
     }
 
     /// "hos tandläkaren", "på gymmet", "i skolan", "vid stationen": a preposition followed by a

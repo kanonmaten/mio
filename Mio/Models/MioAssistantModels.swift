@@ -390,7 +390,8 @@ enum MioLocalSuggestionEngine {
                 sessionID: sessionID,
                 sourceSegmentID: segment.id,
                 isAllDay: command.date != nil && !command.hasTime ? true : nil,
-                direct: MioDirectOrigin(destination: command.destination, hasDate: command.date != nil, hasTime: command.hasTime)
+                direct: MioDirectOrigin(destination: command.destination, hasDate: command.date != nil, hasTime: command.hasTime,
+                                        isTimeUncertain: command.isTimeUncertain ? true : nil)
             )
         }
     }

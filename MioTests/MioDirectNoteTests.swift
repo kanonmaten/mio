@@ -66,6 +66,62 @@ final class MioDirectNoteTests: XCTestCase {
         XCTAssertEqual(command("Mio, kom ihåg att jag har gympa i dag")?.date, date(day: 18))
     }
 
+    /// It is Wednesday 10.00 (MIO-112).
+    func testThePartOfTheDayDecidesTheHour() throws {
+        XCTAssertEqual(command("Mio, kom ihåg att ringa mormor i kväll klockan åtta")?.date, date(day: 18, hour: 20))
+        XCTAssertEqual(command("Mio, kom ihåg att ringa mormor ikväll klockan 8")?.date, date(day: 18, hour: 20))
+        XCTAssertEqual(command("Mio, kom ihåg att träna i morgon kväll klockan sju")?.date, date(day: 19, hour: 19))
+        XCTAssertEqual(command("Mio, kom ihåg att träna klockan nio på kvällen")?.date, date(day: 18, hour: 21))
+        XCTAssertEqual(command("Mio, kom ihåg filmen på fredag kväll klockan åtta")?.date, date(day: 20, hour: 20))
+        XCTAssertEqual(command("Mio, kom ihåg att gå ut med hunden i morgon klockan sex på morgonen")?.date, date(day: 19, hour: 6))
+        XCTAssertEqual(command("Mio, kom ihåg medicinen i morgon bitti klockan sex")?.date, date(day: 19, hour: 6))
+        XCTAssertEqual(command("Mio, kom ihåg bussen i morgon kl 06.30")?.date, date(day: 19, hour: 6, minute: 30))
+        XCTAssertEqual(command("Mio, kom ihåg väskan i natt klockan två")?.date, date(day: 19, hour: 2))
+        XCTAssertEqual(command("Mio, kom ihåg att ringa i dag klockan åtta")?.date, date(day: 18, hour: 20), "08.00 has passed, and she said today")
+    }
+
+    func testSpokenClockPhrases() throws {
+        let expected: [(String, Date)] = [
+            ("klockan halv tre", date(day: 18, hour: 14, minute: 30)),
+            ("halv tre", date(day: 18, hour: 14, minute: 30)),
+            ("halv ett", date(day: 18, hour: 12, minute: 30)),
+            ("fem i halv tre", date(day: 18, hour: 14, minute: 25)),
+            ("fem över halv tre", date(day: 18, hour: 14, minute: 35)),
+            ("kvart i tre", date(day: 18, hour: 14, minute: 45)),
+            ("klockan kvart i ett", date(day: 18, hour: 12, minute: 45)),
+            ("kvart över elva", date(day: 18, hour: 11, minute: 15)),
+            ("tio i tre", date(day: 18, hour: 14, minute: 50)),
+            ("tjugo över tre", date(day: 18, hour: 15, minute: 20)),
+            ("tio över åtta i kväll", date(day: 18, hour: 20, minute: 10)),
+            ("klockan arton trettio", date(day: 18, hour: 18, minute: 30)),
+            ("i morgon 14.30", date(day: 19, hour: 14, minute: 30)),
+            ("i morgon 14:10", date(day: 19, hour: 14, minute: 10))
+        ]
+        for (phrase, moment) in expected {
+            let parsed = try XCTUnwrap(command("Mio, kom ihåg att ringa \(phrase)"), phrase)
+            XCTAssertEqual(parsed.date, moment, phrase)
+            XCTAssertTrue(parsed.hasTime, phrase)
+            XCTAssertFalse(parsed.isTimeUncertain, phrase)
+        }
+    }
+
+    func testNumbersThatAreNoClockTime() throws {
+        for text in ["läsa kapitel 4.12", "ta med 12.50 till fikat", "provet 14.12", "träna fem i två grupper",
+                     "köpa en klocka", "ställa klockan", "vattna en klen växt", "plugga i tre veckor"] {
+            let parsed = try XCTUnwrap(command("Mio, kom ihåg att \(text)"), text)
+            XCTAssertFalse(parsed.hasTime, text)
+            XCTAssertFalse(parsed.isTimeUncertain, text)
+            XCTAssertNil(parsed.date, text)
+        }
+    }
+
+    func testATimeThatPassedOrCannotBeReadIsUncertain() throws {
+        for text in ["i förmiddag klockan nio", "i dag kl 08.00", "klockan strax efter tre", "klockan 25", "i kväll klockan tolv",
+                     "på fredag 14.12"] {
+            XCTAssertTrue(try XCTUnwrap(command("Mio, kom ihåg att ringa \(text)"), text).isTimeUncertain, text)
+        }
+    }
+
     func testTimeAndPlaceWaitForCalendar() throws {
         let dentist = try XCTUnwrap(command("Mio, kom ihåg tandläkaren på fredag klockan 14 hos Folktandvården"))
         XCTAssertEqual(dentist.destination, .calendar)
@@ -230,6 +286,23 @@ final class MioDirectNoteTests: XCTestCase {
         for _ in 0..<2_000 { await Task.yield() }
         XCTAssertEqual(reminders.saved.count, 1)
         XCTAssertEqual(feedback, [.saved])
+    }
+
+    /// A reminder for a time that has passed would never ring, so it waits for her (MIO-112).
+    @MainActor
+    func testAnUnreadableTimeWaitsUnderForslag() async throws {
+        let reminders = FakeReminders()
+        let f = try await makeFixture(reminders)
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        var feedback: [MioDirectFeedback] = []
+        f.capture.directFeedback = { feedback.append($0) }
+        _ = try await speak("Mio, kom ihåg att ringa mormor klockan strax efter tre", in: f) { !feedback.isEmpty }
+        XCTAssertEqual(feedback, [.notUnderstood])
+        XCTAssertTrue(reminders.saved.isEmpty)
+        let waiting = try await f.assistant.loadDocument().suggestions
+        XCTAssertEqual(waiting.count, 1)
+        XCTAssertEqual(waiting.first?.state, .pending)
+        XCTAssertEqual(waiting.first?.direct?.isTimeUncertain, true)
     }
 
     @MainActor
