@@ -333,7 +333,8 @@ pub fn follow_quote(text: &str, quote: &str) -> bool {
     let mut rest = text.to_owned();
     for (place, hour, minute) in written_times(text).into_iter().rev() {
         if quote_times.iter().any(|(_, h, m)| (*h, *m) == (hour, minute)) || says_time(&quote_pieces, hour, minute) {
-            rest.replace_range(place, ",");
+            // An ordinary word, so a name right after the time is still checked.
+            rest.replace_range(place, " klockslag ");
         }
     }
     let text_words = words(&rest);
@@ -393,6 +394,7 @@ mod tests {
         assert!(!follow_quote("Provet börjar 14.30.", "provet börjar klockan fjorton"));
         assert!(!follow_quote("Koncentrationen är 5.2 procent.", "koncentrationen är 2.5 procent"));
         assert!(!follow_quote("Provet är 14.30 med Anna.", "provet är fjorton trettio med Karin"));
+        assert!(!follow_quote("14.30 Anna redovisar.", "fjorton trettio ska Karin redovisa"));
     }
 
     #[test]
