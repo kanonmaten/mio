@@ -51,21 +51,39 @@ mod platform {
 
 #[cfg(unix)]
 mod platform {
+    use std::fs::{File, TryLockError};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::PathBuf;
+    use std::time::Duration;
 
-    /// A socket in the login's own runtime directory: a connection is the request. A socket nobody
-    /// answers was left by a panel that crashed, and is replaced.
+    /// A locked file in the login's own runtime directory says who is first, also when two starts
+    /// come at once, and the system releases it with the process. A socket beside it takes the
+    /// requests: a connection asks for the window.
     pub fn claim(name: &str, show: impl Fn() + Send + 'static) -> bool {
         let Some(directory) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|path| path.is_absolute()) else {
             return true;
         };
         let path = directory.join(format!("{name}.sock"));
-        if UnixStream::connect(&path).is_ok() {
-            return false;
+        let Ok(lock) = File::create(directory.join(format!("{name}.lock"))) else { return true };
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                // The first can have the lock and not yet its socket.
+                for _ in 0..20 {
+                    if UnixStream::connect(&path).is_ok() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                return false;
+            }
+            Err(TryLockError::Error(_)) => return true,
         }
+        // With the lock held, a socket that is still there was left by a panel that has ended.
         let _ = std::fs::remove_file(&path);
         let Ok(listener) = UnixListener::bind(&path) else { return true };
+        // Held until the process ends.
+        std::mem::forget(lock);
         let wait = move || {
             for request in listener.incoming() {
                 if request.is_ok() {
@@ -98,6 +116,9 @@ mod tests {
             asked.recv_timeout(Duration::from_secs(5)).expect("the first shows its window every time");
         }
         #[cfg(unix)]
-        let _ = std::fs::remove_file(std::path::Path::new(&std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("{name}.sock")));
+        for kind in ["sock", "lock"] {
+            let directory = std::env::var_os("XDG_RUNTIME_DIR").unwrap();
+            let _ = std::fs::remove_file(std::path::Path::new(&directory).join(format!("{name}.{kind}")));
+        }
     }
 }
