@@ -1,0 +1,21 @@
+transcription-server/install.sh
+  s_24c2053db3df0b::t_9b70bb8e1af005 173-178
+transcription-server/update-model.sh
+  s_24c2053db3df0b::t_1bc4a49fc812c8 20-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c7885669b78cfea5506b4b2e514d3a7ac1185d24",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
