@@ -54,7 +54,8 @@ struct FakePrograms {
     /// A file written while `prova` runs, the way an operator's save in Mio Kontroll would.
     during_trial: RefCell<Option<(std::path::PathBuf, String)>>,
     serve_status: &'static str,
-    /// The states a unit goes through, one per question; the last one stays.
+    /// The states a unit goes through, one per question; the last one stays. Empty: every stop and
+    /// start works at once.
     states: RefCell<Vec<UnitState>>,
     /// Program words that are refused, such as a stop of a service that is not running.
     refused: Vec<&'static str>,
@@ -63,7 +64,11 @@ struct FakePrograms {
 impl Runner for FakePrograms {
     fn unit_state(&self, _unit: Unit) -> UnitState {
         let mut states = self.states.borrow_mut();
-        if states.len() > 1 { states.remove(0) } else { states.first().cloned().unwrap_or_default() }
+        if states.len() > 1 {
+            return states.remove(0);
+        }
+        let stopped = || self.calls.borrow().last().is_some_and(|(_, words, _)| words.first().is_some_and(|word| word == "stop" || word == "/End"));
+        states.first().cloned().unwrap_or_else(|| if stopped() { UnitState::Stopped } else { UnitState::Running })
     }
 
     fn run(&self, program: &Path, arguments: &[&str], stdin: Option<&[u8]>) -> std::io::Result<Output> {
@@ -292,7 +297,7 @@ fn services_and_updates_run_only_the_fixed_programs() {
 #[cfg(windows)]
 #[test]
 fn a_restart_waits_for_the_stop_and_works_from_stopped() {
-    use UnitState::{Failed, Running, Starting, Stopped, Stopping};
+    use UnitState::{Failed, Running, Starting, Stopped, Stopping, Unknown};
     let restart = |states: &[UnitState], refused: &[&'static str], action| {
         let mut fixture = Fixture::new();
         fixture.programs.states = RefCell::new(states.to_vec());
@@ -307,6 +312,8 @@ fn a_restart_waits_for_the_stop_and_works_from_stopped() {
     // Slow to stop, then slow to start: every state is asked for before the next step.
     let slow = [Running, Stopping, Stopping, Stopped, Stopped, Starting, Running];
     assert_eq!(restart(&slow, &[], Restart), (Ok(()), both.clone(), 1));
+    // A state that cannot be read for a moment is not a stop.
+    assert_eq!(restart(&[Unknown, Stopping, Unknown, Stopped, Running], &[], Restart), (Ok(()), both.clone(), 1));
     assert_eq!(restart(&[Stopped, Running], &["stop"], Restart), (Ok(()), both.clone(), 1));
     assert_eq!(restart(&[Failed, Running], &["stop"], Restart), (Ok(()), both, 1));
     assert_eq!(restart(&[Stopped], &["stop"], Stop).0, Ok(()), "already stopped");

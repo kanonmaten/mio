@@ -329,11 +329,13 @@ fn reaches(runner: &dyn Runner, goal: Goal, accepted: bool) -> bool {
         if there.contains(&state) {
             return true;
         }
-        // No answer about the state: the program's own word is all there is.
-        if state == UnitState::Unknown {
+        let late = Instant::now() >= deadline;
+        // No answer about the state leaves the program's own word. An accepted stop is still in
+        // progress when the program answers, so the next step waits as long as it may first.
+        if state == UnitState::Unknown && (late || matches!(goal, Goal::Running(_))) {
             return accepted;
         }
-        if (!accepted && state != passing) || Instant::now() >= deadline {
+        if (!accepted && state != passing) || late {
             return false;
         }
         std::thread::sleep(SETTLE_POLL);

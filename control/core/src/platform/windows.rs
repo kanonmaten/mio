@@ -689,14 +689,17 @@ pub fn unit_runs(action: crate::command::UnitAction, unit: crate::command::Unit)
 
 /// The unit's own state, except that Pianissimo counts as stopping for as long as its port is
 /// taken: the task can have ended while the server it started still holds the port, and a new one
-/// could then not listen.
+/// could then not listen. A port that cannot be checked leaves the state unknown.
 pub fn settled_state(unit: crate::command::Unit) -> UnitState {
     match unit {
         crate::command::Unit::Gateway => query(service_name(unit)),
         crate::command::Unit::Transcription => match scheduled_task(PIANISSIMO_TASK) {
             UnitState::Running => UnitState::Running,
-            _ if listening_pids(PIANISSIMO_PORT).is_some_and(|pids| !pids.is_empty()) => UnitState::Stopping,
-            state => state,
+            state => match listening_pids(PIANISSIMO_PORT) {
+                Some(pids) if pids.is_empty() => state,
+                Some(_) => UnitState::Stopping,
+                None => UnitState::Unknown,
+            },
         },
     }
 }
