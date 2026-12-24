@@ -146,7 +146,7 @@ Inget av detta är provat. Kör det på `cachyos-pc` och för in resultatet i [s
 2. Panelen startar vid inloggning som bara en ikon. Pricken är grön när allt kör och blir röd när `mio-transcription` stoppas. Att stänga fönstret lämnar ikonen kvar.
 3. KDE:s lösenordsruta kommer vid första skrivning och inte igen inom några minuter.
 4. Byt modell, spara och se att telefonen fortsätter utan ny parning.
-5. Lägg till ett eget ord och se antalet öka i Mio under Inställningar → Transkription.
+5. Lägg till ett eget ord och se antalet öka i Mio under Inställningar → Avancerat → Transkription.
 6. Visa parningskoden och skanna den med telefonen.
 7. "Uppdatera allt" på en dator där något ligger efter. Terminalen som är vald under Systeminställningar → Standardprogram öppnas (inte Konsole om du valt en annan), stannar vid ett fel och står kvar tills du trycker Enter.
 8. "Håll datorn vaken" hindrar viloläge.

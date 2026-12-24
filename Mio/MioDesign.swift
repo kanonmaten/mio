@@ -231,7 +231,7 @@ struct MioStreakGridView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("\(grid.activeDays) dagar med Mio")
+                Text(grid.activeDays == 1 ? "1 dag med Mio" : "\(grid.activeDays) dagar med Mio")
                     .font(.headline)
                 Spacer(minLength: 8)
                 if grid.currentRun > 1 {
@@ -284,7 +284,7 @@ struct MioStreakGridView: View {
     }
 
     private var accessibilityText: String {
-        var text = "Senaste 12 veckorna: \(grid.activeDays) dagar med Mio."
+        var text = "Senaste 12 veckorna: \(grid.activeDays == 1 ? "1 dag" : "\(grid.activeDays) dagar") med Mio."
         if grid.currentRun > 1 { text += " \(grid.currentRun) dagar i rad." }
         return text
     }

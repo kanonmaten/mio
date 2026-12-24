@@ -248,7 +248,7 @@ struct LessonDetailView: View {
             return
         }
         guard MioAIPreference.isEnabled(in: .standard) else {
-            continuationError = "AI är pausad. Slå på AI under Inställningar → AI."
+            continuationError = "AI är pausad. Stäng av Pausa AI i Inställningar."
             return
         }
         let id = UUID()

@@ -37,7 +37,7 @@ struct CloudAssistantView: View {
         Form {
             if !isPaired {
                 Section {
-                    Text("Para datorn under Inställningar → Parning först.")
+                    Text("Para datorn under Inställningar → Avancerat → Parning först.")
                     Button("Öppna inställningar") { openSettings() }
                 }
             }
