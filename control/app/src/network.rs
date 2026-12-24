@@ -13,12 +13,12 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window, black, canvas, div,
     fill, point, prelude::FluentBuilder as _, px, size, white,
 };
-use mio_control_core::command::{Command, Unit, UnitAction};
+use mio_control_core::command::{Command, Unit};
 use mio_control_core::pairing::{Pairing, SHOW_SECONDS};
 use mio_control_core::settings::SettingsFile;
 
 use crate::model::StatusModel;
-use crate::operation;
+use crate::{desktop, operation};
 use crate::overview::tailscale_card;
 use crate::parts::{page_header, section};
 
@@ -112,7 +112,7 @@ impl NetworkPage {
     }
 
     fn setup_serve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.run("setup-serve", Command::SetupServe, None, "Tailscale serve är inställt.", window, cx);
+        self.run("setup-serve", Command::SetupServe, "Tailscale serve är inställt.", window, cx);
     }
 
     fn rotate(&mut self, file: SettingsFile, window: &mut Window, cx: &mut Context<Self>) {
@@ -123,12 +123,40 @@ impl NetworkPage {
             SettingsFile::Gateway => Unit::Gateway,
             SettingsFile::Transcription => Unit::Transcription,
         };
-        self.run("rotate", Command::RotateToken(file), Some(unit),
-            "Ny token. Para om telefonen: visa parningskoden och skanna den i Mio under Inställningar → Parning.", window, cx);
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some("rotate");
+        cx.notify();
+        let save = operation::save_and_restart(Some((Command::RotateToken(file), None)), unit, cx);
+        let status = self.status.clone();
+        let desktop = desktop::notifier(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = save.await;
+            if unit == Unit::Gateway && saved.is_written() {
+                let outdated = !matches!(saved, operation::Saved::Done);
+                status.update(cx, |status, cx| status.set_gateway_outdated(outdated, cx));
+            }
+            let told = saved.told(
+                unit,
+                "Ny token. Para om telefonen: visa parningskoden och skanna den i Mio under Inställningar → Avancerat → Parning.",
+                "Den nya token är sparad och telefonen måste paras om",
+            );
+            let shown = this.update_in(cx, |this, window, cx| {
+                this.busy = None;
+                window.push_notification(told.notification(), cx);
+                status.update(cx, |status, cx| status.request_refresh(cx));
+                cx.notify();
+            });
+            if shown.is_err() {
+                desktop(&told.alert());
+            }
+        })
+        .detach();
     }
 
-    /// Runs one helper command, then restarts `restart` so the service reads the new file.
-    fn run(&mut self, id: &'static str, command: Command, restart: Option<Unit>, done: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Runs one helper command with progress on its button and a notification when done.
+    fn run(&mut self, id: &'static str, command: Command, done: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
         }
@@ -137,12 +165,7 @@ impl NetworkPage {
         let first = operation::run(command, None, cx);
         let status = self.status.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let mut result = first.await;
-            if let (Ok(_), Some(unit)) = (&result, restart)
-                && let Ok(task) = this.update(cx, |_, cx| operation::run(Command::Unit(UnitAction::Restart, unit), None, cx))
-            {
-                result = task.await;
-            }
+            let result = first.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = None;
                 window.push_notification(match result {
