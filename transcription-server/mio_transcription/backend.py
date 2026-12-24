@@ -4,7 +4,7 @@ import re
 import time
 from typing import Protocol
 
-from .core import normalize_words, parse_vocabulary
+from .core import normalize_words
 from .vocabulary import DEFAULT_FILE, DEFAULT_PHONE_FILE, read_merged
 
 log = logging.getLogger("mio_transcription")
@@ -18,18 +18,6 @@ def parse_precision(value):
     if value not in PRECISIONS:
         raise ValueError("MIO_PRECISION must be fp32 or fp16")
     return value
-
-
-def read_vocabulary(path):
-    """Phrases from the vocabulary file; a missing or unreadable file means none."""
-    try:
-        with open(path, encoding="utf-8") as file:
-            return parse_vocabulary(file.read(1_000_000))
-    except FileNotFoundError:
-        return []
-    except (OSError, UnicodeError) as error:
-        log.warning("Ordlistan kunde inte läsas (%s); transkriptionen fortsätter utan egna ord.", type(error).__name__)
-        return []
 
 
 def apply_vocabulary(model, phrases, alpha):

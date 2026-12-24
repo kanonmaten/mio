@@ -33,6 +33,9 @@ $diarizationModel = 'nvidia/diar_streaming_sortformer_4spk-v2'
 
 function Step([string]$Text) { Write-Host ''; Write-Host "==> $Text" -ForegroundColor Cyan }
 function Fail([string]$Text) { Write-Host "FEL: $Text" -ForegroundColor Red; exit 1 }
+# Kör ett program vars felutskrift inte ska synas. Windows PowerShell 5.1 gör omdirigerad stderr till
+# ett fel som avslutar skriptet när ErrorActionPreference är Stop, så här gäller Continue.
+function Quiet([scriptblock]$Command) { $ErrorActionPreference = 'Continue'; & $Command 2>$null }
 
 # --- 1. Kontroller ---------------------------------------------------------------------------
 Step 'Kontrollerar GPU och verktyg'
@@ -54,6 +57,10 @@ Step "Kod och tillstånd i $Root"
 if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
 }
+# En kvarlämnad process låser filerna som byts ut nedan och håller porten.
+Get-Process | Where-Object {
+    $_.Path -and ($_.Path.StartsWith("$appDir\", 'OrdinalIgnoreCase') -or $_.Path.StartsWith("$Root\python\", 'OrdinalIgnoreCase'))
+} | Stop-Process -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $appDir, $stateDir | Out-Null
 
 foreach ($item in @('pyproject.toml', 'uv.lock', 'run-service.ps1')) {
@@ -122,14 +129,16 @@ print(HfApi().model_info(sys.argv[1], revision='main').sha)
 
     # Token skapas utan att skrivas ut eller hamna i argv, som i install.sh. Telefonen vägrar
     # tokens som börjar som en leverantörsnyckel (cirka 1 på 32 000), så dra om tills det passar.
+    # Bara enkla citattecken i Python-raderna: Windows PowerShell 5.1 tappar de dubbla på vägen.
     $token = (& $venvPython -c @'
 import secrets
-bad = ("sk-", "sk_", "gsk_", "aiza")
+bad = ('sk-', 'sk_', 'gsk_', 'aiza')
 token = secrets.token_urlsafe(32)
 while token.lower().startswith(bad):
     token = secrets.token_urlsafe(32)
 print(token)
-'@).Trim()
+'@ | Out-String).Trim()
+    if ($token.Length -lt 32) { Fail 'Kunde inte skapa en token.' }
 
     $lines = @(
         "MIO_TRANSCRIPTION_TOKEN=$token"
@@ -164,7 +173,7 @@ if (-not (Test-Path $vocabulary)) {
         '# Egna ord för Mios transkription: namn, platser och facktermer som ofta blir fel.'
         '# Ett ord eller en fras per rad, exakt som det ska stavas (stor och liten bokstav räknas).'
         '# Rader som börjar med # hoppas över. Högst 500 rader används.'
-        '# Starta om efter ändring:  Restart-ScheduledTask -TaskName "Mio Pianissimo"'
+        '# Starta om efter ändring:  Stop-ScheduledTask "Mio Pianissimo"; Start-ScheduledTask "Mio Pianissimo"'
     )
     Write-Host "Skapade $vocabulary (tom ordlista)."
 }
@@ -210,8 +219,9 @@ print(HfApi().model_info(sys.argv[1], revision='main').sha)
 
 # --- 7. Schemalagd aktivitet -----------------------------------------------------------------
 # En riktig Windows-tjänst kräver en SCM-medveten värd (WinSW eller NSSM) och administratörs-
-# rättigheter. Här registreras i stället en aktivitet som startar vid inloggning och startar om
-# var tionde sekund när processen faller, vilket är samma beteende som Restart=on-failure.
+# rättigheter. Här registreras i stället en aktivitet som startar vid inloggning. run-service.ps1
+# startar själv om tjänsten tio sekunder efter ett fel, som Restart=on-failure; aktivitetens egen
+# omstart gäller bara om skriptet inte gick att starta, och Windows tillåter minst en minut.
 Step "Schemalagd aktivitet `"$taskName`""
 $runService = Join-Path $appDir 'run-service.ps1'
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
@@ -219,7 +229,7 @@ $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
     -WorkingDirectory $appDir
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Seconds 10) `
+    -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings `
     -Description 'Mio privat Pianissimo-transkription (MIO-83)' -Force | Out-Null
@@ -228,16 +238,16 @@ Start-ScheduledTask -TaskName $taskName
 # --- 8. Tailscale ----------------------------------------------------------------------------
 Step 'Tailscale'
 if (-not $tailscale) {
-    Write-Host 'Tailscale saknas. Installera det och kör sedan:  tailscale serve --bg http://127.0.0.1:$Port'
+    Write-Host "Tailscale saknas. Installera det och kör sedan:  tailscale serve --bg http://127.0.0.1:$Port"
 }
 else {
-    & $tailscale status *> $null
+    Quiet { & $tailscale status } | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Write-Host 'Tailscale är inte inloggat. Kör:  tailscale up'
         Write-Host "Kör sedan om install.ps1, eller:  tailscale serve --bg http://127.0.0.1:$Port"
     }
     else {
-        $serve = (& $tailscale serve status 2>$null) -join "`n"
+        $serve = (Quiet { & $tailscale serve status }) -join "`n"
         if ($serve -match "127\.0\.0\.1:$Port") {
             Write-Host 'Tailscale Serve pekar redan på tjänsten.'
         }
@@ -259,7 +269,7 @@ while ((Get-Date) -lt $deadline) {
     try {
         $response = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" `
             -Headers @{ Authorization = "Bearer $($conf['MIO_TRANSCRIPTION_TOKEN'])" } -TimeoutSec 10
-        if ($response.ready) { $healthy = $true; break }
+        if ($response.status -eq 'ready') { $healthy = $true; break }
     }
     catch { }
     Start-Sleep -Seconds 5
