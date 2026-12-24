@@ -81,7 +81,10 @@ jobs:
         # Proves the gate reports the checks this host cannot run as SKIPPED, with the reason, and
         # the run as PARTIAL instead of a pass. Swift is skipped by the flag here because the runner
         # has no Swift toolchain; the Swift harnesses run on the PC.
-        run: ./tools/target/debug/mio-verify.exe verify --skip-swift
+        run: |
+          set -euo pipefail
+          ./tools/target/debug/mio-verify.exe verify --skip-swift | tee "$RUNNER_TEMP/grind.log"
+          grep -q "PARTIAL" "$RUNNER_TEMP/grind.log"
         shell: bash
       - name: Lint för Mio Kontroll
         # --all-targets compiles the Windows-only modules and their tests, which nothing else does.

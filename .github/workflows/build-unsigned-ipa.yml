@@ -82,24 +82,21 @@ jobs:
               ;;
             schedule)
               uitester=true diagnostik=true
-              # Skip only when the newest successful nightly both covered this commit and actually
-              # ran the tests. A nightly whose test job was skipped still counts as successful, and
-              # comparing the commit alone let four nights in a row report success without the UI
-              # tests ever running (MIO-63, MIO-65) — the tests went two weeks without a real run.
-              last_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-unsigned-ipa.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0] | select(. != null) | "\(.id) \(.head_sha)"')"
-              last="${last_run#* }"
-              # With no successful nightly yet, there is no run to ask about its jobs: leave
-              # `tested` empty and let the nightly run instead of failing the plan step.
-              tested=""
-              if [[ -n "${last_run%% *}" ]]; then
-                tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${last_run%% *}/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Xcode 27 – tester") | .conclusion] | first // ""')"
-              fi
-              if [[ "$last" == "$GITHUB_SHA" && "$tested" == "success" ]]; then
-                echo "Ingen ny commit sedan senaste nattkörning som faktiskt körde testerna ($last); hoppar över."
-                run=false
-              elif [[ "$last" == "$GITHUB_SHA" ]]; then
-                echo "Samma commit som senaste nattkörningen ($last), men dess testjobb var $tested; kör i stället för att hoppa över."
-              fi
+              # Skip only when an earlier successful nightly of this commit actually ran the tests.
+              # A nightly whose test job was skipped still counts as successful, and comparing the
+              # commit alone let four nights in a row report success without the UI tests ever
+              # running (MIO-63, MIO-65). Every nightly of the commit is asked, not only the newest:
+              # the newest may be one that skipped, and then the same commit was tested again every
+              # second night (MIO-134).
+              nightlies="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-unsigned-ipa.yml/runs?event=schedule&status=success&head_sha=$GITHUB_SHA&per_page=20" --jq '.workflow_runs[].id')"
+              for nightly in $nightlies; do
+                tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$nightly/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Xcode 27 – tester") | .conclusion] | first // ""')"
+                if [[ "$tested" == "success" ]]; then
+                  echo "Nattkörningen $nightly har redan kört testerna på $GITHUB_SHA; hoppar över."
+                  run=false
+                  break
+                fi
+              done
               ;;
             pull_request)
               # Nothing to choose: every PR builds the IPA and runs the unit tests (MIO-93).
