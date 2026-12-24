@@ -1,0 +1,47 @@
+.github/workflows/build-unsigned-ipa.yml
+  s_24c2053db3df0b::t_a35de072b93cb5 85-99
+.github/workflows/verify-windows.yml
+  s_24c2053db3df0b::t_b27a314fe446ab 84-87
+CHANGELOG.md
+  s_24c2053db3df0b::t_db31c3d36e6b82 54
+Mio/Services/MioCloudService.swift
+  s_24c2053db3df0b::t_bf4be40c7ea792 107
+MioTests/MioSimplicityTests.swift
+  s_24c2053db3df0b::t_373c0d68bbd323 120
+docs/DECISIONS.md
+  s_24c2053db3df0b::t_95396d259cba2f 4-12
+server/README.md
+  s_24c2053db3df0b::t_f64b7179ac0ced 256
+server/src/adapters.rs
+  s_24c2053db3df0b::t_838c9a01fadc1c 189-192,219,272-277,387,390-392,427,430-432
+server/src/generation.rs
+  s_24c2053db3df0b::t_e70b4d71806f80 179-181
+server/src/tools.rs
+  s_24c2053db3df0b::t_fa9314add63ef4 269-272
+server/tests/new_providers.rs
+  s_24c2053db3df0b::t_f3a7afbddc159a 239-240,255-260,326,334
+server/tests/parity.rs
+  s_24c2053db3df0b::t_95e258b1970284 169,188-193,201
+server/tests/reasoning_usage.rs
+  s_24c2053db3df0b::t_20de979892371c 395-397,400
+server/tests/server.rs
+  s_24c2053db3df0b::t_f4eac71f6e0f4f 338-342,344
+tools/src/util.rs
+  s_24c2053db3df0b::t_ff60d6d68b68d7 52-56,68,114-115,117,139-143,301-310
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "84efbf54fade177cc6784c233bbfbd8fb10d9351",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
