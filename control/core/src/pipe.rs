@@ -75,8 +75,18 @@ use crate::privileged::MAX_INPUT;
 /// The pipe both ends use. There is one, so the panel has nothing to discover.
 pub const PIPE_NAME: &str = r"\\.\pipe\mio-control";
 
-/// The account the service runs as, and the only one whose answers the panel accepts.
-const LOCAL_SYSTEM: &str = "S-1-5-18";
+/// The service that owns the pipe, as `control/install.ps1 -Tjanst` registers it.
+const SERVICE_NAME: &str = "mio-control-service";
+
+/// Whose answers a client accepts.
+#[derive(Clone, Copy)]
+enum ExpectedServer<'a> {
+    /// The process the service manager runs this service in, as LocalSystem.
+    Service(&'a str),
+    /// A process of this user, which is what a test's own pipe is served by.
+    #[cfg(test)]
+    User(&'a str),
+}
 
 /// Largest header: `Command::to_args`' words, a length and the tabs between them.
 const MAX_ARGUMENTS: usize = 512;
@@ -292,12 +302,12 @@ pub fn parse_answer_header(header: &[u8]) -> Result<(usize, bool), String> {
 
 /// Runs `command` through the service. `Err` is what the panel shows, in Swedish.
 pub fn call(command: &Command, stdin: Option<&[u8]>) -> Result<Vec<u8>, HelperError> {
-    call_at(PIPE_NAME, LOCAL_SYSTEM, command, stdin)
+    call_at(PIPE_NAME, ExpectedServer::Service(SERVICE_NAME), command, stdin)
 }
 
-/// [`call`] against another pipe name and another SID the server must run as, which is how a test
-/// talks to a pipe and a process of its own instead of the installed service.
-pub fn call_at(name: &str, server_as: &str, command: &Command, stdin: Option<&[u8]>) -> Result<Vec<u8>, HelperError> {
+/// [`call`] against another pipe name and another expected server, which is how a test talks to a
+/// pipe and a process of its own instead of the installed service.
+fn call_at(name: &str, expected: ExpectedServer, command: &Command, stdin: Option<&[u8]>) -> Result<Vec<u8>, HelperError> {
     let mut connection = connect(name, CLIENT_WAIT).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => HelperError::Missing,
         // The pipe's access list names the user `install.ps1 -Tjanst` was run as, so this is a stale
@@ -309,7 +319,7 @@ pub fn call_at(name: &str, server_as: &str, command: &Command, stdin: Option<&[u
     })?;
     // Before anything is sent: a pipe name can be taken by any process of the user, so a key or a
     // pairing payload only goes to the service that runs as SYSTEM.
-    connection.verify_server(server_as).map_err(HelperError::Failed)?;
+    connection.verify_server(expected).map_err(HelperError::Failed)?;
     connection.begin_phase();
     connection
         .write_all(&encode_request(command, stdin))
@@ -632,21 +642,24 @@ impl Connection {
     }
 
     /// Whether the process on the other end is the service. A pipe name can be taken by any process
-    /// of the user, so the answer is only worth as much as who sent it: SYSTEM, and nothing else.
-    fn verify_server(&self, expected: &str) -> Result<(), String> {
-        // SAFETY: reads the peer's process id from a connected pipe handle.
-        unsafe {
-            let mut pid = 0u32;
-            if GetNamedPipeServerProcessId(self.handle, &mut pid) == 0 {
-                return Err("Kunde inte läsa vilken process som svarade på röret.".to_owned());
-            }
-            match crate::platform::windows::process_sid_text(pid) {
-                Some(sid) if sid.eq_ignore_ascii_case(expected) => Ok(()),
-                _ => Err(format!(
-                    "Något annat än tjänsten svarade på {PIPE_NAME}, så inget skickades. Stoppa det som lyssnar där."
-                )),
-            }
+    /// of the user, so the answer is only worth as much as who sent it. The service manager says
+    /// which process is the service; the process itself cannot be asked, see
+    /// [`system_service_process`](crate::platform::windows::system_service_process).
+    fn verify_server(&self, expected: ExpectedServer) -> Result<(), String> {
+        let mut pid = 0u32;
+        // SAFETY: reads the peer's process id from a connected pipe handle, into a local.
+        if unsafe { GetNamedPipeServerProcessId(self.handle, &mut pid) } == 0 {
+            return Err("Kunde inte läsa vilken process som svarade på röret.".to_owned());
         }
+        let known = match expected {
+            ExpectedServer::Service(name) => crate::platform::windows::system_service_process(name) == Some(pid),
+            #[cfg(test)]
+            ExpectedServer::User(sid) => crate::platform::windows::process_sid_text(pid).is_some_and(|text| text.eq_ignore_ascii_case(sid)),
+        };
+        if known {
+            return Ok(());
+        }
+        Err(format!("Något annat än tjänsten svarade på {PIPE_NAME}, så inget skickades. Stoppa det som lyssnar där."))
     }
 
     /// Whether this client may be served: its own token must be the user the installer named, it
@@ -943,7 +956,7 @@ mod tests {
                 let mut connection = server.accept().expect("a client").expect("not stopping");
                 connection.serve(&served, &client, &handler).expect("served");
             });
-            let refused = call_at(&pipe, &user, &Command::ReadVocabulary, None).expect_err("refused");
+            let refused = call_at(&pipe, ExpectedServer::User(&user), &Command::ReadVocabulary, None).expect_err("refused");
             assert!(refused.to_string().contains("tog inte emot anropet"), "{refused}");
             service.join().expect("the service thread");
             return;
@@ -958,7 +971,7 @@ mod tests {
             connection.serve(&served, &client, &handler).expect("served");
         });
         // The service thread makes the instance, so the client may be early.
-        assert_eq!(call_at(&pipe, &user, &Command::WriteVocabulary, Some(b"abc")).expect("an answer"), b"ord 3 write");
+        assert_eq!(call_at(&pipe, ExpectedServer::User(&user), &Command::WriteVocabulary, Some(b"abc")).expect("an answer"), b"ord 3 write");
         service.join().expect("the service thread");
 
         // A command the handler refuses is an answer with the Swedish message in it, not a broken
@@ -970,7 +983,7 @@ mod tests {
             let mut connection = server.accept().expect("a client").expect("not stopping");
             connection.serve(&served, &client, &handler).expect("served");
         });
-        let error = call_at(&pipe, &user, &Command::TrialModel { provider: "groq", model: "fails".to_owned() }, None).expect_err("refused");
+        let error = call_at(&pipe, ExpectedServer::User(&user), &Command::TrialModel { provider: "groq", model: "fails".to_owned() }, None).expect_err("refused");
         assert!(error.to_string().contains("Nej."), "{error}");
         service.join().expect("the service thread");
 
@@ -984,12 +997,12 @@ mod tests {
             let mut connection = server.accept().expect("a client").expect("not stopping");
             connection.serve("S-1-5-18", &client, &nobody).expect("served");
         });
-        let refused = call_at(&pipe, &user, &Command::ReadVocabulary, None).expect_err("refused");
+        let refused = call_at(&pipe, ExpectedServer::User(&user), &Command::ReadVocabulary, None).expect_err("refused");
         assert!(refused.to_string().contains("tog inte emot anropet"), "{refused}");
         service.join().expect("the service thread");
 
         // The other direction: a pipe of the user's own is not the service, and the panel sends it
-        // nothing. Here the server does run as the user, so the client that expects SYSTEM is the
+        // nothing. Here the server does run as the user, so the client that expects the service is the
         // one that says no. Who answers is checked, not only who is let in.
         let server = Server::at(&pipe, &user, stop_event()).expect("the access list");
         let heard = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1004,7 +1017,7 @@ mod tests {
             };
             connection.serve(&served, &client, &quiet).expect("served");
         });
-        let wrong = call_at(&pipe, LOCAL_SYSTEM, &Command::ReadVocabulary, None).expect_err("refused");
+        let wrong = call_at(&pipe, ExpectedServer::Service(SERVICE_NAME), &Command::ReadVocabulary, None).expect_err("refused");
         assert!(wrong.to_string().contains("Något annat än tjänsten"), "{wrong}");
         service.join().expect("the service thread");
         assert!(!heard.load(std::sync::atomic::Ordering::SeqCst), "the handler was reached");
@@ -1016,6 +1029,28 @@ mod tests {
         // SAFETY: `stop` came from `stop_event` above and is still open.
         assert!(unsafe { request_stop(stop) });
         assert!(server.accept().expect("no error").is_none());
+    }
+
+    /// The check against a real LocalSystem service, which no pipe of a test's own can stand in for:
+    /// a test server runs as the user, and the old check passed there while it refused the installed
+    /// service every time (MIO-109). The task scheduler runs as LocalSystem on every Windows.
+    #[test]
+    fn a_system_service_is_known_by_the_service_manager() {
+        let process = crate::platform::windows::system_service_process("Schedule").expect("the task scheduler's process");
+        assert_ne!(process, std::process::id());
+        // A service that runs as another account, and one that does not exist, are nobody's process.
+        assert_eq!(crate::platform::windows::system_service_process("Dnscache"), None);
+        assert_eq!(crate::platform::windows::system_service_process("mio-finns-inte"), None);
+    }
+
+    /// The panel's own check against the installed service. It connects and sends nothing. Run it by
+    /// hand, not elevated, on a computer where `control/install.ps1 -Tjanst` has run:
+    /// `cargo test -p mio-control-core the_installed_service -- --ignored`.
+    #[test]
+    #[ignore = "needs the installed mio-control-service"]
+    fn the_installed_service_is_accepted() {
+        let connection = connect(PIPE_NAME, CLIENT_WAIT).expect("the service's pipe");
+        connection.verify_server(ExpectedServer::Service(SERVICE_NAME)).expect("the service");
     }
 
     /// An argument that is not a SID, or one carrying more than a SID, has no access list here.
@@ -1109,7 +1144,7 @@ mod tests {
             let mut connection = server.accept().expect("a client").expect("not stopping");
             connection.serve(&served, &registration, &nobody).expect("served");
         });
-        let refused = call_at(&pipe, &user, &Command::ReadVocabulary, None).expect_err("refused");
+        let refused = call_at(&pipe, ExpectedServer::User(&user), &Command::ReadVocabulary, None).expect_err("refused");
         if crate::platform::windows::current_session() == Some(0) {
             // A runner in session 0 is refused by the session guard before the image check.
             assert!(refused.to_string().contains("tog inte emot anropet"), "{refused}");
