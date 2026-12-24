@@ -103,7 +103,9 @@ fn the_guide_moves_on_when_the_chosen_step_is_done(cx: &mut TestAppContext) {
     cx.update(|cx| status.update(cx, |status, cx| status.apply(with_gateway.clone(), cx)));
     step(cx, handle, |window, _| assert_eq!(window.find("setup-step").label(), Some("AI-leverantör: inte klart")));
     step(cx, handle, |window, cx| window.click(choose(1), cx));
-    cx.update(|cx| status.update(cx, |status, cx| status.apply(with_gateway, cx)));
+    // Another reading, different and still with the gateway done, reaches the guide's observer.
+    let another = Overview { transcription_unit: UnitState::Starting, ..with_gateway };
+    cx.update(|cx| status.update(cx, |status, cx| status.apply(another, cx)));
     step(cx, handle, |window, _| assert_eq!(window.find("setup-step").label(), Some("AI-gatewayen: klart")));
 }
 

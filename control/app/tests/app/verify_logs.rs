@@ -93,12 +93,20 @@ fn verification_streams_its_output_then_shows_the_receipt(cx: &mut TestAppContex
     });
 }
 
-/// Closing the window to the tray must not lose a run that took 20 minutes.
+/// Closing the window to the tray while a run is going must lose neither its output nor its result.
 #[gpui_kit::test]
-fn a_finished_verification_is_still_there_in_the_next_window(cx: &mut TestAppContext) {
+fn a_verification_goes_on_while_the_window_is_closed(cx: &mut TestAppContext) {
     let (first, _) = open(cx, Page::Verify);
-    step(cx, first, |window, cx| window.click("run-verify", cx));
-    step(cx, first, |window, _| window.remove_window());
+    // The click only queues the run: nothing is parked before the window is gone, so the whole run
+    // happens without one.
+    cx.update_window(first, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("run-verify", cx);
+        window.remove_window();
+    })
+    .unwrap();
+    assert!(cx.update(|cx| mio_control::verify::page(cx).read(cx).is_running()), "the run is not finished when the window closes");
+    cx.run_until_parked();
     let status = cx.update(|cx| cx.new(|_| StatusModel::default()));
     let (second, shell) = cx.update(|cx| {
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| Shell::new(status, window, cx))).expect("open test window")

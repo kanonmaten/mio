@@ -76,6 +76,10 @@ impl VerifyPage {
         Self { output: Vec::new(), running: None, finished: None, receipt: (backend(cx).receipt)() }
     }
 
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+
     fn start(&mut self, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
