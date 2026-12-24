@@ -36,7 +36,8 @@ final class AudioReliabilityTests: XCTestCase {
         let fixture = AudioPipelineFixture(now: 910, capturedAt: 910, stamps: stamps)
         let pipeline = fixture.pipeline()
         _ = try await pipeline.start()
-        await waitUntil { fixture.diagnostics.expired.count == 1 }
+        // Both, since the tap after the sleep is converted later and on its own turn.
+        await waitUntil { fixture.diagnostics.expired.count == 1 && !fixture.diagnostics.conversions.isEmpty }
         await settle()
         XCTAssertTrue(fixture.events.gaps.contains { $0.reason.contains("löpa ut") },
                       "the tap from before the sleep becomes a visible gap")
