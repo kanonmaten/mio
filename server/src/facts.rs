@@ -8,7 +8,8 @@
 //! number ("hälften" for "50 procent") fails, which drops a true hint now and then but never
 //! passes a wrong number. Spoken numbers in the quote count ("tjugo" is 20, "två tusen" is 2000,
 //! "två komma fem" is 2.5, "tredje" is 3), since the transcript writes what was said. A number is
-//! always compared whole: 5,2 never matches a quote that says 2,5.
+//! always compared whole: 5,2 never matches a quote that says 2,5. A clock time ("14.30" or
+//! "14:30") also matches the same time written the other way or said as "fjorton trettio".
 
 /// Number words that add their value: 0 to 19.
 const UNITS: [(&str, u64); 21] = [
@@ -19,10 +20,10 @@ const UNITS: [(&str, u64); 21] = [
 const TENS: [(&str, u64); 8] = [
     ("tjugo", 20), ("trettio", 30), ("fyrtio", 40), ("femtio", 50), ("sextio", 60), ("sjuttio", 70), ("åttio", 80), ("nittio", 90),
 ];
-const ORDINALS: [(&str, u64); 20] = [
+const ORDINALS: [(&str, u64); 21] = [
     ("första", 1), ("andra", 2), ("tredje", 3), ("fjärde", 4), ("femte", 5), ("sjätte", 6), ("sjunde", 7), ("åttonde", 8),
     ("nionde", 9), ("tionde", 10), ("elfte", 11), ("tolfte", 12), ("trettonde", 13), ("fjortonde", 14), ("femtonde", 15),
-    ("sextonde", 16), ("sjuttonde", 17), ("artonde", 18), ("nittonde", 19), ("tjugonde", 20),
+    ("sextonde", 16), ("sjuttonde", 17), ("artonde", 18), ("nittonde", 19), ("tjugonde", 20), ("trettionde", 30),
 ];
 const WEEKDAYS: [&str; 7] = ["måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag"];
 const MONTHS: [&str; 12] = ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"];
@@ -179,18 +180,18 @@ impl Spoken {
     }
 }
 
-/// Every number in a text as compared. In a quote (`quote`) ordinals count, and "en" or "ett"
-/// count too; in the text they are ordinary words ("en sammanfattning", "den andra delen").
-/// "komma" between two numbers makes a decimal ("två komma fem" is 2.5).
-fn numbers(words: &[Word], quote: bool) -> Vec<String> {
-    /// What the words say about numbers, in order, before decimals and signs are put together.
-    enum Piece {
-        Number(String),
-        Comma,
-        Minus,
-        /// Anything else, including a sentence boundary: no number continues across it.
-        Break,
-    }
+/// What the words say about numbers, in order, before decimals and signs are put together.
+enum Piece {
+    Number(String),
+    Comma,
+    Minus,
+    /// Anything else, including a sentence boundary: no number continues across it.
+    Break,
+}
+
+/// The numbers of a text in order. In a quote (`quote`) ordinals count, and "en" or "ett" count
+/// too; in the text they are ordinary words ("en sammanfattning", "den andra delen").
+fn pieces(words: &[Word], quote: bool) -> Vec<Piece> {
     let mut pieces = Vec::new();
     let mut spoken = Spoken::default();
     let flush = |spoken: &mut Spoken, pieces: &mut Vec<Piece>| {
@@ -229,6 +230,12 @@ fn numbers(words: &[Word], quote: bool) -> Vec<String> {
         }
     }
     flush(&mut spoken, &mut pieces);
+    pieces
+}
+
+/// Every number in a text as compared. "komma" between two numbers makes a decimal ("två komma
+/// fem" is 2.5).
+fn numbers(pieces: &[Piece]) -> Vec<String> {
     // "två komma fem" is 2.5 and "noll komma noll fem" is 0.05: every number after "komma" adds
     // its digits to the decimals, so leading zeros stay. "minus fem" is -5.
     let mut found = Vec::new();
@@ -262,6 +269,45 @@ fn numbers(words: &[Word], quote: bool) -> Vec<String> {
     found
 }
 
+/// The clock times written in a text, "14.30" or "14:30", with their place in it. The minutes
+/// have two digits, so "2.5" is never a time, and a part of a longer number ("2026.12.24") is not.
+fn written_times(text: &str) -> Vec<(std::ops::Range<usize>, u64, u64)> {
+    let bytes = text.as_bytes();
+    let digit = |index: usize| bytes.get(index).is_some_and(u8::is_ascii_digit);
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if !digit(index) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        // The whole run of digits and separators between digits is one candidate.
+        while digit(index) || (matches!(bytes.get(index), Some(b'.' | b':' | b',')) && digit(index + 1)) {
+            index += 1;
+        }
+        let negative = text[..start].ends_with(['-', '−'])
+            && !text[..start].trim_end_matches(['-', '−']).ends_with(char::is_alphanumeric);
+        let Some((hour, minute)) = text[start..index].split_once(['.', ':']) else { continue };
+        if negative || hour.len() > 2 || minute.len() != 2 {
+            continue;
+        }
+        if let (Ok(hour @ 0..=23), Ok(minute @ 0..=59)) = (hour.parse(), minute.parse()) {
+            found.push((start..index, hour, minute));
+        }
+    }
+    found
+}
+
+/// Whether a quote says a time as numbers right after each other: "fjorton trettio", or "fjorton
+/// noll fem" for 14.05. "Fjorton och trettio" is two numbers.
+fn says_time(quote: &[Piece], hour: u64, minute: u64) -> bool {
+    let is = |piece: Option<&Piece>, value: u64| matches!(piece, Some(Piece::Number(number)) if *number == value.to_string());
+    (0..quote.len()).any(|index| is(quote.get(index), hour)
+        && (is(quote.get(index + 1), minute)
+            || minute < 10 && is(quote.get(index + 1), 0) && is(quote.get(index + 2), minute)))
+}
+
 /// A word that names a weekday or a month ("fredagen", "fredags", "mars"), as its base form.
 fn calendar_word(word: &str) -> Option<&'static str> {
     WEEKDAYS.iter().find(|day| word.starts_with(*day)).or_else(|| MONTHS.iter().find(|month| word == **month)).copied()
@@ -276,13 +322,23 @@ fn name_stem(word: &str) -> &str {
 /// True when every number, weekday, month and name in `text` is also in `quote`.
 pub fn follow_quote(text: &str, quote: &str) -> bool {
     let quote_words = words(quote);
-    let quote_numbers = numbers(&quote_words, true);
+    let quote_pieces = pieces(&quote_words, true);
+    let quote_numbers = numbers(&quote_pieces);
     let quote_text: Vec<&str> = quote_words.iter().filter_map(|word| match word {
         Word::Text { lower, .. } => Some(lower.as_str()),
         Word::Digits(_) | Word::Pause => None,
     }).collect();
-    let text_words = words(text);
-    if !numbers(&text_words, false).iter().all(|value| quote_numbers.contains(value)) {
+    // A time the quote also says is settled here. Any other stays and is compared as a number.
+    let quote_times = written_times(quote);
+    let mut rest = text.to_owned();
+    for (place, hour, minute) in written_times(text).into_iter().rev() {
+        if quote_times.iter().any(|(_, h, m)| (*h, *m) == (hour, minute)) || says_time(&quote_pieces, hour, minute) {
+            // An ordinary word, so a name right after the time is still checked.
+            rest.replace_range(place, " klockslag ");
+        }
+    }
+    let text_words = words(&rest);
+    if !numbers(&pieces(&text_words, false)).iter().all(|value| quote_numbers.contains(value)) {
         return false;
     }
     text_words.iter().all(|word| {
@@ -324,7 +380,27 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_time_matches_the_same_time_only() {
+        for quote in ["provet börjar fjorton trettio", "provet börjar 14:30", "provet börjar 14.30"] {
+            assert!(follow_quote("Provet börjar 14.30.", quote), "{quote}");
+            assert!(follow_quote("Provet börjar kl. 14:30.", quote), "{quote}");
+            assert!(!follow_quote("Provet börjar 14.45.", quote), "{quote}");
+            assert!(!follow_quote("Provet börjar 15.30.", quote), "{quote}");
+        }
+        assert!(follow_quote("Provet är 13.00-14.30.", "provet är tretton noll noll till fjorton trettio"));
+        assert!(follow_quote("Bussen går 8.05.", "bussen går åtta noll fem"));
+        assert!(follow_quote("Provet börjar 14.00.", "provet börjar klockan fjorton"));
+        assert!(!follow_quote("Provet börjar 14.30.", "gör uppgift fjorton och trettio"));
+        assert!(!follow_quote("Provet börjar 14.30.", "provet börjar klockan fjorton"));
+        assert!(!follow_quote("Koncentrationen är 5.2 procent.", "koncentrationen är 2.5 procent"));
+        assert!(!follow_quote("Provet är 14.30 med Anna.", "provet är fjorton trettio med Karin"));
+        assert!(!follow_quote("14.30 Anna redovisar.", "fjorton trettio ska Karin redovisa"));
+    }
+
+    #[test]
     fn the_same_facts_in_other_words_pass() {
+        assert!(follow_quote("Provet är den 30 november.", "provet är den trettionde november"));
+        assert!(follow_quote("Provet är den 31 oktober.", "provet är den trettioförsta oktober"));
         assert!(follow_quote("Provet är på fredag.", "provet blir nu på fredagen"));
         assert!(follow_quote("20 % av 50 är 10.", "tjugo procent av femtio är tio"));
         assert!(follow_quote("Provet är den 3 december.", "provet är den tredje december"));
