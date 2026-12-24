@@ -291,6 +291,110 @@ final class MioDirectNoteTests: XCTestCase {
         XCTAssertEqual(feedback, [.saved])
     }
 
+    /// Parts of one stretch of listening: every part but the last was cut while she kept talking.
+    private func cutSpeech(_ texts: [String], pause: TimeInterval = 0.4, lastContinues: Bool = false) -> [TranscriptSegment] {
+        var start = Date.now.addingTimeInterval(-60)
+        return texts.enumerated().map { index, text in
+            var segment = TranscriptSegment(createdAt: start, audioStartedAt: start, audioEndedAt: start.addingTimeInterval(8),
+                                            text: text, containsMio: MioWakeWordDetector.containsWakeWord(in: text))
+            if index < texts.count - 1 || lastContinues { segment.speechContinues = true }
+            start = start.addingTimeInterval(8 + pause)
+            return segment
+        }
+    }
+
+    func testAnInstructionCutByAPauseIsReadAsOne() {
+        let read = { (segments: [TranscriptSegment]) in MioDirectCommandGrammar.instructionText(at: 0, in: segments) }
+        for (texts, joined) in [
+            (["Vi går nu. Mio,", "kom ihåg att köpa mjölk. Ska vi gå?"], "Vi går nu. Mio kom ihåg att köpa mjölk"),
+            (["Mio, kom", "ihåg att köpa mjölk."], "Mio, kom ihåg att köpa mjölk"),
+            (["Mio, kom ihåg.", "Att köpa mjölk."], "Mio, kom ihåg Att köpa mjölk"),
+            (["Mio, kom ihåg att", "köpa mjölk."], "Mio, kom ihåg att köpa mjölk"),
+            (["Mio, kom ihåg att lämna in uppsatsen", "på fredag klockan 14. Hej."],
+             "Mio, kom ihåg att lämna in uppsatsen på fredag klockan 14"),
+        ] {
+            XCTAssertEqual(read(cutSpeech(texts)), joined, texts[0])
+            XCTAssertNil(read(cutSpeech([texts[0]], lastContinues: true)), "waits for the rest: \(texts[0])")
+            XCTAssertEqual(read(cutSpeech([texts[0]])), texts[0], "nothing more was said: \(texts[0])")
+            XCTAssertEqual(read(cutSpeech(texts, pause: 5)), texts[0], "too long a pause: \(texts[0])")
+        }
+        for texts in [["Mio, kom ihåg att köpa mjölk.", "På fredag ska vi på bio."], ["Jag såg Mio", "kom ihåg det"],
+                      ["Vi ses sen", "på fredag"], ["Mio, kom ihåg att", "Mio, kom ihåg att köpa mjölk."]] {
+            XCTAssertEqual(read(cutSpeech(texts, lastContinues: true)), texts[0], "left as it was: \(texts[0])")
+        }
+    }
+
+    @MainActor
+    func testAnInstructionCutByAPauseIsSavedWithItsDay() async throws {
+        let reminders = FakeReminders()
+        let f = try await makeFixture(reminders)
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        var feedback: [MioDirectFeedback] = []
+        f.capture.directFeedback = { feedback.append($0) }
+        let parts = cutSpeech(["Mio, kom ihåg att lämna in uppsatsen", "i övermorgon klockan 14."])
+        var session = MioSession(startedAt: .now.addingTimeInterval(-60), transcripts: [parts[0]])
+        f.capture.currentSession = session
+        f.capture.onFinalizedTranscript?(session)
+        for _ in 0..<2_000 { await Task.yield() }
+        XCTAssertTrue(reminders.saved.isEmpty, "the rest is still being transcribed")
+        session.transcripts.append(parts[1])
+        f.capture.currentSession = session
+        f.capture.onFinalizedTranscript?(session)
+        for _ in 0..<20_000 { if !feedback.isEmpty { break }; await Task.yield() }
+        XCTAssertEqual(feedback, [.saved])
+        XCTAssertEqual(reminders.saved.count, 1)
+        XCTAssertEqual(reminders.saved.first?.hasTime, true)
+        let due = try XCTUnwrap(reminders.saved.first?.dueDate)
+        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: .now),
+                                                   to: Calendar.current.startOfDay(for: due)).day
+        XCTAssertEqual(days, 2)
+        XCTAssertEqual(Calendar.current.component(.hour, from: due), 14)
+    }
+
+    /// The other half can be lost, for example when the PC stops answering. Then the half that
+    /// came is read as it is, both from the button and when listening ends.
+    @MainActor
+    func testAWaitingInstructionIsReadWhenNothingMoreComes() async throws {
+        let reminders = FakeReminders()
+        let f = try await makeFixture(reminders)
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let session = MioSession(startedAt: .now.addingTimeInterval(-60),
+                                 transcripts: cutSpeech(["Mio, kom ihåg att köpa mjölk"], lastContinues: true))
+        f.capture.currentSession = session
+        f.capture.onFinalizedTranscript?(session)
+        for _ in 0..<2_000 { await Task.yield() }
+        XCTAssertTrue(reminders.saved.isEmpty)
+        let outcome = await f.workflow.detectDirectCommands(in: session)
+        XCTAssertEqual(outcome, .success)
+        XCTAssertEqual(reminders.saved.map(\.title), ["Köpa mjölk"])
+    }
+
+    @MainActor
+    func testAWaitingInstructionSurvivesAnInterruptionAndIsReadWhenListeningEnds() async throws {
+        for (text, saved, expected) in [("Mio, kom ihåg att köpa mjölk", ["Köpa mjölk"], MioDirectFeedback.saved),
+                                        ("Mio, kom ihåg att", [], .notUnderstood)] {
+            let reminders = FakeReminders()
+            let f = try await makeFixture(reminders)
+            defer { try? FileManager.default.removeItem(at: f.root) }
+            var feedback: [MioDirectFeedback] = []
+            f.capture.directFeedback = { feedback.append($0) }
+            let session = MioSession(startedAt: .now.addingTimeInterval(-60), transcripts: cutSpeech([text], lastContinues: true))
+            f.capture.currentSession = session
+            f.capture.onFinalizedTranscript?(session)
+            f.capture.onCaptureStateChanged?(.interrupted)
+            for _ in 0..<2_000 { await Task.yield() }
+            XCTAssertTrue(reminders.saved.isEmpty, "the rest can still arrive: \(text)")
+            XCTAssertTrue(feedback.isEmpty, text)
+            f.capture.onCaptureStateChanged?(.stopping)
+            f.capture.onCaptureStateChanged?(.paused)
+            for _ in 0..<20_000 { if !feedback.isEmpty { break }; await Task.yield() }
+            f.capture.onCaptureStateChanged?(.off)
+            for _ in 0..<2_000 { await Task.yield() }
+            XCTAssertEqual(feedback, [expected], "once: \(text)")
+            XCTAssertEqual(reminders.saved.map(\.title), saved)
+        }
+    }
+
     /// A reminder for a time that has passed would never ring, so it waits for her (MIO-112).
     @MainActor
     func testAnUnreadableTimeWaitsUnderForslag() async throws {

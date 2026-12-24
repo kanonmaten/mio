@@ -105,6 +105,44 @@ enum MioDirectCommandGrammar {
         }
     }
 
+    // "Mio", "Hej. Mio," or "Mio, kom" with nothing after it: the phrase itself was cut in two.
+    private static let cutAddressPattern = #"(?:^|[.!?\n])[\s"'“”«»(—–-]*mio\b[\s,.:;!)–—-]*(?:kom\b)?[\s,.:;!–—-]*$"#
+
+    /// Whether the text ends inside a direct instruction: in the wake phrase, right after it, or in
+    /// a sentence that has not ended.
+    static func endsInsideInstruction(_ text: String) -> Bool {
+        if matches(cutAddressPattern, text.lowercased(with: swedish)) { return true }
+        guard let last = addresses(in: text).last else { return false }
+        let tail = String(text[last.range.upperBound...])
+        return parseCommand(tail, phrase: last.phrase, now: .now, calendar: .current) == .notUnderstood
+            || firstSentence(of: tail) == tail
+    }
+
+    /// The text in which the instructions of `segments[index]` are read, or nil while the part that
+    /// completes the last one is still on its way. Audio is cut at a pause after eight seconds of
+    /// listening, so a pause inside "Mio, kom ihåg …" leaves the end of it in the next part.
+    static func instructionText(at index: Int, in segments: [TranscriptSegment]) -> String? {
+        let segment = segments[index]
+        let text = segment.displayText
+        guard segment.speechContinues == true, endsInsideInstruction(text) else { return text }
+        guard index + 1 < segments.count else { return nil }
+        let next = segments[index + 1]
+        let rest = next.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Speech began within a second after the cut; anything later is another sentence. She may
+        // also start over, and then the next part holds the whole instruction.
+        guard next.audioStartedAt.timeIntervalSince(segment.audioEndedAt) <= maximumPause,
+              addresses(in: firstSentence(of: rest)).isEmpty else { return text }
+        return trimmedEnd(text) + " " + firstSentence(of: rest)
+    }
+
+    private static let maximumPause: TimeInterval = 2
+
+    /// Whether Mio was addressed in the texts without anything in them that could be used.
+    static func understandsNothing(in texts: [String]) -> Bool {
+        let parses = texts.flatMap { parse($0) }
+        return !parses.isEmpty && parses.allSatisfy { $0 == .notUnderstood }
+    }
+
     private static func addresses(in text: String) -> [(phrase: MioWakePhrase, range: Range<String.Index>)] {
         guard let address = try? NSRegularExpression(pattern: addressPattern, options: [.caseInsensitive]) else { return [] }
         return address.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
@@ -378,4 +416,15 @@ struct MioDirectNoteTally: Codable, Equatable, Sendable {
     }
 
     static func reset(in defaults: UserDefaults) { defaults.removeObject(forKey: key) }
+}
+
+extension MioSession {
+    /// The session as it is read once no more speech is on its way, so an instruction that was
+    /// waiting for its second half is read as far as it got.
+    var withNoSpeechToCome: MioSession {
+        guard transcripts.last?.speechContinues == true else { return self }
+        var session = self
+        session.transcripts[session.transcripts.count - 1].speechContinues = nil
+        return session
+    }
 }

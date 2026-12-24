@@ -63,6 +63,9 @@ struct TranscriptSegment: Identifiable, Codable, Hashable, Sendable {
     /// Server speaker number (1–4) for this turn; nil in older data or without labels.
     /// Part of the original evidence; display names live in `MioSession.speakerNames`.
     var speaker: Int? = nil
+    /// True when speech was heard within a second after this part was cut, so the next part
+    /// carries on. Only used to read a direct instruction that a short pause split (MIO-119).
+    var speechContinues: Bool? = nil
 
     init(
         id: UUID = UUID(),

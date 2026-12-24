@@ -52,6 +52,8 @@ final class TranscriptionTests: XCTestCase {
         let result = reply([.init(text: "vänster", start: 0.1, end: 0.5), .init(text: "kärna", start: 1.1, end: 1.4),
                             .init(text: "höger", start: 2.1, end: 2.5)])
         XCTAssertEqual(try result.validatedWords(for: chunk).map(\.text), ["kärna"])
+        XCTAssertTrue(result.speechContinues(after: chunk), "a word in the second after the core")
+        XCTAssertFalse(reply([.init(text: "kärna", start: 1.1, end: 1.4)]).speechContinues(after: chunk))
         XCTAssertThrowsError(try reply([], id: UUID()).validatedWords(for: chunk))
         XCTAssertThrowsError(try reply([.init(text: "fel", start: -1, end: 1)]).validatedWords(for: chunk))
         XCTAssertThrowsError(try reply([.init(text: "fel", start: 0, end: .infinity)]).validatedWords(for: chunk))

@@ -525,8 +525,10 @@ final class MioWorkflowCoordinator {
     /// Local detection of "Mio, kom ihåg/notera" in a session, for both the automatic path after
     /// each finalized segment and the "Hitta lokala Mio-förslag" button, so a direct instruction
     /// is saved at once with Ångra either way instead of waiting under Förslag for a Ja.
-    func detectDirectCommands(in session: MioSession) async -> MioOperationOutcome {
-        await enqueue { [self] in
+    /// While Mio listens, an instruction cut by a short pause waits for the part that completes it.
+    func detectDirectCommands(in session: MioSession, whileListening: Bool = false) async -> MioOperationOutcome {
+        let session = whileListening ? session : session.withNoSpeechToCome
+        return await enqueue { [self] in
             guard capture.session(id: session.id) != nil, !maintenance.recoveryBlocked else { return .cancelled }
             let detection = await assistant.detectDirectCommands(in: session)
             // Vibrate only after direct address, never for proposals AI picks up.
@@ -885,7 +887,7 @@ final class MioWorkflowCoordinator {
                [.listening, .stopping, .interrupted].contains(capture.runState) || endingEverydaySessionID == session.id {
                 analysis.observe(session, assistant: assistant)
             }
-            automatically { [weak self] in _ = await self?.detectDirectCommands(in: session) }
+            automatically { [weak self] in _ = await self?.detectDirectCommands(in: session, whileListening: true) }
         }
         capture.onLessonFinished = { [weak self] session in
             guard let self else { return }
@@ -924,7 +926,22 @@ final class MioWorkflowCoordinator {
             let final = endingEverydaySessionID.flatMap { capture.session(id: $0) }
                 ?? capture.currentSession.flatMap { $0.isLesson ? nil : $0 }
             analysis.finishEveryday(final, assistant: assistant)
+            // Speech captured before an interruption can still arrive, so there an instruction that
+            // a pause split keeps waiting for its second half.
+            if state != .interrupted, let final { readWaitingInstruction(in: final, vibrates: endingEverydaySessionID != nil) }
             endingEverydaySessionID = nil
+        }
+    }
+
+    /// Reads an instruction whose second half never came as far as it got, once no more speech is
+    /// on its way. `vibrates` is true only for the end of listening itself, never for a later state.
+    private func readWaitingInstruction(in session: MioSession, vibrates: Bool) {
+        let last = session.transcripts.count - 1
+        guard last >= 0, MioDirectCommandGrammar.instructionText(at: last, in: session.transcripts) == nil else { return }
+        if MioDirectCommandGrammar.understandsNothing(in: [session.transcripts[last].displayText]) {
+            if vibrates { capture.directFeedback(.notUnderstood) }
+        } else {
+            automatically { [weak self] in _ = await self?.detectDirectCommands(in: session) }
         }
     }
 
