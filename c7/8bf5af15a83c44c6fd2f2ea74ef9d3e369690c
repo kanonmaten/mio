@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_6a10690dc7c23e 30
+Mio/MioViewModel.swift
+  s_24c2053db3df0b::t_11779b0e011829 80-82,176,195,208-210,1296-1297
+Mio/MioWorkflowCoordinator.swift
+  s_24c2053db3df0b::t_eac887a6c65ebb 778-779
+MioTests/MioEverydayCaptureTests.swift
+  s_24c2053db3df0b::t_a8ebd22b06873e 168-194
+MioTests/MioWorkflowTests.swift
+  s_24c2053db3df0b::t_326b313719475e 363-393
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c78bf5af15a83c44c6fd2f2ea74ef9d3e369690c",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
