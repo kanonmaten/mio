@@ -1,4 +1,4 @@
-# Startar Pianissimo-tjänsten på Windows: läser konfigurationen, sätter miljön och kör uvicorn.
+﻿# Startar Pianissimo-tjänsten på Windows: läser konfigurationen, sätter miljön och kör uvicorn.
 # Skriptet startar om uvicorn tio sekunder efter ett fel, vilket är samma avtal som
 # Restart=on-failure i systemd-enheten: appen avslutar sig själv med kod 1 när den vill bli
 # omstartad (se mio_transcription/app.py). Schemaläggaren kan inte göra det: den väntar minst en

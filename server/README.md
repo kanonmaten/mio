@@ -65,7 +65,7 @@ Loggen innehåller aldrig frågor, svar, nycklar eller tokens.
 
 Samma program och samma `gateway.env` som på Linux, men tjänsten startas av Windows tjänsthanterare (SCM) i stället för systemd (MIO-82). Skripten ligger bredvid de andra: `install.ps1` och `mio-pair.ps1`. Ingen bash behövs.
 
-Datorn behöver Windows 11, [Rust](https://rustup.rs) 1.88 eller senare, CMake på `PATH`, Visual Studio 2022 med "Desktop development with C++" (MSVC-länkaren) och [Tailscale](https://tailscale.com/download/windows) inloggat. CMake krävs för att TLS-biblioteket `aws-lc-rs` bygger sin C-kod (MIO-54), alltså samma kvanttåliga TLS som på Linux. Skriptet installerar ingenting själv: det kontrollerar verktygen och säger vad som saknas.
+Datorn behöver Windows 11, [Rust](https://rustup.rs) 1.88 eller senare, Visual Studio 2022 med "Desktop development with C++" (MSVC-länkaren) och [Tailscale](https://tailscale.com/download/windows) inloggat. TLS-biblioteket `aws-lc-rs` bygger sin C-kod med samma verktyg (MIO-54), alltså samma kvanttåliga TLS som på Linux. Skriptet installerar ingenting själv: det kontrollerar verktygen och säger vad som saknas.
 
 1. Kör i en PowerShell **som administratör**, från repot:
 
@@ -75,7 +75,7 @@ Datorn behöver Windows 11, [Rust](https://rustup.rs) 1.88 eller senare, CMake p
 
    Windows PowerShell vägrar som standard köra skriptfiler. Säger den `running scripts is disabled on this system` kör du i stället `powershell -ExecutionPolicy Bypass -File .\server\install.ps1`.
 
-   Skriptet bygger gatewayen, stoppar tjänsten medan filerna byts ut, lägger koden i `C:\Program Files\Mio\mio-gateway`, skapar tjänsten `mio-gateway`, sätter rättigheterna på tillståndsmappen, frågar efter Mistral-nyckeln (den syns inte när du klistrar in), startar tjänsten och kontrollerar `/health`. Sedan provas Mistral-paren med ett påhittat anrop var, som på Linux; går ett prov inte igenom stannar skriptet och AI är av tills ett prov går igenom. Sist körs `tailscale serve --bg --https=8443 http://127.0.0.1:8787`, alltså efter proven.
+   Skriptet frågar först efter Mistral-nyckeln (den syns inte när du klistrar in) och bygger sedan gatewayen. Först därefter stoppas tjänsten medan filerna byts ut, så en nyckel som inte godtas stoppar inget. Koden läggs i `C:\Program Files\Mio\mio-gateway`, tjänsten `mio-gateway` skapas, tillståndsmappen får sina rättigheter och tjänsten startas och kontrolleras med `/health`. Sedan provas Mistral-paren med ett påhittat anrop var, som på Linux; går ett prov inte igenom stannar skriptet och AI är av tills ett prov går igenom. Sist körs `tailscale serve --bg --https=8443 http://127.0.0.1:8787`, alltså efter proven.
 2. Para telefonen i samma fönster:
 
    ```powershell

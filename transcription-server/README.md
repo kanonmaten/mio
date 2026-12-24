@@ -51,7 +51,7 @@ Den installerar Python 3.12 med `uv` och de låsta paketen, hämtar sedan CUDA-b
 Tre skillnader mot Linux:
 
 - **Inget tjänstekonto och ingen sandlåda.** Tjänsten kör som du, vid inloggning, och `%ProgramData%\Mio` skyddas med ACL i stället för `0700` och `ProtectSystem`. Det är svagare isolering. En riktig Windows-tjänst kräver en SCM-medveten värd (WinSW eller NSSM) och administratörsrättigheter, och det är inte gjort.
-- **CUDA-hjulet måste matcha drivrutinen.** `-CudaIndex cu132` är provat med driver 621.47 och torch 2.15.0. Uppdateras drivrutinen kan indexet behöva bytas.
+- **CUDA-hjulet måste matcha drivrutinen.** `-CudaIndex` är `cu132` om du inte anger något annat, och torch-versionen kommer ur låsfilen (2.14.0 nu). Den kombinationen är inte provad på datorn än. Uppdateras drivrutinen kan indexet behöva bytas.
 - **Ingen nattlig modelluppdatering än.** `mio-pianissimo-update.timer` har ingen Windows-motsvarighet, eftersom `update-model.sh` är bash. Det står kvar i [MIO-83](https://linear.app/kanonmaten/issue/MIO-83).
 
 ## 2. Tailscale
