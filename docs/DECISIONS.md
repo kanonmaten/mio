@@ -1,6 +1,7 @@
 # Beslut och tekniska kontrakt
 
 Aktuella beslut står först. Daterade avsnitt bevarar beslutens historia; ett senare uttryckligt beslut ersätter ett äldre där de skiljer sig. [Ändringsloggen](../CHANGELOG.md) beskriver källändringar; [status](STATUS.md) beskriver faktiskt utförda kontroller.
+
 ## OpenAI ombeds att inte spara, och för långa svar delas, 2026-12-24
 
 [MIO-135](https://linear.app/kanonmaten/issue/MIO-135). Anrop till OpenAI skickar `store: false`. Utelämnas fältet följer OpenAI projektets [inställning för loggning](https://platform.openai.com/docs/api-reference/chat/create), som kan spara texten. Fältet skickas bara till OpenAI, eftersom de andra leverantörerna inte dokumenterar det.
