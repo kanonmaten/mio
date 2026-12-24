@@ -11,7 +11,11 @@ use mio_control_core::ai_settings::Change;
 /// The "före → efter" list shown before anything is saved. Its accessible name says how many.
 pub fn render_changes(changes: &[Change], theme: &Theme) -> impl IntoElement {
     let show = |value: &Option<String>| value.clone().unwrap_or_else(|| "(tomt)".to_owned());
-    let summary: SharedString = if changes.is_empty() { "Inga ändringar.".into() } else { format!("{} ändringar", changes.len()).into() };
+    let summary: SharedString = match changes.len() {
+        0 => "Inga ändringar.".into(),
+        1 => "1 ändring".into(),
+        count => format!("{count} ändringar").into(),
+    };
     v_flex()
         .id("changes")
         .test_support()

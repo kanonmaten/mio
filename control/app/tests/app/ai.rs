@@ -171,7 +171,7 @@ fn choose_a_model_and_a_limit_see_the_changes_and_save(cx: &mut TestAppContext) 
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("changes").label(), Some("1 ändringar"), "the lesson model");
+        assert_eq!(window.find("changes").label(), Some("1 ändring"), "the lesson model");
         // The limits are folded away until asked for. Twenty requests per minute instead of ten.
         assert!(window.try_find("limit-MIO_REQUESTS_PER_MINUTE").is_none());
         window.click("toggle-limits", cx);
@@ -257,7 +257,7 @@ fn a_level_the_lesson_model_is_not_reviewed_for_is_dropped_when_read(cx: &mut Te
         window.render_frame(cx);
         assert!(window.try_find("ai-reasoning-lesson").is_none());
         // The removal is the one change, and nothing stops saving it.
-        assert_eq!(window.find("changes").label(), Some("1 ändringar"));
+        assert_eq!(window.find("changes").label(), Some("1 ändring"));
         assert_ne!(window.find("save-ai").disabled(), Some(true));
     })
     .unwrap();
@@ -407,7 +407,7 @@ fn mistral_is_first_to_try_with_its_cost_and_large_is_offered_only_for_lessons(c
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("changes").label(), Some("1 ändringar"));
+        assert_eq!(window.find("changes").label(), Some("1 ändring"));
     })
     .unwrap();
     // Seeing the cost sends nothing; only Prova does.

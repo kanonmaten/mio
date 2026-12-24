@@ -121,24 +121,34 @@ pub fn follow_status(cx: &mut App) {
 
 /// Carries out tray commands on GPUI's foreground executor.
 pub fn listen(commands: Receiver<TrayCommand>, cx: &mut App) {
+    // Starting or stopping a service can take a minute. Those commands wait for each other in a
+    // queue of their own, so the window still opens and Mio Kontroll still quits meanwhile.
+    let (services, queued) = async_channel::unbounded::<TrayCommand>();
+    cx.spawn(async move |cx| {
+        while let Ok(command) = commands.recv().await {
+            match command {
+                TrayCommand::Show => cx.update(window::show),
+                TrayCommand::ShowPairing => cx.update(|cx| {
+                    window::show(cx);
+                    crate::shell::show_pairing(cx);
+                }),
+                TrayCommand::Quit => cx.update(|cx| cx.quit()),
+                TrayCommand::Restart(_) | TrayCommand::PauseAi | TrayCommand::ResumeAi => {
+                    let _ = services.send(command).await;
+                }
+            }
+        }
+    })
+    .detach();
+    run_services(queued, cx);
+}
+
+/// Runs the menu's service commands one at a time and says how each went.
+fn run_services(commands: Receiver<TrayCommand>, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok(command) = commands.recv().await {
             let helper = match command {
-                TrayCommand::Show => {
-                    cx.update(window::show);
-                    continue;
-                }
-                TrayCommand::ShowPairing => {
-                    cx.update(|cx| {
-                        window::show(cx);
-                        crate::shell::show_pairing(cx);
-                    });
-                    continue;
-                }
-                TrayCommand::Quit => {
-                    cx.update(|cx| cx.quit());
-                    continue;
-                }
+                TrayCommand::Show | TrayCommand::ShowPairing | TrayCommand::Quit => continue,
                 TrayCommand::Restart(unit) => (Command::Unit(UnitAction::Restart, unit), "startades om"),
                 TrayCommand::PauseAi => (Command::Unit(UnitAction::Stop, Unit::Gateway), "pausades"),
                 TrayCommand::ResumeAi => (Command::Unit(UnitAction::Start, Unit::Gateway), "startades"),

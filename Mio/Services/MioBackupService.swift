@@ -14,7 +14,7 @@ struct MioGatewayBackupStatus: Equatable, Sendable {
     /// never makes the rest of the status unreadable.
     init?(json value: Any?) {
         guard let object = value as? [String: Any], Set(object.keys) == ["latestAt", "count", "bytes"],
-              let count = object["count"] as? Int, (0...14).contains(count),
+              let count = object["count"] as? Int, count >= 0,
               let bytes = object["bytes"] as? Int, bytes >= 0 else { return nil }
         if object["latestAt"] is NSNull {
             latestAt = nil
