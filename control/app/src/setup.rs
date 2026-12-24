@@ -13,10 +13,11 @@ use gpui_kit::{
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
     prelude::FluentBuilder as _,
 };
-use mio_control_core::command::Command;
+use mio_control_core::command::{Command, Unit};
+use mio_control_core::platform;
 use mio_control_core::setup::{Step, current};
 use mio_control_core::status::Overview;
-use mio_control_core::updates::{Part, built_from, parts, script};
+use mio_control_core::updates::{Part, built_from, script};
 
 use crate::ai::AiPage;
 use crate::model::StatusModel;
@@ -64,24 +65,17 @@ impl SetupPage {
         }, cx);
     }
 
-    /// The part a step installs, for deciding whether this computer can run it at all.
-    fn part(step: Step) -> Option<Part> {
-        match step {
-            Step::Gateway => Some(Part::Gateway),
-            Step::Pianissimo => Some(Part::Pianissimo),
-            _ => None,
-        }
-    }
-
     fn action(&self, step: Step, cx: &mut Context<Self>) -> AnyElement {
-        // Windows has no installer for the gateway or Pianissimo, so the step is told rather than
-        // offering a button whose script would stop at once.
-        if let Some(part) = Self::part(step)
-            && !parts().contains(&part)
-        {
+        // On Windows the user runs the two installers, since the gateway's needs an elevated window.
+        let by_hand = match step {
+            Step::Gateway => platform::install_by_hand(Unit::Gateway),
+            Step::Pianissimo => platform::install_by_hand(Unit::Transcription),
+            _ => None,
+        };
+        if let Some(text) = by_hand {
             let theme = cx.theme().clone();
-            return div().text_sm().text_color(theme.muted_foreground)
-                .child(format!("{} har ingen Windows-installation än, så det går inte att köra steget här.", part.title()))
+            return div().id("install-by-hand").test_support().aria_label(text).text_sm().text_color(theme.muted_foreground)
+                .child(text)
                 .into_any_element();
         }
         let id = SharedString::from(format!("run-{}", Step::ALL.iter().position(|each| *each == step).unwrap_or(0)));
@@ -130,13 +124,13 @@ fn explain(step: Step, overview: &Overview) -> Vec<String> {
         Step::Tools => vec![
             match &overview.gpu {
                 Some(gpu) => format!("NVIDIA: {} svarar.", gpu.name),
-                None => "NVIDIA: nvidia-smi svarar inte. Installera drivrutinen (CachyOS: chwd) och starta om datorn.".into(),
+                None => format!("NVIDIA: nvidia-smi svarar inte. {}", platform::hints().gpu_driver),
             },
             "Rust: finns, panelen är byggd med det.".into(),
             match &overview.tailscale {
                 Some(tailscale) if tailscale.logged_in => "Tailscale: inloggat.".into(),
-                Some(tailscale) if tailscale.installed => "Tailscale: inte inloggat. Kör sudo tailscale up i en terminal och slå på MagicDNS och HTTPS.".into(),
-                _ => "Tailscale: saknas. Installera det med sudo pacman -S tailscale och sudo systemctl enable --now tailscaled.".into(),
+                Some(tailscale) if tailscale.installed => format!("Tailscale: inte inloggat. {}", platform::hints().tailscale_login),
+                _ => format!("Tailscale: saknas. {}", platform::hints().tailscale_missing),
             },
         ],
         Step::Gateway => vec![
@@ -161,9 +155,8 @@ fn explain(step: Step, overview: &Overview) -> Vec<String> {
         }
         Step::Pianissimo => vec![
             "Installationen hämtar modellen (cirka 2,5 GB första gången) och väntar tills den är laddad.".into(),
-            match overview.pianissimo.as_ref().map(|health| health.status.as_str()) {
-                Some("ready") => "Pianissimo är redo.".into(),
-                Some(status) => format!("Pianissimo: {status}."),
+            match &overview.pianissimo {
+                Some(health) => format!("Pianissimo: {}.", health.label().to_lowercase()),
                 None => "Pianissimo svarar inte än.".into(),
             },
         ],

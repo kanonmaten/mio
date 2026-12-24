@@ -190,10 +190,10 @@ impl TranscriptionPage {
         let rows: Vec<(&str, String)> = match &overview.pianissimo {
             None => vec![("Läge", overview.transcription_unit.label().to_owned())],
             Some(health) => vec![
-                ("Läge", if health.is_ready() { "Redo".to_owned() } else { "Laddar".to_owned() }),
+                ("Läge", health.label().to_owned()),
                 ("Modellversion", health.revision.clone().unwrap_or_default().chars().take(12).collect()),
                 ("Precision", health.precision.clone().unwrap_or_default().to_uppercase()),
-                ("Talarmärkning", health.speaker_labels.clone().unwrap_or_default()),
+                ("Talarmärkning", health.speakers_label().to_owned()),
                 ("Egna ord", health.vocabulary.map_or(String::new(), |words| words.to_string())),
             ],
         };
@@ -253,9 +253,9 @@ impl TranscriptionPage {
                     .child(Button::new("unpin-speakers").small().label(if form.unpin_diarization { "Ångra" } else { "Byt till senaste" })
                         .on_click(cx.listener(|this, _, _, cx| this.edit(cx, |form| form.unpin_diarization = !form.unpin_diarization))))
                     .into_any_element(),
-                None => muted("Ingen låst version; transcription-server/install.sh väljer senaste.").into_any_element(),
+                None => muted(&format!("Ingen låst version; {} väljer senaste.", platform::install_command(Unit::Transcription))).into_any_element(),
             })
-            .when(form.unpin_diarization, |list| list.child(muted("Efter sparandet: kör transcription-server/install.sh så hämtas och låses den senaste talarmodellen. Tills dess körs Pianissimo utan talarmärkning.")))
+            .when(form.unpin_diarization, |list| list.child(muted(&format!("Efter sparandet: kör {} så hämtas och låses den senaste talarmodellen. Tills dess körs Pianissimo utan talarmärkning.", platform::install_command(Unit::Transcription)))))
             .child(section("Ändringar"))
             .child(render_changes(&changes, &theme))
             .children(problems.into_iter().map(|problem| h_flex().gap_2().text_sm().child(Icon::new(IconName::CircleX).text_color(theme.danger)).child(problem)))

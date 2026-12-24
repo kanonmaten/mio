@@ -244,7 +244,23 @@ pub(crate) fn system_service_process(name: &str) -> Option<u32> {
 /// write `mio-control-service.log` here, which the page does not show.
 pub fn log_path(unit: LogUnit) -> Option<PathBuf> {
     let name = unit.unit().trim_end_matches(".service");
-    Some(program_data()?.join("Mio/logs").join(format!("{name}.log")))
+    Some(program_data()?.join(r"Mio\logs").join(format!("{name}.log")))
+}
+
+/// What the page says when the file isn't there. Pianissimo's task does write a log, in its own
+/// format and folder (`transcription-server/run-service.ps1`), so its page names that file.
+fn missing_log(unit: LogUnit, path: &Path) -> String {
+    match unit {
+        LogUnit::Pianissimo => {
+            let own = program_data().map(|data| data.join(r"Mio\state\service.log")).unwrap_or_default();
+            format!("Panelen kan inte visa Pianissimos logg på Windows än. Öppna filen själv: {}", own.display())
+        }
+        _ => format!(
+            "Ingen loggfil finns. {} skriver ingen logg på Windows än, så det säger inget om den är igång. Panelen letar efter {}.",
+            unit.title(),
+            path.display()
+        ),
+    }
 }
 
 /// Entries the page shows when it opens, like `journalctl -n 300` on Linux.
@@ -328,10 +344,7 @@ impl Logs for LogFiles {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Read {
                     entries: Vec::new(),
-                    hint: Some(format!(
-                        "Ingen loggfil finns än. På Windows skriver varje tjänst sin logg till {}, och skrivs den inte har tjänsten inte startat än.",
-                        path.display()
-                    )),
+                    hint: Some(missing_log(unit, &path)),
                 });
             }
             Err(_) => return Err(format!("Kunde inte läsa {}.", path.display())),
@@ -485,8 +498,8 @@ pub struct Winget;
 pub static UPDATES: Winget = Winget;
 
 /// The parts of Mio this computer can update: the repo, the panel and the system packages. The
-/// gateway, Pianissimo and the model are installed by the Linux scripts, which have no Windows
-/// version yet, so their rows are not shown here rather than offering a button that cannot work.
+/// gateway's and Pianissimo's own installers are run by hand (see [`install_by_hand`]) and the model
+/// has no Windows updater, so their rows are not shown here.
 const PARTS: [Part; 3] = [Part::Repo, Part::Panel, Part::System];
 
 impl Updates for Winget {
@@ -562,8 +575,8 @@ impl Updates for Winget {
                         "  winget upgrade --all --silent --accept-package-agreements --accept-source-agreements".to_owned(),
                         "  if ($LASTEXITCODE -ne 0) { throw 'winget upgrade --all misslyckades.' }".to_owned(),
                     ],
-                    // The other parts are installed by the Linux scripts and have no Windows
-                    // version yet; `parts` never offers them here.
+                    // The other parts are not updated from the panel on Windows; `parts` never
+                    // offers them here.
                     _ => vec![format!("  throw {}", crate::updates::powershell_quote(&format!("{} går inte att uppdatera på Windows än.", part.title())))],
                 },
             );
@@ -624,6 +637,21 @@ fn system32(name: &str) -> PathBuf {
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     root.join("System32").join(name)
+}
+
+pub static HINTS: super::Hints = super::Hints {
+    gpu_driver: "Installera drivrutinen från nvidia.com/drivers och starta om datorn.",
+    tailscale_login: "Öppna Tailscale vid klockan och logga in, och slå på MagicDNS och HTTPS i Tailscales adminpanel.",
+    tailscale_missing: "Installera det från tailscale.com/download/windows och logga in.",
+};
+
+/// The gateway's installer registers a service, so it needs an elevated window; Pianissimo runs as
+/// the user and does not. The panel chooses the key itself, so the gateway's asks for none.
+pub fn install_by_hand(unit: crate::command::Unit) -> &'static str {
+    match unit {
+        crate::command::Unit::Gateway => r"Öppna PowerShell som administratör i Mio-mappen och kör .\server\install.ps1 -UtanNyckel",
+        crate::command::Unit::Transcription => r"Öppna PowerShell i Mio-mappen och kör .\transcription-server\install.ps1",
+    }
 }
 
 /// The installer the overview names in a card whose part is missing. On Windows both installers are
@@ -1051,6 +1079,16 @@ unsafe fn length_of(text: *const u16) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_log_names_the_file_that_unit_really_writes() {
+        let path = Path::new(r"C:\ProgramData\Mio\logs\x.log");
+        let pianissimo = missing_log(LogUnit::Pianissimo, path);
+        assert!(pianissimo.ends_with(r"Mio\state\service.log"), "{pianissimo}");
+        let gateway = missing_log(LogUnit::Gateway, path);
+        assert!(gateway.starts_with("Ingen loggfil finns. AI-gatewayen skriver ingen logg"), "{gateway}");
+        assert!(gateway.contains("x.log"));
+    }
 
     /// The guard against a real listener and a real token: this computer's own user listens on a
     /// port this test just bound.

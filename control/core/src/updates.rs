@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use unicode_width::UnicodeWidthChar as _;
+
 use crate::platform;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -231,13 +233,37 @@ pub fn powershell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-/// How many packages `winget upgrade` lists. Its table starts after a line of dashes and ends at
-/// the first empty line, so the rows between them are counted rather than the summary line below,
-/// whose wording changes between winget versions.
+/// How many packages `winget upgrade` lists. The summary comes right after the last row, and its
+/// wording changes with the language and version, so a row is told by its columns: text starts where
+/// the header's first three columns do. The count ends at the first other line, since a second table
+/// lists packages that `winget upgrade --all` leaves alone.
 pub fn count_winget_packages(text: &str) -> u32 {
-    let mut lines = text.lines().skip_while(|line| !line.trim_start().starts_with("---"));
-    lines.next();
-    lines.take_while(|line| !line.trim().is_empty()).count() as u32
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(dashes) = lines.iter().position(|line| line.trim_start().starts_with("---")) else { return 0 };
+    let Some(header) = dashes.checked_sub(1).map(|index| lines[index]) else { return 0 };
+    // winget draws its progress on the header's own line, with a carriage return before the header.
+    let header = header.rsplit('\r').next().unwrap_or(header);
+    // Columns are where the terminal shows them, so a wide character moves the next word two cells.
+    let starts = |line: &str| -> Vec<usize> {
+        let mut before = ' ';
+        let mut column = 0;
+        line.chars()
+            .filter_map(|character| {
+                let starts = (before == ' ' && character != ' ').then_some(column);
+                before = character;
+                column += character.width().unwrap_or(0);
+                starts
+            })
+            .collect()
+    };
+    let columns: Vec<usize> = starts(header).into_iter().take(3).collect();
+    lines[dashes + 1..]
+        .iter()
+        .take_while(|line| {
+            let words = starts(line);
+            columns.iter().all(|column| words.contains(column))
+        })
+        .count() as u32
 }
 
 /// The script the user's default terminal runs, in this platform's own shell.
@@ -442,19 +468,23 @@ mod tests {
         assert_eq!(without_verbatim_prefix(path(r"\\server\share\Mio")), path(r"\\server\share\Mio"));
     }
 
-    /// The header of `winget upgrade` and the summary below it change between versions, so only
-    /// the rows between the dashes and the first empty line are counted.
+    /// The layout of winget 1.x: columns padded with spaces, and the summary right below the rows.
     #[test]
-    fn winget_rows_are_counted_between_the_dashes_and_the_blank_line() {
+    fn winget_rows_are_counted_without_the_summary_below_them() {
         let output = concat!(
-            "Namn\tID\tVersion\tTillgänglig\tKälla\n",
-            "-------\t------\t-------\t-----------\t-----\n",
-            "Mozilla Firefox\tMozilla.Firefox\t140.0\t142.0\twinget\n",
-            "Git\tGit.Git\t2.45.0\t2.46.0\twinget\n",
-            "\n",
-            "2 uppgraderingar tillgängliga.\n",
+            "\r   - \r   \\ \rNamn            ID              Version Tillgänglig Källa\r\n",
+            "-----------------------------------------------------------\r\n",
+            "Mozilla Firefox Mozilla.Firefox 140.0   142.0       winget\r\n",
+            "Kök för två     Git.Git         2.45.0  2.46.0      winget\r\n",
+            "微信            Tencent.WeChat  3.9.10  3.9.12      winget\r\n",
+            "3 uppgraderingar tillgängliga.\r\n",
+            "\r\n",
+            "Följande paket har en uppgradering men måste anges uttryckligen:\r\n",
+            "Namn    ID              Version Tillgänglig Källa\r\n",
+            "---------------------------------------------------\r\n",
+            "Discord Discord.Discord 1.0.1   1.0.2       winget\r\n",
         );
-        assert_eq!(count_winget_packages(output), 2);
+        assert_eq!(count_winget_packages(output), 3);
         assert_eq!(count_winget_packages("Det gick inte att hitta några installerade paket som kan uppgraderas.\n"), 0);
         assert_eq!(count_winget_packages(""), 0);
     }

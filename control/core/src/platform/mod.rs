@@ -157,6 +157,39 @@ pub fn install_command(unit: Unit) -> &'static str {
     }
 }
 
+/// Sentences in the pages that name a program or a command of this operating system.
+pub struct Hints {
+    /// `nvidia-smi` does not answer.
+    pub gpu_driver: &'static str,
+    /// Tailscale is installed, but not logged in.
+    pub tailscale_login: &'static str,
+    pub tailscale_missing: &'static str,
+}
+
+pub fn hints() -> &'static Hints {
+    #[cfg(unix)]
+    {
+        &unix::HINTS
+    }
+    #[cfg(windows)]
+    {
+        &windows::HINTS
+    }
+}
+
+/// What to run by hand to install a part, or `None` where the guide's own button runs it.
+pub fn install_by_hand(unit: Unit) -> Option<&'static str> {
+    #[cfg(unix)]
+    {
+        let _ = unit;
+        None
+    }
+    #[cfg(windows)]
+    {
+        Some(windows::install_by_hand(unit))
+    }
+}
+
 /// The programs this computer's privileged side runs.
 pub fn programs() -> Programs {
     #[cfg(unix)]

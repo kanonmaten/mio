@@ -25,6 +25,12 @@ pub const GATEWAY: &str = "/opt/mio-gateway/mio-gateway";
 /// Where `transcription-server/install.sh` puts the model updater.
 pub const UPDATE_MODEL: &str = "/opt/mio-transcription/update-model.sh";
 
+pub static HINTS: super::Hints = super::Hints {
+    gpu_driver: "Installera drivrutinen (CachyOS: chwd) och starta om datorn.",
+    tailscale_login: "Kör sudo tailscale up i en terminal och slå på MagicDNS och HTTPS i Tailscales adminpanel.",
+    tailscale_missing: "Installera det med sudo pacman -S tailscale och sudo systemctl enable --now tailscaled.",
+};
+
 /// The installer the overview names in a card whose part is missing: the shell scripts in the
 /// repository, run from its root, which is what the README says too.
 pub fn install_command(unit: crate::command::Unit) -> &'static str {
