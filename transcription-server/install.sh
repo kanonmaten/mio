@@ -167,7 +167,9 @@ else
 fi
 
 step "Väntar på att modellen laddas (högst 5 min)"
-"$app_dir/check.sh" --wait
+# After an interrupted update the settings may name a model that cannot start. update-model.sh below
+# goes back to the one before it, so that case does not end the install here.
+"$app_dir/check.sh" --wait || sudo test -f "$app_dir/update-from"
 
 step "Senaste Pianissimo-version"
 # A model that could not be updated does not stop the install, as long as the service answers with
