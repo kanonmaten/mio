@@ -372,7 +372,11 @@ final class MioWorkflowTests: XCTestCase {
         let repository = SessionRepository(storageURL: root.appendingPathComponent("sessions.json"))
         let lesson = MioSession(startedAt: .now.addingTimeInterval(-3_600), title: "Avbruten lektion", captureMode: .lesson)
         let everyday = MioSession(startedAt: .now.addingTimeInterval(-7_200), title: "Vardag")
-        for session in [lesson, everyday] {
+        // Left in the queue by an earlier launch; the interrupted lesson must not push it out.
+        let waiting = MioSession(startedAt: .now.addingTimeInterval(-90_000), endedAt: .now.addingTimeInterval(-86_400),
+                                 title: "Väntande lektion", captureMode: .lesson)
+        defaults.set([waiting.id.uuidString], forKey: MioWorkflowCoordinator.pendingLessonsKey)
+        for session in [lesson, everyday, waiting] {
             let token = try await repository.operationToken(for: session.id, generation: await repository.operationGeneration())
             _ = try await repository.saveCaptureCheckpoint(session, token: token)
         }
@@ -385,8 +389,8 @@ final class MioWorkflowTests: XCTestCase {
             systemActions: MioSystemActionPort(cancel: { _ in .success }, removeAll: { .success }),
             clearCredentials: {}, pendingLessonDefaults: defaults)
         await workflow.bootstrap()
-        for _ in 0..<10_000 { if !assistant.lessons.isEmpty { break }; await Task.yield() }
-        XCTAssertEqual(assistant.lessons.map(\.sessionID), [lesson.id])
+        for _ in 0..<10_000 { if assistant.lessons.count == 2 { break }; await Task.yield() }
+        XCTAssertEqual(Set(assistant.lessons.map(\.sessionID)), [lesson.id, waiting.id])
         XCTAssertNotNil(capture.session(id: lesson.id)?.endedAt)
         XCTAssertTrue(workflow.pendingLessonIDs.isEmpty)
     }

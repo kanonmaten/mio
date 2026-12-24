@@ -721,11 +721,14 @@ final class MioWorkflowCoordinator {
         pendingLessonDefaults.set(pendingLessonIDs.map(\.uuidString).sorted(), forKey: Self.pendingLessonsKey)
     }
 
+    private func storedPendingLessons() -> [UUID] {
+        (pendingLessonDefaults.stringArray(forKey: Self.pendingLessonsKey) ?? []).compactMap(UUID.init(uuidString:))
+    }
+
     /// Restores persisted IDs, drops those whose session no longer exists, and retries
     /// the rest automatically. Only local registration runs; model work stays consented.
     private func resumePendingLessons() {
-        let stored = (pendingLessonDefaults.stringArray(forKey: Self.pendingLessonsKey) ?? []).compactMap(UUID.init(uuidString:))
-        pendingLessonIDs.formUnion(stored)
+        pendingLessonIDs.formUnion(storedPendingLessons())
         pendingLessonIDs = pendingLessonIDs.filter { capture.session(id: $0) != nil }
         storePendingLessons()
         guard !pendingLessonIDs.isEmpty, !maintenance.recoveryBlocked else { return }
@@ -775,8 +778,6 @@ final class MioWorkflowCoordinator {
         guard !loadedPresentation else { return }
         loadedPresentation = true
         await content.bootstrap(); await assistant.bootstrap(); await capture.bootstrap()
-        // `resumePendingLessons` runs right after this and registers them.
-        capture.recoveredLessonIDs.forEach(markLessonPending)
     }
 
     /// Explicit approval; one stable draft ID preserves later user edits on retries. With a
@@ -898,6 +899,9 @@ final class MioWorkflowCoordinator {
             guard !maintenance.recoveryBlocked else { return }
             automatically { [weak self] in _ = await self?.finalizeLesson(session, fromCapture: true) }
         }
+        // Marking stores the whole list, so the lessons an earlier launch left must be in it first.
+        pendingLessonIDs.formUnion(storedPendingLessons())
+        capture.onLessonRecovered = { [weak self] id in self?.markLessonPending(id) }
         capture.onCaptureStateChanged = { [weak self] state in self?.captureStateChanged(state) }
         analysis.onLessonNotesComplete = { [weak self] session in self?.lessonNotesCompleted(session) }
     }

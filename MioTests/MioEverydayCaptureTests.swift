@@ -189,6 +189,10 @@ final class MioEverydayCaptureTests: XCTestCase {
         XCTAssertTrue(notices.isEmpty)
         model.evaluateAutomaticPause(now: start.addingTimeInterval(80 * 60 + 1))
         XCTAssertEqual(notices, [.post])
+        model.connectionState = .offline
+        model.evaluateAutomaticPause(now: start.addingTimeInterval(81 * 60))
+        model.evaluateAutomaticPause(now: start.addingTimeInterval(82 * 60))
+        XCTAssertEqual(notices, [.post, .withdraw], "the question goes away once, when the PC does")
         await model.stopListening()
     }
 
