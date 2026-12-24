@@ -245,8 +245,8 @@ impl Catalog {
     /// Moves the candidates `file` lists in `MIO_APPROVED_CANDIDATES` (passed a trial; the
     /// gateway then accepts them, `approved_profile` in `server/src/model_profiles.rs`) to the
     /// selectable pairs. Each keeps its `tasks`, so an approved pair that reasons stays lesson-only.
-    /// An approval counts only for the key it was tested with: one made with another key lands in
-    /// `stale`, and a candidate nothing is written about stays unselectable (MIO-78).
+    /// An approval counts only for the key it was tested with (MIO-78). A pair approved with another
+    /// key is `stale` and waits for a new trial like any other candidate, so Prova still lists it.
     pub fn with_approved(mut self, file: &GatewayFile) -> Self {
         let entries: Vec<String> = file.value(APPROVED_CANDIDATES_KEY).unwrap_or_default()
             .split(',').map(str::trim).filter(|entry| !entry.is_empty()).map(str::to_owned).collect();
@@ -260,9 +260,10 @@ impl Catalog {
             let named = entries.iter().any(|entry| entry.split_once('@').map_or(entry.as_str(), |(named, _)| named) == base);
             if holds {
                 passed.push(pair);
-            } else if named {
-                stale.push(pair);
             } else {
+                if named {
+                    stale.push(pair.clone());
+                }
                 waiting.push(pair);
             }
         }
@@ -273,11 +274,11 @@ impl Catalog {
     }
 
     /// The pair a task can run on when the one it names is gone: the preferred pair (the default)
-    /// when it may serve `task`, else the first reviewed pair that may.
-    pub fn replacement_for(&self, task: &str, preferred: &(String, String)) -> Option<&Pair> {
-        self.find(&preferred.0, &preferred.1)
-            .filter(|pair| pair.allows(task))
-            .or_else(|| self.reviewed.iter().find(|pair| pair.allows(task)))
+    /// when it may serve `task`, else the first reviewed pair that may. Only a pair whose key is in
+    /// `file` counts: moving a task to one without would only change what is wrong.
+    pub fn replacement_for(&self, task: &str, preferred: &(String, String), file: &GatewayFile) -> Option<&Pair> {
+        let usable = |pair: &&Pair| pair.allows(task) && file.has_secret(&pair.secret_variable);
+        self.find(&preferred.0, &preferred.1).filter(usable).or_else(|| self.reviewed.iter().find(usable))
     }
 
     pub fn find(&self, provider: &str, model: &str) -> Option<&Pair> {
@@ -486,6 +487,16 @@ pub struct AiForm {
     pub lesson_reasoning: String,
 }
 
+/// A task `move_stale_tasks` moved, and the line that says why. A task that only follows the
+/// default has no line of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub task: &'static str,
+    pub from: (String, String),
+    pub to: (String, String),
+    pub line: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub key: String,
@@ -544,7 +555,7 @@ impl AiForm {
     /// was would leave a file that does not start. The default pair moves first: it is what the
     /// other tasks follow, so pinning them before it moves would pin them to a pair about to go. A
     /// task with nowhere to move stays put, and `problems` then says what is missing.
-    pub fn move_stale_tasks(&mut self, catalog: &Catalog) -> Vec<String> {
+    pub fn move_stale_tasks(&mut self, catalog: &Catalog, file: &GatewayFile) -> Vec<Moved> {
         // Which tasks had a pair of their own; the rest follow the default, and a default that
         // moves takes them along without a line each.
         let own: Vec<String> = self.per_task.keys().cloned().collect();
@@ -553,20 +564,35 @@ impl AiForm {
         for task in std::iter::once(DEFAULT_TASK).chain(others) {
             let current = self.pair_for(task).clone();
             let Some(stale) = catalog.stale.iter().find(|pair| pair.is(&current.0, &current.1)) else { continue };
-            let Some(replacement) = catalog.replacement_for(task, &self.default_pair) else { continue };
+            let Some(replacement) = catalog.replacement_for(task, &self.default_pair, file) else { continue };
             let pair = (replacement.provider.clone(), replacement.model.clone());
-            if task == DEFAULT_TASK || own.iter().any(|own| own == task) {
+            let line = (task == DEFAULT_TASK || own.iter().any(|own| own == task)).then(|| {
                 let label = TASKS.iter().find(|(name, _)| *name == task).map_or(task, |(_, label)| *label);
-                moved.push(format!(
+                format!(
                     "{label}: godkännandet av {} gäller inte längre, eftersom nyckeln har bytts ut sedan provet. Uppgiften kör nu {} · {}.",
                     stale.label(),
                     provider_name(&pair.0),
                     pair.1
-                ));
-            }
+                )
+            });
+            moved.push(Moved { task, from: current, to: pair.clone(), line });
             self.set_task(task, pair);
         }
         moved
+    }
+
+    /// Takes back the moves whose pair has passed a new trial, unless the user chose something else
+    /// for the task in the meantime. Returns the moves that still wait for a trial.
+    pub fn return_moved(&mut self, moved: &[Moved], catalog: &Catalog) -> Vec<Moved> {
+        let mut waiting = Vec::new();
+        for step in moved.iter().filter(|step| *self.pair_for(step.task) == step.to).cloned().collect::<Vec<_>>() {
+            if catalog.find(&step.from.0, &step.from.1).is_some_and(|pair| pair.allows(step.task)) {
+                self.set_task(step.task, step.from);
+            } else {
+                waiting.push(step);
+            }
+        }
+        waiting
     }
 
     /// The answer budget chosen for a task, or `None` for the gateway's own.
@@ -1001,9 +1027,14 @@ mod tests {
         assert_eq!(catalog.stale.iter().map(|pair| pair.model.as_str()).collect::<Vec<_>>(), ["mistral-small-x", "mistral-large-x"]);
         assert_eq!(catalog.find("mistral", "mistral-small-x"), None, "the new key holds no approval");
 
+        // Prova still lists both, so the new key can be tried.
+        assert!(["mistral-small-x", "mistral-large-x"].iter().all(|model| catalog.trial_order().iter().any(|pair| pair.model == *model)));
+
         let mut form = AiForm::from_file(&file);
-        let moved = form.move_stale_tasks(&catalog);
+        let steps = form.move_stale_tasks(&catalog, &file);
         // Frågor and Lektioner get a line each; Vardag followed Frågor and went along silently.
+        assert_eq!(steps.len(), 3, "{steps:?}");
+        let moved: Vec<&String> = steps.iter().filter_map(|step| step.line.as_ref()).collect();
         assert_eq!(moved.len(), 2, "{moved:?}");
         assert!(moved[0].starts_with("Frågor: godkännandet av Mistral · mistral-small-x gäller inte längre"));
         assert!(moved[0].ends_with("Uppgiften kör nu Groq · qwen/qwen3.8-27b."), "{}", moved[0]);
@@ -1016,6 +1047,20 @@ mod tests {
         let changes = form.changes(&file);
         let keys: Vec<&str> = changes.iter().map(|change| change.key.as_str()).collect();
         assert!(keys.contains(&"MIO_AI_PROVIDER") && keys.contains(&"MIO_AI_MODEL"), "{keys:?}");
+
+        // The small model passes with the new key: its two tasks go back, Lektioner stays moved.
+        let passed = file_with_approved(&approval("mistral", "mistral-small-x"));
+        let waiting = form.return_moved(&steps, &catalog_with_candidates().with_approved(&passed));
+        assert_eq!(waiting.iter().map(|step| step.task).collect::<Vec<_>>(), ["lesson"], "its own model has not been tried");
+        assert_eq!(form.pair_for("ask"), &("mistral".into(), "mistral-small-x".into()));
+        assert_eq!(form.pair_for("everyday"), &("mistral".into(), "mistral-small-x".into()));
+        assert_eq!(form.pair_for("lesson"), &("groq".into(), "qwen/qwen3.8-27b".into()));
+
+        // Without a key for the only other pair there is nowhere to go, so nothing moves.
+        file.secrets.remove("GROQ_API_KEY");
+        let mut form = AiForm::from_file(&file);
+        assert!(form.move_stale_tasks(&catalog, &file).is_empty());
+        assert!(form.problems(&catalog, &file)[0].contains("Kör Prova med den nya nyckeln"));
     }
 
     #[test]
@@ -1032,7 +1077,7 @@ mod tests {
         file.values.insert(APPROVED_CANDIDATES_KEY.into(), format!("nvidia=nemotron-x@{}", key_fingerprint("forra-nyckeln")));
         let catalog = catalog.with_approved(&file);
         let mut form = AiForm::from_file(&file);
-        let moved = form.move_stale_tasks(&catalog);
+        let moved = form.move_stale_tasks(&catalog, &file);
         assert!(moved.is_empty(), "nothing may serve lessons: {moved:?}");
         assert_eq!(form.pair_for("lesson"), &("nvidia".into(), "nemotron-x".into()));
         assert_eq!(

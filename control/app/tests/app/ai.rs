@@ -497,6 +497,50 @@ fn a_key_is_saved_for_the_provider_its_row_names(cx: &mut TestAppContext) {
     assert_eq!(stdin.as_deref(), Some(&b"fixture-openai-key"[..]));
 }
 
+/// Choosing a provider without a key leads to its key field, so saving the key must not undo the
+/// choice. The gateway reads a key when it starts, so the button restarts it also when nothing
+/// else has changed (MIO-124).
+#[gpui_kit::test]
+fn a_saved_key_keeps_unsaved_choices_and_offers_the_restart(cx: &mut TestAppContext) {
+    for choose_first in [true, false] {
+        let (handle, _, calls) = open(cx);
+        let step = |cx: &mut TestAppContext, act: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                act(window, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        step(cx, &|window, cx| window.click("edit-ai", cx));
+        step(cx, &|window, _| assert_eq!(window.find("save-ai").disabled(), Some(true), "nothing to save"));
+        if choose_first {
+            step(cx, &|window, cx| {
+                window.click("ai-provider-ask", cx);
+                window.press("down", cx);
+                window.press("enter", cx);
+            });
+            step(cx, &|window, _| assert_eq!(window.find("changes").label(), Some("3 ändringar")));
+        }
+        step(cx, &|window, cx| window.click("key-edit-openai", cx));
+        step(cx, &|window, cx| {
+            window.click("key-input", cx);
+            window.input("fixture-openai-key", cx);
+            window.click("save-key", cx);
+        });
+        step(cx, &|window, cx| {
+            assert!(window.try_find("key-input").is_none(), "the field closes");
+            assert_eq!(window.find("changes").label(), Some(if choose_first { "3 ändringar" } else { "Inga ändringar." }));
+            window.click("save-ai", cx);
+        });
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.iter().any(|(command, _)| *command == Command::WriteSettings(SettingsFile::Gateway)), choose_first);
+        assert_eq!(calls.iter().filter(|(command, _)| *command == Command::Unit(UnitAction::Restart, Unit::Gateway)).count(), 1);
+        drop(calls);
+        step(cx, &|_, _| {});
+    }
+}
+
 #[gpui_kit::test]
 fn a_key_saved_in_kom_igang_closes_the_ai_pages_old_editor(cx: &mut TestAppContext) {
     let (handle, shell, calls) = open(cx);

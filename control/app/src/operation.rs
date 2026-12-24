@@ -3,10 +3,12 @@
 
 use std::sync::Arc;
 
+use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, Global, Task};
-use mio_control_core::command::{Command, Unit};
+use mio_control_core::command::{Command, Unit, UnitAction};
 use mio_control_core::helper_client::{HelperError, run_helper};
 use mio_control_core::platform;
+use mio_control_core::status::Alert;
 
 pub type HelperFn = Arc<dyn Fn(&Command, Option<&[u8]>) -> Result<Vec<u8>, HelperError> + Send + Sync>;
 pub type CatalogFn = Arc<dyn Fn() -> Result<Vec<u8>, String> + Send + Sync>;
@@ -71,6 +73,79 @@ fn backend(cx: &App) -> Backend {
 pub fn run(command: Command, stdin: Option<Vec<u8>>, cx: &App) -> Task<Result<Vec<u8>, HelperError>> {
     let helper = backend(cx).helper;
     cx.background_executor().spawn(async move { helper(&command, stdin.as_deref()) })
+}
+
+/// What became of a change that a service must be restarted to read.
+pub enum Saved {
+    Done,
+    /// The change is in the file, but the service still runs without it.
+    NotRestarted(HelperError),
+    NotWritten(HelperError),
+}
+
+impl Saved {
+    pub fn is_written(&self) -> bool {
+        !matches!(self, Saved::NotWritten(_))
+    }
+
+    /// What to tell the user: `done` when all went well, and `kept` ("Sparat") as the first words
+    /// when only the restart failed, so nobody believes the change was lost.
+    pub fn told(self, unit: Unit, done: &str, kept: &str) -> Told {
+        let service = match unit {
+            Unit::Gateway => "AI-gatewayen",
+            Unit::Transcription => "Pianissimo",
+        };
+        match self {
+            Saved::Done => Told::Done(done.to_owned()),
+            Saved::NotRestarted(error) => Told::Partly(format!("{kept}, men {service} gick inte att starta om. {error}")),
+            Saved::NotWritten(error) => Told::Failed(error.to_string()),
+        }
+    }
+}
+
+/// The result as text, for the window when it is open and the desktop when it is not.
+#[derive(Clone)]
+pub enum Told {
+    Done(String),
+    Partly(String),
+    Failed(String),
+}
+
+impl Told {
+    pub fn notification(&self) -> Notification {
+        match self {
+            Told::Done(text) => Notification::success(text.clone()),
+            Told::Partly(text) => Notification::warning(text.clone()),
+            Told::Failed(text) => Notification::error(text.clone()),
+        }
+    }
+
+    pub fn alert(&self) -> Alert {
+        let (title, text) = match self {
+            Told::Done(text) => ("Ändringen är sparad", text),
+            Told::Partly(text) => ("Ändringen är sparad men används inte än", text),
+            Told::Failed(text) => ("Ändringen sparades inte", text),
+        };
+        Alert { title: title.to_owned(), body: text.clone() }
+    }
+}
+
+/// Runs `write` (nothing when the file already holds the change) and then restarts `unit`. Both are
+/// one task that owes nothing to the page: closing the window while the password dialog is open must
+/// not leave the service on the old file.
+pub fn save_and_restart(write: Option<(Command, Option<Vec<u8>>)>, unit: Unit, cx: &App) -> Task<Saved> {
+    let helper = backend(cx).helper;
+    cx.background_executor().spawn(async move {
+        if let Some((command, stdin)) = &write
+            && let Err(error) = helper(command, stdin.as_deref())
+        {
+            return Saved::NotWritten(error);
+        }
+        match helper(&Command::Unit(UnitAction::Restart, unit), None) {
+            Ok(_) => Saved::Done,
+            Err(error) => Saved::NotRestarted(error),
+        }
+    })
 }
 
 pub fn catalog(cx: &App) -> Task<Result<Vec<u8>, String>> {
