@@ -547,7 +547,7 @@ enum MioCloudService {
         configuration.httpShouldSetCookies = false
         configuration.waitsForConnectivity = false
         // Lesson notes may take up to 180 s in the gateway on a reasoning model; the app waits
-        // 200 s so the gateway's own error (provider_timeout) arrives first (contract v2).
+        // 200 s so the gateway's own error (upstream_timeout) arrives first (contract v2).
         let lessonNotes = [.lessonNotes, .lessonNotesV2].contains(event.operation)
         configuration.timeoutIntervalForRequest = lessonNotes ? Self.lessonNotesTimeout : 45
         configuration.timeoutIntervalForResource = lessonNotes ? Self.lessonNotesTimeout : 55

@@ -6,7 +6,7 @@ Telefonen behöver iOS 27.0 eller senare (först provad på iPhone 16 Pro). GitH
 
 ## Bygg och installera
 
-1. Uppdatera datorn först om serverkoden ändrats: `git pull`, sedan `transcription-server/install.sh` och `server/install.sh`. Tokens behålls, så telefonen behöver inte paras om.
+1. Uppdatera datorn först om serverkoden ändrats: `git pull`, sedan `transcription-server/install.sh` och `server/install.sh` (på Windows `install.ps1` i samma mappar, se [README](../README.md#kom-igång)). Tokens behålls, så telefonen behöver inte paras om.
 2. Kontrollera att **Verifiera Mio på Linux** är grön för den commit du ska bygga.
 3. **Bygg Mio IPA** startar av sig själv vid varje push till `main` som ändrar appen, och IPA:n är klar efter ett par minuter. Annars: **Actions → Bygg Mio IPA → Run workflow** på `main`. Körningen bygger Release, kontrollerar IPA:n och kör XCTest på en iOS 27-simulator. UI-proven och concurrencydiagnostiken körs varje natt, på `v*`-taggar och när du kryssar i `uitester` och `diagnostik` vid en manuell körning.
 4. Hämta artifacten **Mio-IPA** (sparas 14 dagar) och packa upp ZIP-filen en gång. Den innehåller `Mio-unsigned.ipa` och `Mio-buildinfo.txt` med commit och SHA-256. Flytta IPA:n till Filer på telefonen.
@@ -48,9 +48,9 @@ Kräver en Mac som stöder vald Xcode-version och telefonens iOS. Kontrollera [A
 
 | Situation | Åtgärd |
 |---|---|
-| `mio-pair` visar ingen kod | Kör `server/install.sh` först. Saknar koden transkriptionen: installera Pianissimo och kör `mio-pair` igen |
-| Transkription offline | Datorn vaken, `transcription-server/check.sh` redo, Tailscale på i båda enheterna. Se [Pianissimo-guiden](../transcription-server/README.md) |
-| AI svarar inte | `systemctl status mio-gateway` på datorn; se [gatewayguiden](../server/README.md) |
+| `mio-pair` visar ingen kod | Kör `server/install.sh` (Windows: `server\install.ps1`) först. Saknar koden transkriptionen: installera Pianissimo och kör `mio-pair` igen |
+| Transkription offline | Datorn vaken, `transcription-server/check.sh` redo (Windows: aktiviteten `Mio Pianissimo` körs i Schemaläggaren), Tailscale på i båda enheterna. Se [Pianissimo-guiden](../transcription-server/README.md) |
+| AI svarar inte | `systemctl status mio-gateway` på datorn, eller `Get-Service mio-gateway` på Windows; se [gatewayguiden](../server/README.md) |
 | `nvidia-smi` säger `Failed to initialize NVML: Driver/library version mismatch` | Kärnmodulen är äldre än `nvidia-utils` efter en drivrutinsuppdatering. Starta om datorn: modulen kan inte laddas om medan KWin håller den, och den gamla kärnans modulkatalog finns ofta inte kvar. En omstart räcker som åtgärd för drivrutinsfelet; kör `transcription-server/install.sh` bara om installationen inte blev klar. Har du stängt av den nattliga modelluppdateringen förblir den avstängd, och skriptet säger hur du slår på den igen |
 | `tailscale` säger `client version ... != tailscaled server version ...` | Klienten uppdaterades men daemonen kör vidare på den gamla binären: `sudo systemctl restart tailscaled`. Ingen omstart behövs |
 | Mikrofon nekad | Slå på Mio under **Integritet och säkerhet → Mikrofon** |
@@ -62,9 +62,9 @@ Kräver en Mac som stöder vald Xcode-version och telefonens iOS. Kontrollera [A
 
 ## Verifiera före bygge
 
-Linuxgrinden kör lokala kontroller med syntetiska data. Den publicerar ingenting och gör inga riktiga modellanrop. GitHub kör samma grind vid varje push (workflowen Verifiera Mio på Linux, i containern `swift:6.3.3-noble`).
+Linuxgrinden kör lokala kontroller med syntetiska data. Den publicerar ingenting och gör inga riktiga modellanrop. GitHub kör samma grind vid varje push (workflowen Verifiera Mio på Linux, i en Swift-container som arbetsflödet anger).
 
-Lokalt behövs Linux, `git`, Rust 1.88 eller senare (`cargo`, med clippy), `uv` (som hämtar Python 3.12 till Pianissimos tester om det saknas) och `swiftc` (eller `SWIFT_EXECUTABLE`). Verifieraren är ett Rustprogram i `tools/` och kontrollerar arbetskopian den ligger i:
+Lokalt behövs `git`, Rust 1.92 eller senare (`cargo`, med clippy), `uv` (som hämtar Python 3.12 till Pianissimos tester om det saknas) och `swiftc` (eller `SWIFT_EXECUTABLE`). Verifieraren är ett Rustprogram i `tools/` och kontrollerar arbetskopian den ligger i:
 
 ```bash
 mio_repo_directory="$(git rev-parse --show-toplevel)"
@@ -82,7 +82,7 @@ Delstegen går att köra var för sig: `project`, `swift-core`, `capture-recover
 | Portable Swift, capture recovery, strikt concurrency | Modeller, actorpatchar, workflows, återhämtning | AVFoundation, Keychain, URLSession, UIKit/SwiftUI, iOS-filskydd |
 | Långhistorik (valfri) | Syntetisk session-store: kodning, patchskrivning, processminne | iPhone, ljud, batteri |
 
-Resultatet är `PASS (Linux synthetic gates)`, `FAIL` (exitkod 1) eller `UNAVAILABLE` (exitkod 2). Med `--skip-swift` blir det `PARTIAL`, och då är Swift inte kontrollerat. Med `--skip-control` hoppar grinden över kontrollpanelen (`control/`), kräver bara Rust 1.88 och blir också `PARTIAL`; CI kör då `cargo clippy --locked --manifest-path control/Cargo.toml --workspace --all-targets -- -D warnings` och `cargo test --locked --manifest-path control/Cargo.toml --workspace` i ett eget, parallellt jobb. `verification.json` i loggkatalogen anger commit, verktygsversioner och vilka grindar som körts; iOS och riktig modelltrafik står alltid som `NOT RUN`.
+Resultatet är `PASS (Linux synthetic gates)`, `FAIL` (exitkod 1) eller `UNAVAILABLE` (exitkod 2). Med `--skip-swift` blir det `PARTIAL`, och då är Swift inte kontrollerat. Med `--skip-control` hoppar grinden över kontrollpanelen (`control/`), kräver bara Rust 1.88 och blir också `PARTIAL`. På Windows hoppar den över gatewayen, kontrollpanelen och Pianissimo och blir alltid `PARTIAL`; kör deras egna tester för sig. Med `--skip-control` kör CI `cargo clippy --locked --manifest-path control/Cargo.toml --workspace --all-targets -- -D warnings` och `cargo test --locked --manifest-path control/Cargo.toml --workspace` i ett eget, parallellt jobb. `verification.json` i loggkatalogen anger commit, verktygsversioner och vilka grindar som körts; iOS och riktig modelltrafik står alltid som `NOT RUN`.
 
 iOS-koden kontrolleras bara av workflowen Bygg Mio IPA: Release-bygge, kontroll av IPA:n och XCTest vid varje pull request och vid varje push till `main` som rör appen, och dessutom UI-prov och concurrencydiagnostik varje natt, på `v*`-taggar och vid manuella körningar med `uitester` och `diagnostik`. En grön push-körning betyder alltså inte att UI-proven har körts för den commiten. På en Mac med Rust går concurrencydiagnostiken att köra direkt med `cargo run --locked --manifest-path tools/Cargo.toml -- concurrency --native --log /tmp/mio-native-concurrency.log`.
 

@@ -246,7 +246,7 @@ sudo userdel mio-transcription
 - Prestandaloggar (debug-nivå) innehåller bara latenser per steg och sampleantal, aldrig användartext, ljudpayload eller tokens.
 - Upp till åtta textsvar sparas i högst ~90 s i minnet så att ett återförsök inte transkriberas två gånger.
 - Talarmärkningen analyserar rösterna. Dess talarcache (röstkännetecken, inte ljud) finns bara i RAM, per session, och raderas när appen avslutar sessionen, efter 10 minuter utan nytt ljud eller vid omstart. Högst fyra sessioner hålls samtidigt.
-- Tjänsten har ingen swap och inga core dumps. Undvik viloläge till disk (hibernation) medan Mio används, eftersom det kan skriva RAM till disk.
+- På Linux har tjänsten ingen swap och inga core dumps. På Windows kan minnet hamna i växlingsfilen (`pagefile.sys`) eller i en kraschdump. Undvik viloläge till disk (hibernation) medan Mio används, eftersom det kan skriva RAM till disk.
 - Spela bara in andra med deras samtycke och enligt lokala regler. Berätta att talarmärkningen skiljer röster åt, eller stäng av den med `MIO_SPEAKER_LABELS=0`.
 
 ## För utvecklare

@@ -21,7 +21,7 @@ Mikrofon, transkriptionsanslutning och text-AI visas separat. En aktiv mikrofon 
 3. Tryck **Starta lektion**, ange ämne och starta. Vardags-Mio pausas. Ljudet transkriberas privat på din dator; texten sparas lokalt utan ljudfil.
 4. Välj **Avsluta lektionen**. Med AI aktiverad bearbetas texten i delar till huvudpunkter, exempel och läxförslag. Läs dem i **Lektioner**, öppna Textunderlag för att kontrollera citatet. AI kan missa eller misstolka viktigt innehåll.
 5. Tryck **Fortsätt Mio** för att återuppta den pausade vardagslyssningen. Mikrofonen startar inte automatiskt efter lektionen.
-6. **Lektioner → Historik och råtext** innehåller tidigare sessioner, manuella poster, texträttningar och äldre manuell lektionsindelning. Inga tidigare data är borttagna.
+6. **Lektioner → Historik och råtext** innehåller tidigare sessioner, manuella poster, texträttningar och äldre manuell lektionsindelning. Vardagspass raderas 30 dagar efter att de avslutats, även rubriken och anteckningen du skrivit på passet. Lektioner, anteckningar och det du svarat Ja på finns kvar tills du raderar det.
 
 Spela bara in andra med tydligt samtycke och enligt lokala regler. Talarmärkningen på din dator analyserar rösterna för att skilja talare åt (talare 1–4). Det sker bara i datorns RAM och raderas när sessionen avslutas eller efter 10 minuter, men det är ändå en analys av andras röster: berätta det när du ber om samtycke, och stäng av den på servern (`MIO_SPEAKER_LABELS=0`) om någon inte vill. Paus/stopp ska släcka iOS mikrofonindikator. Långvarig drift med låst skärm behöver verifieras på din telefon; tvångsavslutning startar aldrig om lyssningen automatiskt.
 
@@ -46,7 +46,7 @@ Om underlaget kompletteras medan du granskar kan Mio be dig granska den nya vers
   - **Händelse:** Kalenders egen ruta öppnas med rubrik, tid eller heldag, det du sa och en länk ifyllda. Välj kalender och notis och tryck **Lägg till**. Mio behöver ingen kalenderbehörighet och läser aldrig kalendern.
   - **Att göra:** påminnelsen skapas direkt i den lista du valt, med eller utan förfallodag och med notis vid klockslaget. Första gången frågar iOS om Mio får använda Påminnelser; Apple har ingen behörighet som bara skriver. Nekar du ligger förslaget kvar med en knapp till Inställningar.
   - **Anteckning och Minne:** dela-arket öppnas med texten. Välj **Anteckningar** och en ny eller befintlig anteckning.
-- **Nej, glöm förslaget:** tar bort frågan. Originaltexten i sessionen finns kvar tills du raderar sessionen.
+- **Nej, glöm förslaget:** tar bort frågan. Originaltexten i sessionen finns kvar tills du raderar sessionen eller, för ett vardagspass, i 30 dagar.
 - **Inte nu:** behåller frågan i inkorgen till senare.
 
 Förslag som kommer medan appen ligger i bakgrunden granskar du när du öppnar den igen.
@@ -87,13 +87,15 @@ AI är på från början när datorn är parad (beslut 2026-10-11) och startar n
 
 ## Exportera och radera
 
-Stoppa sessionen och gå till **Inställningar → Integritet och data → Export, radering och behörigheter → Skapa lokal export**. Dela/spara JSON-filen privat. Exporten innehåller innehåll, sessioner, förslag, lektioner, AI-anteckningar och diagnostik; aldrig råljud eller åtkomsttoken. Det finns ingen importknapp i detta bygge.
+Stoppa sessionen och gå till **Inställningar → Integritet och data → Export, radering och behörigheter → Skapa lokal export**. Dela/spara JSON-filen privat. Exporten innehåller innehåll, sessioner, förslag, lektioner, AI-anteckningar och diagnostik; aldrig råljud eller åtkomsttoken. En exportfil går inte att läsa in i appen; det gör bara en säkerhetskopia.
 
-**Radera all lokal data** tar efter bekräftelse bort de tre domänlagren, diagnostik, interna exportkopior, egna notiser och datorns parning. En liten journal med bara ID:n och avslutade steg gör att en avbruten radering kan fortsätta efter omstart. Ett fel kan innebära att vissa steg redan är utförda. Följ bannertexten och välj **Försök slutföra raderingen igen**; andra ändringar och AI-sändningar väntar tills raderingen är klar. Redan delade filer, skickade molnfrågor och det du skickat till Kalender, Påminnelser och Anteckningar påverkas inte. Kvarvarande systemåtgärder ska hanteras innan raderingen kan slutföras.
+**Säkerhetskopia:** varje natt när telefonen laddas skickar Mio en kopia av dina data till datorn, som krypterar den och behåller de 14 senaste. Under **Inställningar → Säkerhetskopia** kan du kopiera direkt, visa kopiorna på datorn och återställa en av dem. Återställningen ersätter allt i Mio på telefonen och görs när du stänger appen helt och öppnar den igen. Påminnelser och Kalender ändras inte.
+
+**Radera all lokal data** rör inte kopiorna på datorn. Den tar efter bekräftelse bort de tre domänlagren, diagnostik, interna exportkopior, egna notiser och datorns parning. En liten journal med bara ID:n och avslutade steg gör att en avbruten radering kan fortsätta efter omstart. Ett fel kan innebära att vissa steg redan är utförda. Följ bannertexten och välj **Försök slutföra raderingen igen**; andra ändringar och AI-sändningar väntar tills raderingen är klar. Redan delade filer, skickade molnfrågor och det du skickat till Kalender, Påminnelser och Anteckningar påverkas inte. Kvarvarande systemåtgärder ska hanteras innan raderingen kan slutföras.
 
 ## Nya AI-val och detaljerade lektionsanteckningar
 
-**Byta modell eller leverantör:** välj ett annat granskat par per uppgift (fråga, vardag, lektion) i Mio Kontroll på datorn; se [gatewayguiden](../server/README.md). Från början kör Mistral: Small 4 för fråga och vardag, Large 4 för lektioner. Telefonens parning behålls. Temperatur 0 och strikt JSON används automatiskt. Fråga och vardag resonerar inte; lektionen får resonera, men resonemanget sparas, loggas eller visas aldrig. Modellens JSON visas som vanliga anteckningar och förslag i appen.
+**Byta modell eller leverantör:** välj ett annat granskat par per uppgift (fråga, vardag, lektion) i Mio Kontroll på datorn; se [gatewayguiden](../server/README.md). Från början kör Mistral: Small 4 för fråga och vardag, Large 4 för lektioner. Telefonens parning behålls. Datorn kontrollerar varje svar mot ett fast format innan det visas. Fråga och vardag resonerar inte; lektionen får resonera, men resonemanget sparas, loggas eller visas aldrig. Modellens JSON visas som vanliga anteckningar och förslag i appen.
 
 Servern kan ha olika kompatibla profiler för enskild fråga, vardag och lektion. Gör det modellfria anslutningsprovet efter ett byte och aktivera/granska på nytt. Det finns ingen modellväljare i appen eller tyst reservmodell.
 
