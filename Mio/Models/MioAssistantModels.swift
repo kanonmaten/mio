@@ -371,10 +371,15 @@ enum MioLocalSuggestionEngine {
         text: String? = nil,
         sessionID: UUID,
         now: Date = .now,
+        spokenAt: Date? = nil,
         calendar: Calendar = .current
     ) -> [MioSuggestion] {
-        MioDirectCommandGrammar.parse(text ?? segment.displayText, now: now, calendar: calendar).compactMap { parse in
+        // "I morgon" counts from when she said it, which can be days before the text is read.
+        let spokenAt = min(spokenAt ?? now, now)
+        return MioDirectCommandGrammar.parse(text ?? segment.displayText, now: spokenAt, calendar: calendar).compactMap { parse in
             guard case .command(let command) = parse else { return nil }
+            // What has passed since then waits under Förslag instead of becoming a late reminder.
+            let hasPassed = command.date.map { command.hasTime ? $0 <= now : $0 < calendar.startOfDay(for: now) } ?? false
             let kind: MioContentKind = switch command.destination {
             case .reminders: .task
             case .calendar: .plan
@@ -392,7 +397,7 @@ enum MioLocalSuggestionEngine {
                 sourceSegmentID: segment.id,
                 isAllDay: command.date != nil && !command.hasTime ? true : nil,
                 direct: MioDirectOrigin(destination: command.destination, hasDate: command.date != nil, hasTime: command.hasTime,
-                                        isTimeUncertain: command.isTimeUncertain ? true : nil)
+                                        isTimeUncertain: command.isTimeUncertain || hasPassed ? true : nil)
             )
         }
     }

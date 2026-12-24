@@ -214,6 +214,7 @@ struct SessionEditorView: View {
     @State private var isDeleting = false
     @State private var showDeleteConfirmation = false
     @State private var renamingSpeaker: Int?
+    @State private var foundNoCommands = false
     @State private var speakerNameDraft = ""
 
     var body: some View {
@@ -227,12 +228,22 @@ struct SessionEditorView: View {
                             LessonManagementView(session: session)
                         }
                         .disabled(session.endedAt == nil)
-                        Button("Hitta lokala Mio-förslag") {
-                            // The same path as automatic detection: direct instructions are saved at once.
-                            Task { _ = await workflow.detectDirectCommands(in: session) }
+                        // Direct instructions are never read in lessons, so there is nothing to look for.
+                        if !session.isLesson {
+                            Button("Hitta lokala Mio-förslag") {
+                                Task {
+                                    func found() -> Int { assistant.suggestions.count { $0.sessionID == session.id } }
+                                    let before = found()
+                                    // The same path as automatic detection: direct instructions are saved at once.
+                                    let outcome = await workflow.detectDirectCommands(in: session)
+                                    foundNoCommands = outcome.isSuccess && found() == before
+                                }
+                            }
+                            Text(foundNoCommands
+                                 ? "Inget nytt hittades. Mio letar efter det du sa efter ”Mio, kom ihåg” eller ”Mio, notera”."
+                                 : "Det du sa efter ”Mio, kom ihåg” eller ”Mio, notera” sparas direkt och kan ångras i 24 timmar. Kalenderhändelser väntar under Förslag.")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
-                        Text("Det du sa efter ”Mio, kom ihåg” eller ”Mio, notera” sparas direkt och kan ångras i 24 timmar. Kalenderhändelser väntar under Förslag.")
-                            .font(.footnote).foregroundStyle(.secondary)
                         if let error = assistant.errorMessage { Text(error).foregroundStyle(.red) }
                     }
                     transcriptSection(session)

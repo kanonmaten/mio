@@ -348,19 +348,23 @@ enum MioDirectCommandGrammar {
     }
 
     /// "hos tandläkaren", "på gymmet", "i skolan", "vid stationen": a preposition followed by a
-    /// word that is not a day, a time or a number.
+    /// word that is not a day, a time or a number. "Svara på mejlet" and the like name what is done.
     static func namesPlace(_ text: String) -> Bool {
         let lower = text.lowercased(with: swedish)
-        let pattern = #"\b(?:hos|på|i|vid)\s+(?:(?:en|ett|min|mitt|mina|din|ditt|hans|hennes|deras|vårt|den|det)\s+)?(\p{L}+)"#
+        let pattern = #"(?:\b(\p{L}+)\s+)?\b(hos|på|i|vid)\s+(?:(?:en|ett|min|mitt|mina|din|ditt|hans|hennes|deras|vårt|den|det)\s+)?(\p{L}+)"#
         guard let expression = try? NSRegularExpression(pattern: pattern) else { return false }
         let timeStems = ["dag", "morgon", "övermorgon", "kväll", "eftermiddag", "förmiddag", "natt", "helg", "veck",
                          "måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag", "klock", "tid",
                          "lunch", "månad", "år", "minut", "timm", "sekund", "kvart", "halv", "början", "slutet"]
         let other: Set<String> = ["kl", "att", "nästa", "morgon", "så", "fall", "alla", "stället", "vår", "sommar",
                                   "höst", "vinter"]
+        let verbsWithOn: Set<String> = ["svara", "svarar", "titta", "tittar", "kolla", "kollar", "lyssna", "lyssnar",
+                                        "vänta", "väntar", "tänka", "tänker", "tänk", "sätta", "sätter", "sätt",
+                                        "slå", "slår", "trycka", "tryck", "plugga", "pluggar", "öva", "övar"]
         return expression.matches(in: lower, range: NSRange(lower.startIndex..., in: lower)).contains { match in
-            guard let range = Range(match.range(at: 1), in: lower) else { return false }
-            let word = String(lower[range])
+            func part(_ index: Int) -> String? { Range(match.range(at: index), in: lower).map { String(lower[$0]) } }
+            guard let word = part(3) else { return false }
+            if part(2) == "på", let before = part(1), verbsWithOn.contains(before) { return false }
             return !other.contains(word) && hourWords[word] == nil && !timeStems.contains { word.hasPrefix($0) }
         }
     }
