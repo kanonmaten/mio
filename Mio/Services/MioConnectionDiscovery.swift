@@ -130,13 +130,19 @@ final class MioConnectionDiscovery {
         }
     }
 
-    /// No answer, a refusal or an answer Mio cannot use. Plain classification of the error kinds.
+    /// No answer, a refusal, a service that is not ready or an answer Mio cannot use. Plain
+    /// classification of the error kinds. Tailscale answers 502 by itself while Mio's program on the
+    /// PC is stopped, and an update would not help then.
     nonisolated static func reachability(after error: Error) -> MioReachability {
         switch error as? MioCloudError {
-        case .network?, .gateway(504, _)?: .unreachable
-        case .serverStatus(let status)? where [401, 403].contains(status): .refused
-        case .serverStatus(let status)? where (300...399).contains(status): .refused
-        case nil: .unreachable
+        case .network?, .gateway(504, _)?, nil: .unreachable
+        case .rateLimited?, .gatewayRateLimited?: .notReady
+        case .serverStatus(let status)?, .gateway(let status, _)?:
+            switch status {
+            case 300...399, 401, 403: .refused
+            case 429, 500...599: .notReady
+            default: .incompatible
+            }
         default: .incompatible
         }
     }

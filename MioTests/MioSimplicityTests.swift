@@ -67,18 +67,53 @@ final class MioSimplicityTests: XCTestCase {
     func testEveryRowIsOneSentenceInSwedishWithoutCodes() {
         let variants: [MioHealthInputs] = [working, MioHealthInputs(), {
             var inputs = working; inputs.gateway = .incompatible; inputs.pianissimo = .refused; return inputs
+        }(), {
+            var inputs = working; inputs.gateway = .notReady; inputs.pianissimo = .incompatible; return inputs
         }()]
         for row in variants.flatMap(MioHealthCheck.rows) {
             XCTAssertFalse(row.detail.contains { $0.isNumber }, row.detail)
             XCTAssertFalse(row.detail.lowercased().contains("http") || row.detail.contains("error"), row.detail)
             XCTAssertTrue(row.detail.hasSuffix("."), row.detail)
+            XCTAssertFalse(row.detail.contains("install.sh"), row.detail)
         }
+    }
+
+    /// Tailscale answers for a stopped gateway, so the phone reaches the PC and an update is the
+    /// wrong advice (MIO-120).
+    func testAStoppedGatewayIsNotCalledOutdated() {
+        var inputs = working
+        inputs.gateway = .notReady
+        inputs.pianissimo = .unreachable
+        let rows = Dictionary(uniqueKeysWithValues: MioHealthCheck.rows(inputs).map { ($0.item, $0) })
+        XCTAssertEqual(rows[.tailscale]?.state, .ok)
+        XCTAssertEqual(rows[.computer]?.state, .problem)
+        XCTAssertEqual(rows[.computer]?.detail.contains("uppdateras"), false)
+        XCTAssertEqual(rows[.ai]?.state, .problem)
+    }
+
+    func testPianissimoThatDoesNotKnowThePhoneAsksForPairing() {
+        for (error, state) in [(TranscriptionError.http(401, retryAfter: 1) as any Error, TranscriptionConnectionState.refused),
+                               (TranscriptionError.http(403, retryAfter: 1), .refused),
+                               (TranscriptionError.http(500, retryAfter: 1), .actionRequired),
+                               (TranscriptionError.incompatible, .actionRequired),
+                               (URLError(.timedOut), .offline)] {
+            XCTAssertEqual(TranscriptionConnectionState(after: error), state)
+        }
+        var inputs = working
+        inputs.pianissimo = MioHealthCheck.reachability(.refused)
+        XCTAssertEqual(MioHealthCheck.rows(inputs).first { $0.item == .pianissimo }?.action, .pair)
     }
 
     @MainActor
     func testConnectionResultsMapToReachability() {
         XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.network), .unreachable)
         XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.serverStatus(401)), .refused)
+        XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.gateway(401, .unauthorized)), .refused)
+        for status in [429, 500, 502, 503] {
+            XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.serverStatus(status)), .notReady, "\(status)")
+        }
+        XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.rateLimited(30)), .notReady)
+        XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.serverStatus(404)), .incompatible)
         XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.incompatibleGateway), .incompatible)
         XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.gateway(504, .upstreamTimeout)), .unreachable)
         XCTAssertEqual(MioHealthCheck.reachability(.connected), .reachable)

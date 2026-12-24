@@ -57,7 +57,7 @@ struct TranscriptionStatusView: View {
     private var level: MioStatusChip.Level {
         switch model.connectionState {
         case .connected: .good
-        case .offline, .actionRequired: .warning
+        case .offline, .refused, .actionRequired: .warning
         case .unchecked, .connecting: .idle
         }
     }

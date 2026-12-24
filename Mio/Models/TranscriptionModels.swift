@@ -18,14 +18,24 @@ struct CaptureGap: Codable, Hashable, Identifiable, Sendable {
 }
 
 enum TranscriptionConnectionState: String, Sendable {
-    case unchecked, connecting, connected, offline, actionRequired
+    case unchecked, connecting, connected, offline, refused, actionRequired
+
+    /// Offline when nothing answered, refused when the PC does not know this phone.
+    init(after error: any Error) {
+        self = switch error {
+        case is URLError: .offline
+        case TranscriptionError.http(401, _), TranscriptionError.http(403, _): .refused
+        default: .actionRequired
+        }
+    }
+
     var title: String {
         switch self {
         case .unchecked: "Inte kontrollerad"
         case .connecting: "Ansluter"
         case .connected: "Ansluten"
         case .offline: "Offline"
-        case .actionRequired: "Åtgärd krävs"
+        case .refused, .actionRequired: "Åtgärd krävs"
         }
     }
 }
