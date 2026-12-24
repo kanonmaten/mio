@@ -183,7 +183,8 @@ if ! tailscale status >/dev/null 2>&1; then
     echo "Kör sedan ./install.sh igen, eller: sudo tailscale serve --bg http://127.0.0.1:8765"
 elif sudo tailscale serve status 2>/dev/null | grep -q '127.0.0.1:8765'; then
     echo "Tailscale Serve pekar redan på tjänsten."
-elif sudo tailscale serve status 2>/dev/null | grep -q 'https://'; then
+# Port 443 skrivs utan port i listan. Gatewayen ligger på 8443 och är inte i vägen.
+elif sudo tailscale serve status 2>/dev/null | grep -qE '^https://[^ :/]+(:443)?([ /]|$)'; then
     echo "Tailscale Serve används redan för något annat; ändrar inget. Se README, steg 3."
 else
     sudo tailscale serve --bg http://127.0.0.1:8765

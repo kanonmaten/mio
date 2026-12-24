@@ -178,6 +178,14 @@ if (-not (Test-Path $vocabulary)) {
     Write-Host "Skapade $vocabulary (tom ordlista)."
 }
 
+# Ordlistor från före MIO-113 nämner ett kommando som inte finns. Bara den raden byts.
+$words = @(Get-Content $vocabulary -Encoding UTF8)
+$oldHint = '# Starta om efter ändring:  Restart-ScheduledTask -TaskName "Mio Pianissimo"'
+if ($words -ccontains $oldHint) {
+    $newHint = '# Starta om efter ändring:  Stop-ScheduledTask "Mio Pianissimo"; Start-ScheduledTask "Mio Pianissimo"'
+    Set-Content -Path $vocabulary -Encoding UTF8 -Value @($words | ForEach-Object { if ($_ -ceq $oldHint) { $newHint } else { $_ } })
+}
+
 # Samma lista på ordlistan, av samma skäl: den skrivs bara en gång, men rättigheterna sätts varje gång.
 & icacls $vocabulary /inheritance:r /grant:r "$($env:USERNAME):(R,W)" 'SYSTEM:(F)' | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail "Kunde inte sätta rättigheterna på $vocabulary." }
@@ -251,8 +259,9 @@ else {
         if ($serve -match "127\.0\.0\.1:$Port") {
             Write-Host 'Tailscale Serve pekar redan på tjänsten.'
         }
-        elseif ($serve -match 'https://') {
-            Write-Host 'Tailscale Serve används redan för något annat; ändrar inget. Se README, steg 3.'
+        # Port 443 skrivs utan port i listan. Gatewayen ligger på 8443 och är inte i vägen.
+        elseif ($serve -match '(?m)^https://[^\s:/]+(?::443)?(?=[\s/]|$)') {
+            Write-Host 'Tailscale Serve använder redan port 443 för något annat; ändrar inget. Se README, steg 3.'
         }
         else {
             & $tailscale serve --bg "http://127.0.0.1:$Port"
