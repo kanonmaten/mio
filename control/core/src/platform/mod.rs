@@ -122,6 +122,16 @@ pub struct Programs {
 pub struct ProgramRun {
     pub program: PathBuf,
     pub arguments: Vec<&'static str>,
+    /// What the run is for, when the program answers before it is done. `None` where the program
+    /// waits by itself, as `systemctl` does.
+    pub goal: Option<Goal>,
+}
+
+/// The state a run must reach before the next one may start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goal {
+    Running(Unit),
+    Stopped(Unit),
 }
 
 /// A command only Linux's installers provide, so the panel can say why instead of naming a program
@@ -196,6 +206,20 @@ pub fn unit_runs(action: UnitAction, unit: Unit) -> Vec<ProgramRun> {
     #[cfg(windows)]
     {
         windows::unit_runs(action, unit)
+    }
+}
+
+/// How far a stop or a start of `unit` has come, asked for the runs that have a [`Goal`].
+pub fn settled_state(unit: Unit) -> UnitState {
+    #[cfg(unix)]
+    {
+        // `systemctl` waits by itself, so no run here has a goal.
+        let _ = unit;
+        UnitState::Unknown
+    }
+    #[cfg(windows)]
+    {
+        windows::settled_state(unit)
     }
 }
 

@@ -12,6 +12,7 @@ use mio_control_core::command::{Command, Unit, UnitAction};
 use mio_control_core::http::{HttpError, Response};
 use mio_control_core::platform::Programs;
 use mio_control_core::privileged::{Output, Runner, System, execute};
+use mio_control_core::status::UnitState;
 use mio_control_core::settings::{SettingsFile, VOCABULARY_PATH};
 use serde_json::{Value, json};
 
@@ -53,9 +54,18 @@ struct FakePrograms {
     /// A file written while `prova` runs, the way an operator's save in Mio Kontroll would.
     during_trial: RefCell<Option<(std::path::PathBuf, String)>>,
     serve_status: &'static str,
+    /// The states a unit goes through, one per question; the last one stays.
+    states: RefCell<Vec<UnitState>>,
+    /// Program words that are refused, such as a stop of a service that is not running.
+    refused: Vec<&'static str>,
 }
 
 impl Runner for FakePrograms {
+    fn unit_state(&self, _unit: Unit) -> UnitState {
+        let mut states = self.states.borrow_mut();
+        if states.len() > 1 { states.remove(0) } else { states.first().cloned().unwrap_or_default() }
+    }
+
     fn run(&self, program: &Path, arguments: &[&str], stdin: Option<&[u8]>) -> std::io::Result<Output> {
         let program = program.to_string_lossy().into_owned();
         self.calls.borrow_mut().push((program.clone(), arguments.iter().map(|word| (*word).to_owned()).collect(), stdin.map(<[u8]>::to_vec)));
@@ -77,6 +87,7 @@ impl Runner for FakePrograms {
             (GATEWAY, ["pairing-payload", host]) => ok(&format!("{{\"mio\":1,\"host\":\"{host}\"}}")),
             (TAILSCALE, ["status", "--json"]) => ok("{\"Self\":{\"DNSName\":\"dator.tail1234.ts.net.\"}}"),
             (TAILSCALE, ["serve", "status"]) => ok(self.serve_status),
+            (_, [verb, ..]) if self.refused.contains(verb) => Ok(Output { success: false, stdout: b"FAILED 1062".to_vec(), stderr: Vec::new() }),
             _ => ok(""),
         }
     }
@@ -273,6 +284,37 @@ fn services_and_updates_run_only_the_fixed_programs() {
         (SYSTEMCTL.to_owned(), words(&["disable", "--now", "mio-pianissimo-update.timer"])),
         (UPDATE_MODEL.to_owned(), Vec::new()),
     ]);
+}
+
+/// `sc.exe` and `schtasks.exe` answer before the service has stopped, and a start is refused until
+/// it has. A service that was already stopped refuses the stop and must be started all the same
+/// (MIO-123).
+#[cfg(windows)]
+#[test]
+fn a_restart_waits_for_the_stop_and_works_from_stopped() {
+    use UnitState::{Failed, Running, Starting, Stopped, Stopping};
+    let restart = |states: &[UnitState], refused: &[&'static str], action| {
+        let mut fixture = Fixture::new();
+        fixture.programs.states = RefCell::new(states.to_vec());
+        fixture.programs.refused = refused.to_vec();
+        let answer = fixture.run(Command::Unit(action, Unit::Gateway), b"").map(|_| ());
+        let verbs: Vec<String> = fixture.calls().into_iter().map(|(_, arguments)| arguments[0].clone()).collect();
+        let left = fixture.programs.states.borrow().len();
+        (answer, verbs, left)
+    };
+    use UnitAction::{Restart, Start, Stop};
+    let both = vec!["stop".to_owned(), "start".to_owned()];
+    // Slow to stop, then slow to start: every state is asked for before the next step.
+    let slow = [Running, Stopping, Stopping, Stopped, Stopped, Starting, Running];
+    assert_eq!(restart(&slow, &[], Restart), (Ok(()), both.clone(), 1));
+    assert_eq!(restart(&[Stopped, Running], &["stop"], Restart), (Ok(()), both.clone(), 1));
+    assert_eq!(restart(&[Failed, Running], &["stop"], Restart), (Ok(()), both, 1));
+    assert_eq!(restart(&[Stopped], &["stop"], Stop).0, Ok(()), "already stopped");
+    assert_eq!(restart(&[Running], &["start"], Start).0, Ok(()), "already running");
+    // A refusal that leaves the service running is an error, and no start follows it.
+    let (answer, verbs, _) = restart(&[Running], &["stop"], Restart);
+    assert!(answer.unwrap_err().contains("1062"));
+    assert_eq!(verbs, ["stop"]);
 }
 
 /// Windows has no systemd and no updater: a restart is a stop and a start through the service

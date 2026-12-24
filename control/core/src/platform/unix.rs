@@ -56,13 +56,13 @@ pub fn backup_directory() -> Option<String> {
 
 /// `systemctl <verb> <unit>`: one call, because systemd has a verb for each of the three.
 pub fn unit_runs(action: crate::command::UnitAction, unit: crate::command::Unit) -> Vec<super::ProgramRun> {
-    vec![super::ProgramRun { program: PathBuf::from(SYSTEMCTL), arguments: vec![action.verb(), unit.name()] }]
+    vec![super::ProgramRun { program: PathBuf::from(SYSTEMCTL), arguments: vec![action.verb(), unit.name()], goal: None }]
 }
 
 /// `systemctl enable|disable --now mio-pianissimo-update.timer`.
 pub fn timer_runs(on: bool) -> Option<Vec<super::ProgramRun>> {
     let verb = if on { "enable" } else { "disable" };
-    Some(vec![super::ProgramRun { program: PathBuf::from(SYSTEMCTL), arguments: vec![verb, "--now", UPDATE_TIMER] }])
+    Some(vec![super::ProgramRun { program: PathBuf::from(SYSTEMCTL), arguments: vec![verb, "--now", UPDATE_TIMER], goal: None }])
 }
 
 /// The installers here provide both, so nothing asks this.

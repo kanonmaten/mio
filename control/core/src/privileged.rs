@@ -16,17 +16,18 @@
 //! are, which folder the settings files sit below, and what starts and stops a unit.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::ai_settings::key_fingerprint;
 use crate::atomic::write_atomic;
-use crate::command::{Command, PROVIDER_IDS};
+use crate::command::{Command, PROVIDER_IDS, Unit};
 use crate::env_file::{EnvFile, is_valid_value};
 use crate::http::{HttpError, Response};
-use crate::platform::{self, ProgramRun, Programs, Unavailable};
+use crate::platform::{self, Goal, ProgramRun, Programs, Unavailable};
 use crate::settings::{
     PROVIDER_SECRET_KEYS, SettingsFile, VOCABULARY_PATH, check_transcription_value, is_secret_key, vocabulary_is_writable,
 };
+use crate::status::UnitState;
 use crate::token::fresh_token;
 use serde_json::{Map, Value, json};
 
@@ -43,7 +44,14 @@ pub struct Output {
 /// Runs one of the fixed programs above. Arguments are separate words, never a shell line.
 pub trait Runner {
     fn run(&self, program: &Path, arguments: &[&str], stdin: Option<&[u8]>) -> std::io::Result<Output>;
+
+    /// How far a stop or a start has come, for the programs that answer before it is done.
+    fn unit_state(&self, unit: Unit) -> UnitState;
 }
+
+/// How long a service gets to stop or start. The panel waits longer than both together.
+const SETTLE_WAIT: Duration = Duration::from_secs(30);
+const SETTLE_POLL: Duration = Duration::from_millis(200);
 
 /// Loopback HTTP GET: `(port, path, bearer, account)`. The bearer token goes only to a port that
 /// `account` alone listens on.
@@ -83,6 +91,10 @@ impl Runner for SystemRunner {
         }
         let output = child.wait_with_output()?;
         Ok(Output { success: output.status.success(), stdout: output.stdout, stderr: output.stderr })
+    }
+
+    fn unit_state(&self, unit: Unit) -> UnitState {
+        platform::settled_state(unit)
     }
 }
 
@@ -280,11 +292,52 @@ fn runs_checked(system: &System, runs: &[ProgramRun]) -> Answer {
         let output = system.run(&run.program, &arguments, None)?;
         text.extend_from_slice(&output.stdout);
         text.extend_from_slice(&output.stderr);
-        if !output.success {
-            return Err(format!("{} misslyckades:\n{}", short_name(&run.program), String::from_utf8_lossy(&text).trim()));
+        if run.goal.map_or(output.success, |goal| reaches(system.runner, goal, output.success)) {
+            continue;
         }
+        return Err(match run.goal {
+            Some(Goal::Stopped(unit)) if output.success => {
+                format!("{} stannade inte i tid. Försök igen, eller starta om datorn.", sentence_name(unit))
+            }
+            Some(Goal::Running(unit)) if output.success => {
+                format!("{} startade inte. Se loggen, eller starta om datorn.", sentence_name(unit))
+            }
+            _ => format!("{} misslyckades:\n{}", short_name(&run.program), String::from_utf8_lossy(&text).trim()),
+        });
     }
     Ok(text)
+}
+
+fn sentence_name(unit: Unit) -> &'static str {
+    match unit {
+        Unit::Gateway => "AI-gatewayen",
+        Unit::Transcription => "Pianissimo",
+    }
+}
+
+/// Waits until `goal` is reached. A program that refused (`accepted` is false) is fine when the unit
+/// is already there or on its way, for example a stop of a service that is not running.
+fn reaches(runner: &dyn Runner, goal: Goal, accepted: bool) -> bool {
+    let deadline = Instant::now() + SETTLE_WAIT;
+    loop {
+        let (unit, there, passing) = match goal {
+            Goal::Running(unit) => (unit, [UnitState::Running, UnitState::Running], UnitState::Starting),
+            // A service that ended with an error has stopped too.
+            Goal::Stopped(unit) => (unit, [UnitState::Stopped, UnitState::Failed], UnitState::Stopping),
+        };
+        let state = runner.unit_state(unit);
+        if there.contains(&state) {
+            return true;
+        }
+        // No answer about the state: the program's own word is all there is.
+        if state == UnitState::Unknown {
+            return accepted;
+        }
+        if (!accepted && state != passing) || Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(SETTLE_POLL);
+    }
 }
 
 fn read_settings(system: &System, file: SettingsFile) -> Answer {

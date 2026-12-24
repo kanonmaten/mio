@@ -631,7 +631,7 @@ fn system32(name: &str) -> PathBuf {
 pub fn install_command(unit: crate::command::Unit) -> &'static str {
     match unit {
         crate::command::Unit::Gateway => r".\server\install.ps1",
-        crate::command::Unit::Transcription => r".	ranscription-server\install.ps1",
+        crate::command::Unit::Transcription => r".\transcription-server\install.ps1",
     }
 }
 
@@ -662,28 +662,42 @@ pub fn backup_directory() -> Option<String> {
 /// so it is started and stopped with `schtasks.exe` instead of the service control manager.
 const PIANISSIMO_TASK: &str = "Mio Pianissimo";
 
-/// `sc.exe` has no restart verb, so a restart is a stop followed by a start. Both return as soon as
-/// the service manager has taken the request; they do not wait for the state to be reached.
+/// The port Pianissimo listens on (`run-service.ps1`).
+const PIANISSIMO_PORT: u16 = 8765;
+
+/// `sc.exe` has no restart verb, so a restart is a stop followed by a start. Both programs return as
+/// soon as the request is taken, and a start is refused while the service is still stopping, so each
+/// run says which state it must reach first (MIO-123).
 pub fn unit_runs(action: crate::command::UnitAction, unit: crate::command::Unit) -> Vec<super::ProgramRun> {
-    use crate::command::UnitAction;
-    let run = |program: PathBuf, arguments: Vec<&'static str>| super::ProgramRun { program, arguments };
+    use super::{Goal, ProgramRun};
+    use crate::command::{Unit, UnitAction};
+    let start = || match unit {
+        Unit::Gateway => (system32("sc.exe"), vec!["start", service_name(unit)]),
+        Unit::Transcription => (system32("schtasks.exe"), vec!["/Run", "/TN", PIANISSIMO_TASK]),
+    };
+    let stop = || match unit {
+        Unit::Gateway => (system32("sc.exe"), vec!["stop", service_name(unit)]),
+        Unit::Transcription => (system32("schtasks.exe"), vec!["/End", "/TN", PIANISSIMO_TASK]),
+    };
+    let run = |(program, arguments), goal| ProgramRun { program, arguments, goal: Some(goal) };
+    match action {
+        UnitAction::Start => vec![run(start(), Goal::Running(unit))],
+        UnitAction::Stop => vec![run(stop(), Goal::Stopped(unit))],
+        UnitAction::Restart => vec![run(stop(), Goal::Stopped(unit)), run(start(), Goal::Running(unit))],
+    }
+}
+
+/// The unit's own state, except that Pianissimo counts as stopping for as long as its port is
+/// taken: the task can have ended while the server it started still holds the port, and a new one
+/// could then not listen.
+pub fn settled_state(unit: crate::command::Unit) -> UnitState {
     match unit {
-        crate::command::Unit::Gateway => {
-            let sc = |verb| run(system32("sc.exe"), vec![verb, service_name(unit)]);
-            match action {
-                UnitAction::Start => vec![sc("start")],
-                UnitAction::Stop => vec![sc("stop")],
-                UnitAction::Restart => vec![sc("stop"), sc("start")],
-            }
-        }
-        crate::command::Unit::Transcription => {
-            let schtasks = |verb| run(system32("schtasks.exe"), vec![verb, "/TN", PIANISSIMO_TASK]);
-            match action {
-                UnitAction::Start => vec![schtasks("/Run")],
-                UnitAction::Stop => vec![schtasks("/End")],
-                UnitAction::Restart => vec![schtasks("/End"), schtasks("/Run")],
-            }
-        }
+        crate::command::Unit::Gateway => query(service_name(unit)),
+        crate::command::Unit::Transcription => match scheduled_task(PIANISSIMO_TASK) {
+            UnitState::Running => UnitState::Running,
+            _ if listening_pids(PIANISSIMO_PORT).is_some_and(|pids| !pids.is_empty()) => UnitState::Stopping,
+            state => state,
+        },
     }
 }
 
