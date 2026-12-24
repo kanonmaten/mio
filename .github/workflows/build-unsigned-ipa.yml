@@ -85,10 +85,10 @@ jobs:
               # Skip only when an earlier successful nightly of this commit actually ran the tests.
               # A nightly whose test job was skipped still counts as successful, and comparing the
               # commit alone let four nights in a row report success without the UI tests ever
-              # running (MIO-63, MIO-65). Every nightly of the commit is asked, not only the newest:
+              # running (MIO-63, MIO-65). Every nightly of the commit is asked, oldest first:
               # the newest may be one that skipped, and then the same commit was tested again every
               # second night (MIO-134).
-              nightlies="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-unsigned-ipa.yml/runs?event=schedule&status=success&head_sha=$GITHUB_SHA&per_page=20" --jq '.workflow_runs[].id')"
+              nightlies="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/build-unsigned-ipa.yml/runs?event=schedule&status=success&head_sha=$GITHUB_SHA&per_page=100" --jq '[.workflow_runs[].id] | reverse | .[]')"
               for nightly in $nightlies; do
                 tested="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$nightly/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Xcode 27 – tester") | .conclusion] | first // ""')"
                 if [[ "$tested" == "success" ]]; then
