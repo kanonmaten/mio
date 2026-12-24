@@ -63,6 +63,8 @@ fn run(commands: Sender<TrayCommand>, updates: async_channel::Receiver<TrayState
         TrayIconBuilder::new()
             .with_tooltip(tooltip(&state))
             .with_menu(Box::new(menu(&state)))
+            // The left click opens the window; the menu belongs to the right one.
+            .with_menu_on_left_click(false)
             .with_icon(icon)
             .build()
             .map_err(|error| error.to_string())

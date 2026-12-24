@@ -1,4 +1,4 @@
-# Installs or updates Mio Kontroll on Windows.
+﻿# Installs or updates Mio Kontroll on Windows.
 #
 # Windows 11 blocks .ps1 files by default, so run it like this from the repo:
 #   powershell -ExecutionPolicy Bypass -File .\control\install.ps1
@@ -249,6 +249,8 @@ $shortcutPath = Join-Path $startMenu 'Mio Kontroll.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
 $shortcut.TargetPath = $program
+# Without --visa only the tray icon starts, which Windows 11 usually hides.
+$shortcut.Arguments = '--visa'
 $shortcut.WorkingDirectory = $installDir
 $shortcut.Description = 'Mio Kontroll'
 $shortcut.Save()

@@ -23,7 +23,17 @@ pub mod words;
 use gpui_kit::QuitMode;
 
 /// Starts the app. `show_window` opens the window at once; the login entry starts without it.
+///
+/// Only one panel runs per login: a later start shows the first one's window and ends.
 pub fn run(show_window: bool) {
+    let (ask, asked) = async_channel::unbounded();
+    let show = move || {
+        // A closed channel means the app is quitting.
+        let _ = ask.send_blocking(());
+    };
+    if !mio_control_core::single::claim(show) {
+        return;
+    }
     let preferences = mio_control_core::computer::preferences_path()
         .map(|path| mio_control_core::computer::Preferences::load(&path))
         .unwrap_or_default();
@@ -43,13 +53,21 @@ pub fn run(show_window: bool) {
             {
                 log::error(&message);
             }
+            cx.spawn(async move |cx| {
+                while asked.recv().await.is_ok() {
+                    cx.update(window::show);
+                }
+            })
+            .detach();
             let mut window_shown = false;
             if preferences.tray {
                 match tray::spawn(cx) {
                     Ok(commands) => tray::listen(commands, cx),
                     Err(error) => {
-                        // Without the icon and without a window the panel would be invisible.
+                        // Without the icon and without a window the panel would be invisible, now
+                        // and when this window is closed.
                         log::error(&format!("systemfältet gick inte att starta: {error}"));
+                        cx.set_quit_mode(QuitMode::LastWindowClosed);
                         window::show(cx);
                         window_shown = true;
                     }
