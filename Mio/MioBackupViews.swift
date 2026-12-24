@@ -102,8 +102,8 @@ struct MioBackupSettingsView: View {
 
     private var unavailableReason: String? {
         guard MioCloudSettings.isPaired else { return nil }
-        guard discovery.lastStatus != nil else { return "Mio har inte kunnat fråga datorn än. Kontrollera att Tailscale är på och öppna sidan igen." }
-        return "Datorn tar inte emot säkerhetskopior än. Uppdatera Mio på datorn i Mio Kontroll, så visas kopiorna här."
+        guard discovery.lastStatus != nil else { return MioBackupAdvice.statusUnknown }
+        return MioBackupAdvice.notAvailable
     }
 
     /// Reads the status once when the page opens, through the shared discovery cache.

@@ -82,17 +82,17 @@ enum MioCloudError: LocalizedError {
         case .network: "Kunde inte nå datorn. Kontrollera att Tailscale är på i telefonen och att datorn är igång och vaken."
         case .rateLimited(let seconds): "AI-tjänsten är upptagen. Försök igen om \(seconds) sekunder."
         case .gatewayRateLimited(let code, _): MioCloudError.gateway(429, code).errorDescription
-        case .incompatibleGateway: "Mio på datorn behöver uppdateras. Gör det i Mio Kontroll på datorn och försök igen."
+        case .incompatibleGateway: "Mio på datorn behöver uppdateras. Uppdatera Mio där och försök igen."
         case .gateway(let status, let code):
             switch code {
             case .gatewayNotConfigured: "AI är inte färdigt inställt på datorn. Välj AI-tjänst och modell i Mio Kontroll på datorn."
             case .configurationChanged: "AI-inställningarna på datorn har ändrats. Försök igen."
-            case .taskConfigurationInvalid: "AI är fel inställt på datorn. Kontrollera valet av modell i Mio Kontroll på datorn."
+            case .taskConfigurationInvalid: "AI är fel inställt på datorn. Kontrollera AI-tjänst, modell och nyckel i Mio Kontroll på datorn."
             case .providerAuthentication: "AI-tjänsten godkände inte datorns nyckel. Kontrollera nyckeln i Mio Kontroll på datorn."
             case .providerAccount: "AI-kontot saknar åtkomst eller är blockerat. Kontrollera kontot hos AI-tjänsten."
             case .providerModelUnavailable: "AI-kontot har inte tillgång till den valda modellen. Välj en annan modell i Mio Kontroll på datorn."
             case .providerParameters: "AI-tjänsten godtog inte modellens inställningar. Välj en annan modell i Mio Kontroll på datorn."
-            case .providerRefusal: "AI-tjänsten avstod från att svara på det här."
+            case .providerRefusal: "AI-tjänsten avstod från att svara på det här. Formulera om frågan och försök igen."
             case .providerTruncated: "AI-svaret avbröts innan det var klart, så Mio använde det inte. Försök igen."
             case .localMinuteLimit: "Många AI-anrop på kort tid. Försök igen om en minut."
             case .localDayLimit: "Mios gemensamma dagsgräns är nådd. AI fortsätter efter nästa återställning."

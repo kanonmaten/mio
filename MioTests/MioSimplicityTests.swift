@@ -104,6 +104,34 @@ final class MioSimplicityTests: XCTestCase {
         XCTAssertEqual(MioHealthCheck.rows(inputs).first { $0.item == .pianissimo }?.action, .pair)
     }
 
+    /// MIO-120: every place that asks the user to update Mio on the PC must give an action that
+    /// works there. `install.sh` cannot run on Windows, and Mio Kontroll cannot update the gateway
+    /// there either, so neither may come back unnoticed.
+    func testEveryUpdateAdviceAsksForAnUpdateThatWorksOnWindows() {
+        let advice = [MioBackupAdvice.statusUnknown, MioBackupAdvice.notAvailable,
+                      MioBackupError.unsupported.errorDescription ?? "",
+                      MioCloudError.incompatibleGateway.errorDescription ?? ""]
+        for text in advice {
+            XCTAssertFalse(text.contains("install.sh"), text)
+            XCTAssertTrue(text.hasSuffix("."), text)
+        }
+        XCTAssertTrue((MioBackupError.unsupported.errorDescription ?? "").contains("Uppdatera Mio"))
+        XCTAssertTrue((MioCloudError.incompatibleGateway.errorDescription ?? "").contains("uppdateras"))
+    }
+
+    /// A TLS or certificate failure means something answered, so the phone must not be called
+    /// offline and told to check that the PC is on.
+    func testTLSFailuresAskForActionInsteadOfLookingOffline() {
+        for code in [URLError.Code.secureConnectionFailed, .serverCertificateUntrusted,
+                     .serverCertificateHasBadDate, .serverCertificateNotYetValid] {
+            XCTAssertEqual(TranscriptionConnectionState(after: URLError(code)), .actionRequired, "\(code)")
+        }
+        for code in [URLError.Code.notConnectedToInternet, .cannotConnectToHost, .timedOut,
+                     .networkConnectionLost, .dnsLookupFailed] {
+            XCTAssertEqual(TranscriptionConnectionState(after: URLError(code)), .offline, "\(code)")
+        }
+    }
+
     @MainActor
     func testConnectionResultsMapToReachability() {
         XCTAssertEqual(MioConnectionDiscovery.reachability(after: MioCloudError.network), .unreachable)
