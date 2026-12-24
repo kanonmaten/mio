@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use unicode_width::UnicodeWidthChar as _;
+
 use crate::platform;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -241,14 +243,16 @@ pub fn count_winget_packages(text: &str) -> u32 {
     let Some(header) = dashes.checked_sub(1).map(|index| lines[index]) else { return 0 };
     // winget draws its progress on the header's own line, with a carriage return before the header.
     let header = header.rsplit('\r').next().unwrap_or(header);
+    // Columns are where the terminal shows them, so a wide character moves the next word two cells.
     let starts = |line: &str| -> Vec<usize> {
         let mut before = ' ';
+        let mut column = 0;
         line.chars()
-            .enumerate()
-            .filter_map(|(index, character)| {
-                let starts = before == ' ' && character != ' ';
+            .filter_map(|character| {
+                let starts = (before == ' ' && character != ' ').then_some(column);
                 before = character;
-                starts.then_some(index)
+                column += character.width().unwrap_or(0);
+                starts
             })
             .collect()
     };
@@ -472,14 +476,15 @@ mod tests {
             "-----------------------------------------------------------\r\n",
             "Mozilla Firefox Mozilla.Firefox 140.0   142.0       winget\r\n",
             "Kök för två     Git.Git         2.45.0  2.46.0      winget\r\n",
-            "2 uppgraderingar tillgängliga.\r\n",
+            "微信            Tencent.WeChat  3.9.10  3.9.12      winget\r\n",
+            "3 uppgraderingar tillgängliga.\r\n",
             "\r\n",
             "Följande paket har en uppgradering men måste anges uttryckligen:\r\n",
             "Namn    ID              Version Tillgänglig Källa\r\n",
             "---------------------------------------------------\r\n",
             "Discord Discord.Discord 1.0.1   1.0.2       winget\r\n",
         );
-        assert_eq!(count_winget_packages(output), 2);
+        assert_eq!(count_winget_packages(output), 3);
         assert_eq!(count_winget_packages("Det gick inte att hitta några installerade paket som kan uppgraderas.\n"), 0);
         assert_eq!(count_winget_packages(""), 0);
     }

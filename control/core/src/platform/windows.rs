@@ -244,7 +244,23 @@ pub(crate) fn system_service_process(name: &str) -> Option<u32> {
 /// write `mio-control-service.log` here, which the page does not show.
 pub fn log_path(unit: LogUnit) -> Option<PathBuf> {
     let name = unit.unit().trim_end_matches(".service");
-    Some(program_data()?.join("Mio/logs").join(format!("{name}.log")))
+    Some(program_data()?.join(r"Mio\logs").join(format!("{name}.log")))
+}
+
+/// What the page says when the file isn't there. Pianissimo's task does write a log, in its own
+/// format and folder (`transcription-server/run-service.ps1`), so its page names that file.
+fn missing_log(unit: LogUnit, path: &Path) -> String {
+    match unit {
+        LogUnit::Pianissimo => {
+            let own = program_data().map(|data| data.join(r"Mio\state\service.log")).unwrap_or_default();
+            format!("Panelen kan inte visa Pianissimos logg på Windows än. Öppna filen själv: {}", own.display())
+        }
+        _ => format!(
+            "Ingen loggfil finns. {} skriver ingen logg på Windows än, så det säger inget om den är igång. Panelen letar efter {}.",
+            unit.title(),
+            path.display()
+        ),
+    }
 }
 
 /// Entries the page shows when it opens, like `journalctl -n 300` on Linux.
@@ -328,10 +344,7 @@ impl Logs for LogFiles {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Read {
                     entries: Vec::new(),
-                    hint: Some(format!(
-                        "Ingen loggfil finns. Gatewayen och Pianissimo skriver ingen logg på Windows än, så det säger inget om de är igång; det ser du på Översikt. Panelen letar efter {}.",
-                        path.display()
-                    )),
+                    hint: Some(missing_log(unit, &path)),
                 });
             }
             Err(_) => return Err(format!("Kunde inte läsa {}.", path.display())),
@@ -1066,6 +1079,16 @@ unsafe fn length_of(text: *const u16) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_log_names_the_file_that_unit_really_writes() {
+        let path = Path::new(r"C:\ProgramData\Mio\logs\x.log");
+        let pianissimo = missing_log(LogUnit::Pianissimo, path);
+        assert!(pianissimo.ends_with(r"Mio\state\service.log"), "{pianissimo}");
+        let gateway = missing_log(LogUnit::Gateway, path);
+        assert!(gateway.starts_with("Ingen loggfil finns. AI-gatewayen skriver ingen logg"), "{gateway}");
+        assert!(gateway.contains("x.log"));
+    }
 
     /// The guard against a real listener and a real token: this computer's own user listens on a
     /// port this test just bound.
