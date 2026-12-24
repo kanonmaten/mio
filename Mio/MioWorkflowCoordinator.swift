@@ -926,10 +926,22 @@ final class MioWorkflowCoordinator {
             let final = endingEverydaySessionID.flatMap { capture.session(id: $0) }
                 ?? capture.currentSession.flatMap { $0.isLesson ? nil : $0 }
             analysis.finishEveryday(final, assistant: assistant)
-            if let final, final.transcripts.last?.speechContinues == true {
-                automatically { [weak self] in _ = await self?.detectDirectCommands(in: final) }
-            }
+            // Speech captured before an interruption can still arrive, so there an instruction that
+            // a pause split keeps waiting for its second half.
+            if state != .interrupted, let final { readWaitingInstruction(in: final, vibrates: endingEverydaySessionID != nil) }
             endingEverydaySessionID = nil
+        }
+    }
+
+    /// Reads an instruction whose second half never came as far as it got, once no more speech is
+    /// on its way. `vibrates` is true only for the end of listening itself, never for a later state.
+    private func readWaitingInstruction(in session: MioSession, vibrates: Bool) {
+        let last = session.transcripts.count - 1
+        guard last >= 0, MioDirectCommandGrammar.instructionText(at: last, in: session.transcripts) == nil else { return }
+        if MioDirectCommandGrammar.understandsNothing(in: [session.transcripts[last].displayText]) {
+            if vibrates { capture.directFeedback(.notUnderstood) }
+        } else {
+            automatically { [weak self] in _ = await self?.detectDirectCommands(in: session) }
         }
     }
 

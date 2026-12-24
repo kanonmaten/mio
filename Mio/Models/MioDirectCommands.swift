@@ -137,6 +137,12 @@ enum MioDirectCommandGrammar {
 
     private static let maximumPause: TimeInterval = 2
 
+    /// Whether Mio was addressed in the texts without anything in them that could be used.
+    static func understandsNothing(in texts: [String]) -> Bool {
+        let parses = texts.flatMap { parse($0) }
+        return !parses.isEmpty && parses.allSatisfy { $0 == .notUnderstood }
+    }
+
     private static func addresses(in text: String) -> [(phrase: MioWakePhrase, range: Range<String.Index>)] {
         guard let address = try? NSRegularExpression(pattern: addressPattern, options: [.caseInsensitive]) else { return [] }
         return address.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in

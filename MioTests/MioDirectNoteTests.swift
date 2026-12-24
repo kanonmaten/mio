@@ -344,7 +344,11 @@ final class MioDirectNoteTests: XCTestCase {
         XCTAssertEqual(feedback, [.saved])
         XCTAssertEqual(reminders.saved.count, 1)
         XCTAssertEqual(reminders.saved.first?.hasTime, true)
-        XCTAssertNotNil(reminders.saved.first?.dueDate)
+        let due = try XCTUnwrap(reminders.saved.first?.dueDate)
+        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: .now),
+                                                   to: Calendar.current.startOfDay(for: due)).day
+        XCTAssertEqual(days, 2)
+        XCTAssertEqual(Calendar.current.component(.hour, from: due), 14)
     }
 
     /// The other half can be lost, for example when the PC stops answering. Then the half that
@@ -363,6 +367,32 @@ final class MioDirectNoteTests: XCTestCase {
         let outcome = await f.workflow.detectDirectCommands(in: session)
         XCTAssertEqual(outcome, .success)
         XCTAssertEqual(reminders.saved.map(\.title), ["Köpa mjölk"])
+    }
+
+    @MainActor
+    func testAWaitingInstructionSurvivesAnInterruptionAndIsReadWhenListeningEnds() async throws {
+        for (text, saved, expected) in [("Mio, kom ihåg att köpa mjölk", ["Köpa mjölk"], MioDirectFeedback.saved),
+                                        ("Mio, kom ihåg att", [], .notUnderstood)] {
+            let reminders = FakeReminders()
+            let f = try await makeFixture(reminders)
+            defer { try? FileManager.default.removeItem(at: f.root) }
+            var feedback: [MioDirectFeedback] = []
+            f.capture.directFeedback = { feedback.append($0) }
+            let session = MioSession(startedAt: .now.addingTimeInterval(-60), transcripts: cutSpeech([text], lastContinues: true))
+            f.capture.currentSession = session
+            f.capture.onFinalizedTranscript?(session)
+            f.capture.onCaptureStateChanged?(.interrupted)
+            for _ in 0..<2_000 { await Task.yield() }
+            XCTAssertTrue(reminders.saved.isEmpty, "the rest can still arrive: \(text)")
+            XCTAssertTrue(feedback.isEmpty, text)
+            f.capture.onCaptureStateChanged?(.stopping)
+            f.capture.onCaptureStateChanged?(.paused)
+            for _ in 0..<20_000 { if !feedback.isEmpty { break }; await Task.yield() }
+            f.capture.onCaptureStateChanged?(.off)
+            for _ in 0..<2_000 { await Task.yield() }
+            XCTAssertEqual(feedback, [expected], "once: \(text)")
+            XCTAssertEqual(reminders.saved.map(\.title), saved)
+        }
     }
 
     /// A reminder for a time that has passed would never ring, so it waits for her (MIO-112).

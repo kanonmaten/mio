@@ -1047,8 +1047,8 @@ final class MioViewModel {
         if last > 0, MioDirectCommandGrammar.instructionText(at: last - 1, in: Array(segments[..<last])) == nil {
             texts.append(MioDirectCommandGrammar.instructionText(at: last - 1, in: segments))
         }
-        let parses = texts.compactMap { $0 }.map { MioDirectCommandGrammar.parse($0) }
-        if parses.contains(where: { !$0.isEmpty && $0.allSatisfy { $0 == .notUnderstood } }) { directFeedback(.notUnderstood) }
+        // Judged together: she may break off and start over, and then only the second attempt counts.
+        if MioDirectCommandGrammar.understandsNothing(in: texts.compactMap { $0 }) { directFeedback(.notUnderstood) }
     }
 
     private func receivePipelineEvent(_ event: PipelineEvent) {

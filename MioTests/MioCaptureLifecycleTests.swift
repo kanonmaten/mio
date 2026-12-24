@@ -29,7 +29,8 @@ final class MioCaptureLifecycleTests: XCTestCase {
     /// the part that completes the instruction (MIO-119).
     @MainActor
     func testTheNotUnderstoodVibrationWaitsForTheRestOfTheInstruction() async throws {
-        for (second, expected) in [("köpa mjölk.", 0), ("att.", 1)] {
+        // The third time she starts over with a whole instruction, and only that one counts.
+        for (second, expected) in [("köpa mjölk.", 0), ("att.", 1), ("Mio, kom ihåg att köpa mjölk.", 0)] {
             let fixture = fixture()
             defer { try? FileManager.default.removeItem(at: fixture.root) }
             var handlers: MioCaptureHandlers?
