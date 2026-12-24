@@ -5,4 +5,4 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/opt/mio-transcription/update-model.sh
+ExecStart=/opt/mio-transcription/update-model.sh --nightly
