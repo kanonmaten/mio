@@ -24,10 +24,12 @@ if os.name == "nt":
 MAX_PHRASE_BYTES = 100
 
 
-def _read(path):
+def read_vocabulary(path):
     """Phrases from one file; a missing or unreadable file means none."""
     try:
-        with open(path, encoding="utf-8") as file:
+        # utf-8-sig: Windows PowerShell and Notepad start the file with a byte order mark, which
+        # would turn the first comment into a phrase.
+        with open(path, encoding="utf-8-sig") as file:
             return parse_vocabulary(file.read(1_000_000))
     except FileNotFoundError:
         return []
@@ -38,7 +40,7 @@ def _read(path):
 
 def read_merged(path, phone_path):
     """The /etc list first, then the phone's, without duplicates, at most MAX_VOCABULARY."""
-    return parse_vocabulary("\n".join(_read(path) + _read(phone_path)))
+    return parse_vocabulary("\n".join(read_vocabulary(path) + read_vocabulary(phone_path)))
 
 
 def normalize_phrase(value):
@@ -83,7 +85,7 @@ class PhoneVocabulary:
         Raises VocabularyFull when MAX_VOCABULARY phrases are already in use, and OSError when
         the phone file cannot be written; the file is then as it was before the call.
         """
-        if phrase in _read(self.path) or phrase in _read(self.phone_path):
+        if phrase in read_vocabulary(self.path) or phrase in read_vocabulary(self.phone_path):
             return False
         if len(self.phrases()) >= MAX_VOCABULARY:
             raise VocabularyFull()

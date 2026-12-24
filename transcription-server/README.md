@@ -46,7 +46,7 @@ Tjänsten startar automatiskt vid boot och startas om om den kraschar. Den lyssn
 .\install.ps1
 ```
 
-Den installerar Python 3.12 med `uv` och de låsta paketen, hämtar sedan CUDA-bygget av torch från `download.pytorch.org` — låsfilens `win_amd64`-hjul är CPU-only, så versionen läses ur låsfilen medan hjulen kommer från `cu132` — skapar `%ProgramData%\Mio\transcription.conf` med en ny token, hämtar modellerna och registrerar en schemalagd aktivitet som startar tjänsten vid inloggning och startar om den var tionde sekund när den faller. Ordlistorna hamnar i `%ProgramData%\Mio\vocabulary.txt` och `%ProgramData%\Mio\state\vocabulary-phone.txt`.
+Den installerar Python 3.12 med `uv` och de låsta paketen, hämtar sedan CUDA-bygget av torch från `download.pytorch.org` — låsfilens `win_amd64`-hjul är CPU-only, så versionen läses ur låsfilen medan hjulen kommer från `cu132` — skapar `%ProgramData%\Mio\transcription.conf` med en ny token, hämtar modellerna och registrerar en schemalagd aktivitet som startar tjänsten vid inloggning. Faller tjänsten startas den om efter tio sekunder, och det den skrev ut före omstarten ligger i `%ProgramData%\Mio\state\service.log.1`. Ordlistorna hamnar i `%ProgramData%\Mio\vocabulary.txt` och `%ProgramData%\Mio\state\vocabulary-phone.txt`.
 
 Tre skillnader mot Linux:
 

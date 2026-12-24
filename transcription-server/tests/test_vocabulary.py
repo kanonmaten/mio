@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from mio_transcription import backend as backend_module
-from mio_transcription.backend import Pianissimo, apply_vocabulary, read_vocabulary
+from mio_transcription.backend import Pianissimo, apply_vocabulary
 from mio_transcription.core import MAX_VOCABULARY, parse_vocabulary
+from mio_transcription.vocabulary import read_vocabulary
 
 
 def test_vocabulary_file_is_one_case_sensitive_phrase_per_line():
@@ -25,6 +25,12 @@ def test_missing_or_unreadable_vocabulary_file_means_no_own_words(tmp_path, capl
         assert read_vocabulary(path) == []
     assert "UnicodeDecodeError" in caplog.text
     path.write_text("Pianissimo\n", encoding="utf-8")
+    assert read_vocabulary(path) == ["Pianissimo"]
+
+
+def test_a_byte_order_mark_does_not_turn_the_first_comment_into_a_word(tmp_path):
+    path = tmp_path / "ordlista.txt"
+    path.write_text("# Egna ord\nPianissimo\n", encoding="utf-8-sig")
     assert read_vocabulary(path) == ["Pianissimo"]
 
 
@@ -116,4 +122,3 @@ def test_boost_strength_is_bounded(monkeypatch, value):
     monkeypatch.setenv("MIO_VOCABULARY_BOOST", value)
     with pytest.raises(ValueError):
         Pianissimo()
-    assert backend_module.parse_vocabulary is parse_vocabulary
