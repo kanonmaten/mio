@@ -502,7 +502,7 @@ impl Updates for Winget {
                     // The installer ends with `exit 1` on a failure, which does not throw here.
                     Part::Panel => vec![
                         "  if (Get-Process -Name 'mio-control' -ErrorAction SilentlyContinue) {".to_owned(),
-                        "    Write-Host 'Välj Avsluta i Mio Kontrolls ikonmeny. Installationen fortsätter när panelen har stängts.'".to_owned(),
+                        "    Write-Host 'Stäng Mio Kontroll: välj Avsluta i ikonens meny, eller stäng fönstret om ikonen är avstängd. Installationen fortsätter sedan.'".to_owned(),
                         "    while (Get-Process -Name 'mio-control' -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 1 }".to_owned(),
                         "  }".to_owned(),
                         format!(r"  & '.\control\install.ps1'{}", if keep_autostart { "" } else { " -UtanAutostart" }),
