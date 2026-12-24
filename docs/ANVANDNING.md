@@ -74,7 +74,7 @@ Påminnelserna läses när Hem visas, när du återvänder till appen och när d
 
 ## AI
 
-AI är på från början när datorn är parad (beslut 2026-10-11) och startar när appen öppnas. Pausa med reglaget på **Fånga** eller under **Inställningar → AI**; pausen sparas tills du slår på AI igen. Ingen text skickas medan AI är pausad.
+AI är på från början när datorn är parad (beslut 2026-10-11) och startar när appen öppnas. Pausa med reglaget på **Fånga** eller under **Inställningar → Avancerat → AI**; pausen sparas tills du slår på AI igen. Ingen text skickas medan AI är pausad.
 
 - **Vardag:** nytt vardagstal samlas och skickas högst var femte minut, så att en dags lyssning ryms i leverantörens kvot. Paus/stopp skickar redan fångad text direkt.
 - **Lektioner:** delarna skickas med minst 60 sekunder emellan.

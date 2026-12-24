@@ -284,7 +284,7 @@ struct MioStreakGridView: View {
     }
 
     private var accessibilityText: String {
-        var text = "Senaste 12 veckorna: \(grid.activeDays) dagar med Mio."
+        var text = "Senaste 12 veckorna: \(grid.activeDays == 1 ? "1 dag" : "\(grid.activeDays) dagar") med Mio."
         if grid.currentRun > 1 { text += " \(grid.currentRun) dagar i rad." }
         return text
     }

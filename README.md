@@ -33,7 +33,7 @@ Gör stegen i den här ordningen. Skripten på datorn körs som din vanliga anv�
 2. Installera AI-gatewayen med `./server/install.sh`. Skriptet frågar efter en Mistral-nyckel och provar den med ett kort påhittat anrop.
 3. Installera Tailscale på telefonen, logga in med samma konto som på datorn och slå på VPN On Demand.
 4. Installera Mio på telefonen enligt [installationen](docs/INSTALLATION.md).
-5. Kör `mio-pair` på datorn och skanna QR-koden i Mio under Inställningar → Parning.
+5. Kör `mio-pair` på datorn och skanna QR-koden i Mio under Inställningar → Avancerat → Parning.
 
 [Mio Kontroll](control/README.md) kan göra steg 1, 2 och 5 åt dig och sedan visa och styra allt som kör på datorn. Installera den med `./control/install.sh`. Den är inte provad på datorn än.
 

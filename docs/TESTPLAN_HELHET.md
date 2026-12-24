@@ -76,7 +76,7 @@ Använd [gatewayguiden](../server/README.md); gatewayen kör på din dator med M
 | AI03 | Skicka en fråga och tryck Avbryt medan svaret inväntas. Skicka sedan igen. | Avbrott ger inget sent svar. Lyckat svar är tillfälligt, utan automatisk post, historik eller systemåtgärd. |
 | AI04 | **Utgår:** "Mio, fråga …" är inget kommando sedan 2026-11-20. Säg ”Mio, fråga varför himlen är blå”. | Ingen vibration och ingen fråga i Förslag. Frågor ställs med Fråga Mio. |
 | AI05 | Prova fel token, frånkopplat nät, för långt utdrag, en server som svarar med redirect och slut på dygnets token. | Begripliga fel; fel token ber dig para om. Ingen privat text skickas till redirectmål. Tokenstopp visar när AI fortsätter. Ingen automatisk retry efter avbryt. |
-| AI06 | Pausa AI med pausknappen på Fånga, kontrollera Hem och att reglaget under Inställningar → AI visar samma läge, slå på igen. Radera all lokal data medan Fråga Mio varit öppen. | Pausen sparas och inga anrop görs under den. Efter radering ligger inga frågor, utdrag eller svar kvar; token ingår aldrig i export. |
+| AI06 | Pausa AI med pausknappen på Fånga, kontrollera Hem och att reglaget under Inställningar → Avancerat → AI visar samma läge, slå på igen. Radera all lokal data medan Fråga Mio varit öppen. | Pausen sparas och inga anrop görs under den. Efter radering ligger inga frågor, utdrag eller svar kvar; token ingår aldrig i export. |
 
 ## Felvägar och tillgänglighet
 

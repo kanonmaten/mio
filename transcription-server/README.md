@@ -83,7 +83,7 @@ Granskar du en befintlig policy: en grant lägger bara till åtkomst, så breda 
 ## 3. Telefonen
 
 1. Installera Tailscale från App Store och logga in med samma konto. Slå på **VPN On Demand** för Wi-Fi och mobilnät ([guide](https://tailscale.com/docs/features/client/ios-vpn-on-demand)).
-2. Installera [AI-gatewayen](../server/README.md) om du inte redan gjort det. Kör sedan `mio-pair` på datorn och skanna QR-koden i Mio under **Inställningar → Parning**. Koden innehåller adresser och tokens för både Pianissimo och AI, så du behöver inte skriva av något.
+2. Installera [AI-gatewayen](../server/README.md) om du inte redan gjort det. Kör sedan `mio-pair` på datorn och skanna QR-koden i Mio under **Inställningar → Avancerat → Parning**. Koden innehåller adresser och tokens för både Pianissimo och AI, så du behöver inte skriva av något.
 3. Tryck **Kontrollera anslutningen**. Inget ljud skickas. Starta sedan Mio och läs en mening med namn, datum och siffror; texten kommer efter 15 till 30 sekunder.
 
 Efter en SideStore-förnyelse med LocalDevVPN: slå på Tailscale igen. Datorn måste vara igång och vaken; ställ in energisparläget så att den inte somnar medan du använder Mio.
@@ -130,7 +130,7 @@ Stänger du av tajmern slår `install.sh` inte på den igen vid en ominstallatio
 
 **Byta token:** `sudo rm /etc/mio-transcription.conf` och kör `install.sh` igen. Det skapar en ny token (och tar senaste modellen). Para sedan om telefonen med `mio-pair`.
 
-Appen behöver ingen ny version när modellen uppdateras, eftersom API:t är detsamma. Modellversionen syns under Inställningar → Transkription.
+Appen behöver ingen ny version när modellen uppdateras, eftersom API:t är detsamma. Modellversionen syns under Inställningar → Avancerat → Transkription.
 
 ## Egna ord
 
@@ -144,7 +144,7 @@ sudo systemctl restart mio-transcription
 - Ett ord eller en fras per rad, exakt som det ska stavas. Stor och liten bokstav räknas: skriv `Åsa Lindqvist`, inte `åsa lindqvist`.
 - Lägg in sådant som faktiskt blir fel: namn på personer, lärare, platser, kurser, böcker och facktermer. Vanliga ord behövs inte.
 - Rader som börjar med `#` hoppas över. Högst 500 rader används, högst 100 byte per rad.
-- `check.sh` och Mio (Inställningar → Transkription) visar `"vocabulary"`: antalet ord som är aktiva.
+- `check.sh` och Mio (Inställningar → Avancerat → Transkription) visar `"vocabulary"`: antalet ord som är aktiva.
 
 **Från telefonen.** När hon rättar ett ord i Mio frågar appen om det ska bli ett eget ord. Vid Ja skickas ordet via Tailscale till Pianissimo ([`POST /v1/vocabulary`](API.md#post-v1vocabulary)), som lägger det sist i `/var/lib/mio-transcription/vocabulary-phone.txt`. Den filen är tjänstens egen (0600); `/etc`-filen ägs av root och kan inte skrivas av tjänsten. Pianissimo läser `/etc`-listan först och sedan telefonens, högst 500 rader sammanlagt, och laddar om listan före nästa transkription utan omstart. Omladdningen har en egen gräns på 15 s och räknas inte mot transkriptionens 45 s; tar den längre tid behålls förra ordlistan och delen skickas om ([API](API.md#post-v1vocabulary)). Ett ord som redan finns i någon av filerna läggs inte till igen. Vill du ta bort ett ord från telefonen:
 
