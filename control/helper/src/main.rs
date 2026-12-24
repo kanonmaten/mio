@@ -44,7 +44,7 @@ mod unix {
                 return ExitCode::from(2);
             }
         }
-        let system = System { root: "/".into(), programs: platform::programs(), runner: &SystemRunner, http: &real_http };
+        let system = System { root: "/".into(), programs: platform::programs(), runner: &SystemRunner, http: &real_http, pianissimo_account: "mio-transcription".to_owned() };
         match execute(&system, &command, &input) {
             Ok(output) => {
                 let _ = std::io::stdout().write_all(&output);

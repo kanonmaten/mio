@@ -200,7 +200,7 @@ mod service {
         let allowed = server.user().to_owned();
         let programs = platform::programs();
         let handler = |command: &mio_control_core::command::Command, stdin: &[u8]| {
-            let system = System { root: root.clone(), programs: programs.clone(), runner: &SystemRunner, http: &real_http };
+            let system = System { root: root.clone(), programs: programs.clone(), runner: &SystemRunner, http: &real_http, pianissimo_account: allowed.clone() };
             execute(&system, command, stdin)
         };
         loop {
