@@ -1,0 +1,79 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_05163352f0ad84 30,46,49
+Mio/AssistantViews.swift
+  s_24c2053db3df0b::t_e138062f00a04a 686,708
+Mio/CloudAssistantView.swift
+  s_24c2053db3df0b::t_04484b70ac00b5 40
+Mio/ContentView.swift
+  s_24c2053db3df0b::t_ac1abc288d6410 116-117,501-504,668,671,805,953
+Mio/ContentViews.swift
+  s_24c2053db3df0b::t_6c0b89fbe61e3a 217,231-240,657,691
+Mio/MioDesign.swift
+  s_24c2053db3df0b::t_0d8d92c3fc7618 234,287
+Mio/MioHomeView.swift
+  s_24c2053db3df0b::t_df7d9940666a9f 236,254-263,381-382,388
+Mio/MioIntelligenceViews.swift
+  s_24c2053db3df0b::t_26b95fad41ab3a 251
+Mio/MioLessonViews.swift
+  s_24c2053db3df0b::t_3e9d3ced050233 147
+Mio/MioWorkflowCoordinator.swift
+  s_24c2053db3df0b::t_cb69f4fbe8e841 449-454,536-547,550,555
+Mio/Models/MioAssistantModels.swift
+  s_24c2053db3df0b::t_c73dcd2ac60974 374,377-379,381-382,400
+Mio/Models/MioDiagnosticsModels.swift
+  s_24c2053db3df0b::t_93b95f2c7aeb12 12,15,190
+Mio/Models/MioDirectCommands.swift
+  s_24c2053db3df0b::t_5e06b912ca15c1 351,354,361-365,367-370
+Mio/Models/SpeechPauseDetector.swift
+  s_24c2053db3df0b::t_a908b4ed22eb25 65-67
+Mio/Models/TranscriptionModels.swift
+  s_24c2053db3df0b::t_56fbc5b8d1ef03 270-300,302
+Mio/Services/LiveTranscriptionPipeline.swift
+  s_24c2053db3df0b::t_dcaa9a1b9c3caf 107
+Mio/Services/MicrophoneCapture.swift
+  s_24c2053db3df0b::t_969a51e0d98250 111,137,155,230
+Mio/Services/MioAssistantRepository.swift
+  s_24c2053db3df0b::t_07236a17e207b2 257-258
+Mio/Services/MioCloudService.swift
+  s_24c2053db3df0b::t_0d48df3b4ca4e8 347,551
+MioTests/AudioReliabilityTests.swift
+  s_24c2053db3df0b::t_d0faf038283476 9-48
+MioTests/MioDirectNoteTests.swift
+  s_24c2053db3df0b::t_b94240eff7b331 138-162,303-309,402-404,546-547
+MioTests/MioLessonNotesV2Tests.swift
+  s_24c2053db3df0b::t_539e9b3cf00b04 121-122,140-141
+MioTests/MioSpeechPauseDetectorTests.swift
+  s_24c2053db3df0b::t_28bc9f71468287 40-52
+README.md
+  s_24c2053db3df0b::t_7347d2e98ebd55 36
+control/README.md
+  s_24c2053db3df0b::t_d38f20ecb4026e 149
+docs/ANVANDNING.md
+  s_24c2053db3df0b::t_a8549ad80662fc 11,77
+docs/DECISIONS.md
+  s_24c2053db3df0b::t_bfaa04447097dd 1-12
+docs/TESTPLAN_HELHET.md
+  s_24c2053db3df0b::t_a503753b27795f 79
+server/README.md
+  s_24c2053db3df0b::t_04fe562c02a18d 27,85
+tools/src/capture.rs
+  s_24c2053db3df0b::t_6ed29d45b4f919 36-39,61-63
+transcription-server/README.md
+  s_24c2053db3df0b::t_2467e06de643df 86,133,147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "88a72b7bf875ffb2f8bd3144ae22b893f45fe837",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
