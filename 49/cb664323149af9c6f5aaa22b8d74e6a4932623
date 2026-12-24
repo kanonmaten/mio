@@ -1,0 +1,41 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_1627780353ea6e 25
+Mio/MioBackupViews.swift
+  s_24c2053db3df0b::t_207e841949d746 106
+Mio/MioSettingsView.swift
+  s_24c2053db3df0b::t_7a8a13aedbde86 60
+Mio/MioViewModel.swift
+  s_24c2053db3df0b::t_196b82e8e3efbf 203,442
+Mio/Models/MioHealthCheck.swift
+  s_24c2053db3df0b::t_827a1f6c65538e 36-37,99,149,170-173,176,195,216
+Mio/Models/TranscriptionModels.swift
+  s_24c2053db3df0b::t_d4faa16747e8b2 21-31,38
+Mio/Services/LiveTranscriptionPipeline.swift
+  s_24c2053db3df0b::t_17fad17a724e2e 486
+Mio/Services/MioBackupService.swift
+  s_24c2053db3df0b::t_c93691ccd172ca 87
+Mio/Services/MioCloudService.swift
+  s_24c2053db3df0b::t_133b7c490f524f 85,88-90,92-96,104,108-110
+Mio/Services/MioConnectionDiscovery.swift
+  s_24c2053db3df0b::t_a378ee9f5328c3 133-135,138-145
+MioTests/MioDiagnosticsTests.swift
+  s_24c2053db3df0b::t_b2c92d1c03a7af 145
+MioTests/MioSimplicityTests.swift
+  s_24c2053db3df0b::t_547d6b93aeffdb 70-71,77,81-106,111-116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "49cb664323149af9c6f5aaa22b8d74e6a4932623",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
