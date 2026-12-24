@@ -446,6 +446,12 @@ final class MioWorkflowCoordinator {
                 return .conflict("Posten finns inte längre.")
             }
             guard direct.canUndo(at: now) else { return .conflict("Ångra går bara i 24 timmar. Posten finns kvar.") }
+            // The deletion below refuses for these reasons. Asked first, so that the reminder is
+            // never gone from Reminders while Mio still shows the item.
+            guard !maintenance.recoveryBlocked else {
+                return .conflict("Slutför den väntande raderingen med Försök igen innan du gör andra ändringar.")
+            }
+            guard await storesAreDurable() else { return .conflict(MioDeletionRecovery.temporaryStoreMessage) }
             if let handoff = item.handoff, handoff.destination == .reminders, let identifier = handoff.externalIdentifier {
                 // The reminder's link carries this proposal ID (`MioLink`); see `MioReminderStore.remove`.
                 do { try await reminders.remove(identifier, item.id) }
@@ -527,14 +533,26 @@ final class MioWorkflowCoordinator {
     /// is saved at once with Ångra either way instead of waiting under Förslag for a Ja.
     /// While Mio listens, an instruction cut by a short pause waits for the part that completes it.
     func detectDirectCommands(in session: MioSession, whileListening: Bool = false) async -> MioOperationOutcome {
-        let session = whileListening ? session : session.withNoSpeechToCome
-        return await enqueue { [self] in
+        await runDetection(in: whileListening ? session : session.withNoSpeechToCome).outcome
+    }
+
+    /// The button's search: how many new instructions it read, or nil when it could not look.
+    func findDirectCommands(in session: MioSession) async -> Int? {
+        let result = await runDetection(in: session.withNoSpeechToCome)
+        return result.outcome.isSuccess ? result.found : nil
+    }
+
+    private func runDetection(in session: MioSession) async -> (outcome: MioOperationOutcome, found: Int) {
+        var found = 0
+        let outcome = await enqueue { [self] in
             guard capture.session(id: session.id) != nil, !maintenance.recoveryBlocked else { return .cancelled }
             let detection = await assistant.detectDirectCommands(in: session)
+            found = detection.direct.count
             // Vibrate only after direct address, never for proposals AI picks up.
             if let feedback = await saveDirectCommands(detection.direct) { capture.directFeedback(feedback) }
             return detection.outcome
         }
+        return (outcome, found)
     }
 
     /// Everyday transcripts older than 30 days are deleted (see `MioRetentionPolicy`). Runs at

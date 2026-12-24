@@ -24,7 +24,7 @@ Installera [Pianissimo](../transcription-server/README.md) först. Hela ordninge
    mio-pair
    ```
 
-   Skanna QR-koden i Mio under Inställningar → Parning. `mio-pair --text` visar samma värden som text om kameran inte fungerar. Är Pianissimo inte installerat säger `mio-pair` det, och koden innehåller då bara AI. Kör den igen när Pianissimo är installerat och tryck **Para om med QR-kod** i Mio.
+   Skanna QR-koden i Mio under Inställningar → Avancerat → Parning. `mio-pair --text` visar samma värden som text om kameran inte fungerar. Är Pianissimo inte installerat säger `mio-pair` det, och koden innehåller då bara AI. Kör den igen när Pianissimo är installerat och tryck **Para om med QR-kod** i Mio.
 
 Kör `./server/install.sh` igen för att uppdatera; nycklar, vald leverantör, token och räknare behålls, och inget prov körs. En befintlig Groq-installation står alltså kvar på Groq med samma token, så telefonen behöver inte paras om; du byter till Mistral i Mio Kontroll (lägg in nyckeln, tryck **Prova** för båda paren och välj dem per uppgift).
 
@@ -82,7 +82,7 @@ Datorn behöver Windows 11, [Rust](https://rustup.rs) 1.88 eller senare, Visual 
    ./server/mio-pair.ps1
    ```
 
-   Skanna QR-koden i Mio under Inställningar → Parning. `-Text` visar samma värden som text. Är Pianissimo installerat på datorn följer dess adress och token med; annars säger skriptet att koden bara innehåller AI.
+   Skanna QR-koden i Mio under Inställningar → Avancerat → Parning. `-Text` visar samma värden som text. Är Pianissimo installerat på datorn följer dess adress och token med; annars säger skriptet att koden bara innehåller AI.
 
 | Val | Gör |
 |---|---|

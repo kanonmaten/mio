@@ -214,6 +214,7 @@ struct SessionEditorView: View {
     @State private var isDeleting = false
     @State private var showDeleteConfirmation = false
     @State private var renamingSpeaker: Int?
+    @State private var foundNoCommands = false
     @State private var speakerNameDraft = ""
 
     var body: some View {
@@ -227,12 +228,17 @@ struct SessionEditorView: View {
                             LessonManagementView(session: session)
                         }
                         .disabled(session.endedAt == nil)
-                        Button("Hitta lokala Mio-förslag") {
-                            // The same path as automatic detection: direct instructions are saved at once.
-                            Task { _ = await workflow.detectDirectCommands(in: session) }
+                        // Direct instructions are never read in lessons, so there is nothing to look for.
+                        if !session.isLesson {
+                            Button("Hitta lokala Mio-förslag") {
+                                // The same path as automatic detection: direct instructions are saved at once.
+                                Task { foundNoCommands = await workflow.findDirectCommands(in: session) == 0 }
+                            }
+                            Text(foundNoCommands
+                                 ? "Inget nytt hittades. Mio letar efter det du sa efter ”Mio, kom ihåg” eller ”Mio, notera”."
+                                 : "Det du sa efter ”Mio, kom ihåg” eller ”Mio, notera” sparas direkt och kan ångras i 24 timmar. Kalenderhändelser väntar under Förslag.")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
-                        Text("Det du sa efter ”Mio, kom ihåg” eller ”Mio, notera” sparas direkt och kan ångras i 24 timmar. Kalenderhändelser väntar under Förslag.")
-                            .font(.footnote).foregroundStyle(.secondary)
                         if let error = assistant.errorMessage { Text(error).foregroundStyle(.red) }
                     }
                     transcriptSection(session)
@@ -648,7 +654,7 @@ private struct SessionTimelineRow: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: session.endedAt == nil ? "waveform.and.mic" : "waveform")
                 .font(.title3)
-                .foregroundStyle(session.endedAt == nil ? .green : .blue)
+                .foregroundStyle(session.endedAt == nil ? .green : MioTheme.tint)
                 .frame(width: 24)
 
             VStack(alignment: .leading, spacing: 5) {
@@ -682,7 +688,7 @@ private struct SessionTimelineRow: View {
                         session.startedAt.formatted(date: .abbreviated, time: .shortened),
                         systemImage: "clock"
                     )
-                    Label("\(session.transcripts.count) textdelar", systemImage: "text.alignleft")
+                    Label(session.transcripts.count == 1 ? "1 textdel" : "\(session.transcripts.count) textdelar", systemImage: "text.alignleft")
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)

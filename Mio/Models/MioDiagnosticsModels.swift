@@ -9,10 +9,10 @@ import FoundationNetworking
 
 enum MioDiagnosticRoute: String, Codable, Sendable {
     case ask = "/v1/ask", analyze = "/v1/analyze", analyzeContext = "/v2/analyze"
-    case lessonNotes = "/v1/lesson-notes", status = "/v1/status", statusV2 = "/v2/status", transcription = "/v1/transcribe"
+    case lessonNotes = "/v1/lesson-notes", lessonNotesV2 = "/v2/lesson-notes", status = "/v1/status", statusV2 = "/v2/status", transcription = "/v1/transcribe"
 }
 
-enum MioDiagnosticOperation: String, Codable, Sendable { case ask, analyze, analyzeContext, lessonNotes, status, statusV2, transcription }
+enum MioDiagnosticOperation: String, Codable, Sendable { case ask, analyze, analyzeContext, lessonNotes, lessonNotesV2, status, statusV2, transcription }
 enum MioDiagnosticOutcome: String, Codable, Sendable { case success, cancelled, httpError, networkError, validationFailed }
 enum MioDiagnosticsStorageStatus: String, Codable, Sendable { case available, writeFailed, readFailed, unsupportedSchema }
 enum MioGatewayErrorCode: String, Codable, Sendable {
@@ -187,6 +187,7 @@ struct MioDiagnosticEvent: Codable, Sendable {
         case .analyze: .analyze
         case .analyzeContext: .analyzeContext
         case .lessonNotes: .lessonNotes
+        case .lessonNotesV2: .lessonNotesV2
         case .status: .status
         case .statusV2: .statusV2
         case .transcription: .transcription

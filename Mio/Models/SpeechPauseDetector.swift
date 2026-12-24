@@ -62,7 +62,9 @@ struct SpeechPauseDetector: Sendable {
             let lastCut = min(latest, available - contextFrames)
             var run = 0
             var opening = 0.0
-            var frame = earliest - half
+            // From the start of the core, so a pause that begins before the minimum still counts when
+            // it lasts past it. Where the scan begins must not decide whether a pause was opened.
+            var frame = coreStart
             while frame < available {
                 let (room, near) = levels(energies, around: frame, from: coreStart, to: available)
                 // The threshold is fixed where the pause opened: a room that grows louder during
