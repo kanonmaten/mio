@@ -1,0 +1,25 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_a157b01717d4ee 30
+server/src/facts.rs
+  s_24c2053db3df0b::t_5b0dc3b7a4725e 336-339,393-395
+transcription-server/install.sh
+  s_24c2053db3df0b::t_fa1cf50edf5de8 170-172
+transcription-server/update-model.sh
+  s_24c2053db3df0b::t_723c71fbde2270 78-82,84,105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5830681c4e60d2e377029fffa9b0a21caf99d2f3",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
