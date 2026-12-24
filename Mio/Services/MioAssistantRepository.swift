@@ -250,10 +250,11 @@ final class MioAssistantRepositoryCore {
         guard !isDeleted(session), !session.isLesson else { return [] }
         var document = try loadDocument()
         var added: [MioSuggestion] = []
-        for segment in session.transcripts {
+        for (index, segment) in session.transcripts.enumerated() {
             let source = MioProcessedSource(sessionID: session.id, segmentID: segment.id)
-            guard !document.processedSources.contains(source) else { continue }
-            let suggestions = MioLocalSuggestionEngine.suggestions(from: segment, sessionID: session.id, now: now)
+            guard !document.processedSources.contains(source),
+                  let text = MioDirectCommandGrammar.instructionText(at: index, in: session.transcripts) else { continue }
+            let suggestions = MioLocalSuggestionEngine.suggestions(from: segment, text: text, sessionID: session.id, now: now)
             guard !suggestions.isEmpty else { continue }
             document.suggestions.append(contentsOf: suggestions)
             document.processedSources.insert(source)

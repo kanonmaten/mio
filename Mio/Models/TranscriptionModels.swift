@@ -113,6 +113,12 @@ struct TranscriptionReply: Decodable, Sendable {
     let words: [TranscriptionWord]
     let metadata: TranscriptionMetadata
 
+    /// Whether a word was heard in the second of context after the core. The word itself belongs
+    /// to the next chunk and is not kept here.
+    func speechContinues(after chunk: AudioChunk) -> Bool {
+        words.contains { ($0.start + $0.end) * 8_000 >= Double(chunk.coreEnd) }
+    }
+
     func validatedWords(for chunk: AudioChunk) throws -> [TranscriptionWord] {
         guard apiVersion == 1, sessionID == chunk.sessionID, chunkID == chunk.id,
               sequence == chunk.sequence, startSample == chunk.startSample,

@@ -525,8 +525,10 @@ final class MioWorkflowCoordinator {
     /// Local detection of "Mio, kom ihåg/notera" in a session, for both the automatic path after
     /// each finalized segment and the "Hitta lokala Mio-förslag" button, so a direct instruction
     /// is saved at once with Ångra either way instead of waiting under Förslag for a Ja.
-    func detectDirectCommands(in session: MioSession) async -> MioOperationOutcome {
-        await enqueue { [self] in
+    /// While Mio listens, an instruction cut by a short pause waits for the part that completes it.
+    func detectDirectCommands(in session: MioSession, whileListening: Bool = false) async -> MioOperationOutcome {
+        let session = whileListening ? session : session.withNoSpeechToCome
+        return await enqueue { [self] in
             guard capture.session(id: session.id) != nil, !maintenance.recoveryBlocked else { return .cancelled }
             let detection = await assistant.detectDirectCommands(in: session)
             // Vibrate only after direct address, never for proposals AI picks up.
@@ -885,7 +887,7 @@ final class MioWorkflowCoordinator {
                [.listening, .stopping, .interrupted].contains(capture.runState) || endingEverydaySessionID == session.id {
                 analysis.observe(session, assistant: assistant)
             }
-            automatically { [weak self] in _ = await self?.detectDirectCommands(in: session) }
+            automatically { [weak self] in _ = await self?.detectDirectCommands(in: session, whileListening: true) }
         }
         capture.onLessonFinished = { [weak self] session in
             guard let self else { return }
@@ -924,6 +926,9 @@ final class MioWorkflowCoordinator {
             let final = endingEverydaySessionID.flatMap { capture.session(id: $0) }
                 ?? capture.currentSession.flatMap { $0.isLesson ? nil : $0 }
             analysis.finishEveryday(final, assistant: assistant)
+            if let final, final.transcripts.last?.speechContinues == true {
+                automatically { [weak self] in _ = await self?.detectDirectCommands(in: final) }
+            }
             endingEverydaySessionID = nil
         }
     }

@@ -368,11 +368,12 @@ enum MioLocalSuggestionEngine {
 
     static func suggestions(
         from segment: TranscriptSegment,
+        text: String? = nil,
         sessionID: UUID,
         now: Date = .now,
         calendar: Calendar = .current
     ) -> [MioSuggestion] {
-        MioDirectCommandGrammar.parse(segment.displayText, now: now, calendar: calendar).compactMap { parse in
+        MioDirectCommandGrammar.parse(text ?? segment.displayText, now: now, calendar: calendar).compactMap { parse in
             guard case .command(let command) = parse else { return nil }
             let kind: MioContentKind = switch command.destination {
             case .reminders: .task

@@ -955,14 +955,16 @@ final class MioViewModel {
 
     private func receiveRemoteTranscript(chunk: AudioChunk, reply: TranscriptionReply, words: [TranscriptionWord]) {
         // One segment per speaker turn; without labels this is one segment per chunk as before.
-        for run in TranscriptionWord.speakerRuns(words) {
+        let runs = TranscriptionWord.speakerRuns(words)
+        let continues = reply.speechContinues(after: chunk)
+        for (index, run) in runs.enumerated() {
             guard let first = run.words.first, let last = run.words.last else { continue }
             let start = max(chunk.startedAt, chunk.origin.addingTimeInterval(first.start))
             let end = max(start, min(chunk.endedAt, chunk.origin.addingTimeInterval(last.end)))
             receiveTranscript(run.words.map(\.text).joined(separator: " "), isFinal: true,
                               audioStartedAt: start, audioEndedAt: end, audioTimingIsValid: chunk.timingValidity.isReliable,
                               chunkID: chunk.id, metadata: reply.metadata, timingValidity: chunk.timingValidity,
-                              speaker: run.speaker)
+                              speaker: run.speaker, speechContinues: continues && index == runs.count - 1)
         }
     }
 
@@ -973,7 +975,7 @@ final class MioViewModel {
         audioEndedAt: Date,
         audioTimingIsValid: Bool,
         chunkID: UUID? = nil, metadata: TranscriptionMetadata? = nil, timingValidity: AudioTimingValidity? = nil,
-        speaker: Int? = nil
+        speaker: Int? = nil, speechContinues: Bool = false
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -995,6 +997,7 @@ final class MioViewModel {
             segment.transcriptionMetadata = metadata
             segment.timingValidity = timingValidity
             segment.speaker = speaker
+            if speechContinues { segment.speechContinues = true }
             currentSession?.transcripts.append(segment)
 
             if !audioTimingIsValid {
@@ -1020,14 +1023,8 @@ final class MioViewModel {
                         message: "Ett direkt tilltal (Mio, kom ihåg/notera) upptäcktes lokalt i texten från den privata transkriptionsservern."
                     )
                 )
-                // Saved instructions vibrate from the workflow once stored. Here only the case
-                // where nothing after the wake phrase could be used: one long vibration. Lessons
-                // take no direct instructions and never vibrate.
-                if currentSession?.isLesson != true,
-                   MioDirectCommandGrammar.parse(trimmed).allSatisfy({ $0 == .notUnderstood }) {
-                    directFeedback(.notUnderstood)
-                }
             }
+            vibrateIfNothingWasUnderstood()
             persistSoon()
             if let currentSession {
                 onFinalizedTranscript?(currentSession)
@@ -1035,6 +1032,23 @@ final class MioViewModel {
         } else {
             liveTranscript = trimmed
         }
+    }
+
+    /// Saved instructions vibrate from the workflow once stored. Here only the case where nothing
+    /// after the wake phrase could be used: one long vibration. It is decided when the instruction
+    /// is complete, so one that a pause split is judged together with its second half. Lessons
+    /// take no direct instructions and never vibrate.
+    private func vibrateIfNothingWasUnderstood() {
+        guard let session = currentSession, !session.isLesson else { return }
+        let segments = Array(session.transcripts.suffix(2))
+        let last = segments.count - 1
+        var texts = [MioDirectCommandGrammar.instructionText(at: last, in: segments)]
+        // The part before this one was waiting for it.
+        if last > 0, MioDirectCommandGrammar.instructionText(at: last - 1, in: Array(segments[..<last])) == nil {
+            texts.append(MioDirectCommandGrammar.instructionText(at: last - 1, in: segments))
+        }
+        let parses = texts.compactMap { $0 }.map { MioDirectCommandGrammar.parse($0) }
+        if parses.contains(where: { !$0.isEmpty && $0.allSatisfy { $0 == .notUnderstood } }) { directFeedback(.notUnderstood) }
     }
 
     private func receivePipelineEvent(_ event: PipelineEvent) {

@@ -25,6 +25,44 @@ final class MioCaptureLifecycleTests: XCTestCase {
         await model.stopListening()
     }
 
+    /// "Mio, kom ihåg …" with a pause after it: the long vibration for "not understood" waits for
+    /// the part that completes the instruction (MIO-119).
+    @MainActor
+    func testTheNotUnderstoodVibrationWaitsForTheRestOfTheInstruction() async throws {
+        for (second, expected) in [("köpa mjölk.", 0), ("att.", 1)] {
+            let fixture = fixture()
+            defer { try? FileManager.default.removeItem(at: fixture.root) }
+            var handlers: MioCaptureHandlers?
+            let model = MioViewModel(repository: fixture.repository, captureFactory: { _, given in
+                handlers = given
+                return LifecycleCapture()
+            })
+            var feedback: [MioDirectFeedback] = []
+            model.directFeedback = { feedback.append($0) }
+            await model.bootstrap()
+            model.beginListening()
+            await waitUntil { model.runState == .listening }
+            let sessionID = try XCTUnwrap(model.currentSession?.id)
+            let origin = Date.now
+            func deliver(_ words: [TranscriptionWord], at offset: TimeInterval) async throws {
+                let chunk = AudioChunk(id: UUID(), sessionID: sessionID, sequence: 0, startSample: 0,
+                                       origin: origin.addingTimeInterval(offset), capturedUptime: 0,
+                                       coreStart: 0, coreEnd: 32_000, pcm: Data(count: 96_000))
+                let reply = TranscriptionReply(apiVersion: 1, sessionID: sessionID, chunkID: chunk.id, sequence: 0, startSample: 0,
+                    words: words, metadata: TranscriptionMetadata(model: "test", revision: "test", backend: "test"))
+                try await XCTUnwrap(handlers).result(chunk, reply, reply.validatedWords(for: chunk))
+            }
+            try await deliver([.init(text: "Mio, kom ihåg", start: 0.2, end: 1.7), .init(text: "köpa", start: 2.2, end: 2.5)], at: 0)
+            XCTAssertEqual(model.currentSession?.transcripts.map(\.text), ["Mio, kom ihåg"])
+            XCTAssertEqual(model.currentSession?.transcripts.last?.speechContinues, true)
+            XCTAssertTrue(feedback.isEmpty, "she is still talking")
+            try await deliver([.init(text: second, start: 0.2, end: 1.0)], at: 2)
+            XCTAssertNil(model.currentSession?.transcripts.last?.speechContinues)
+            XCTAssertEqual(feedback.count, expected, second)
+            await model.stopListening()
+        }
+    }
+
     @MainActor
     func testEverydayLessonEverydayRetainsBothSessionsUntilExplicitResume() async throws {
         let fixture = fixture()
