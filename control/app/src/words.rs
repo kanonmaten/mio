@@ -80,7 +80,7 @@ impl WordsPage {
         self.saving = true;
         cx.notify();
         // Pianissimo reads the list when it loads the model.
-        let save = operation::save_and_restart(Some((Command::WriteVocabulary, Some(text.into_bytes()))), Unit::Transcription, cx);
+        let save = operation::save_and_restart(Some((Command::WriteVocabulary, Some(text.clone().into_bytes()))), Unit::Transcription, cx);
         let status = self.status.clone();
         let desktop = desktop::notifier(cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -91,9 +91,14 @@ impl WordsPage {
                 this.saving = false;
                 window.push_notification(told.notification(), cx);
                 status.update(cx, |status, cx| status.request_refresh(cx));
-                // What was typed stays in the editor until it is in the file.
-                if written {
-                    this.open_editor(window, cx);
+                // What was typed stays in the editor until it is in the file, also what was typed
+                // while the save ran.
+                if written && let Stage::Editing { saved, editor, .. } = &mut this.stage {
+                    if editor.read(cx).value().as_ref() == text.as_str() {
+                        this.open_editor(window, cx);
+                    } else {
+                        *saved = text;
+                    }
                 }
                 cx.notify();
             });

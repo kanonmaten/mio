@@ -144,11 +144,12 @@ impl OverviewPage {
         let status = self.status.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
+            // Outside the page's own update: the restart has happened even if the window is gone.
+            if result.is_ok() && unit == Unit::Gateway {
+                status.update(cx, |status, cx| status.set_gateway_outdated(false, cx));
+            }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = None;
-                if result.is_ok() && unit == Unit::Gateway {
-                    status.update(cx, |status, cx| status.set_gateway_outdated(false, cx));
-                }
                 let name = unit_name(unit);
                 let notification = match result {
                     Ok(_) if action == UnitAction::Start => Notification::success(format!("{name} startades.")),

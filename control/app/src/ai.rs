@@ -455,6 +455,7 @@ impl AiPage {
         if (changes.is_empty() && !self.status.read(cx).gateway_outdated()) || !editor.form.problems(&editor.catalog, &editor.file).is_empty() || self.saving {
             return;
         }
+        let sent = editor.form.clone();
         self.saving = true;
         cx.notify();
         let write = (!changes.is_empty())
@@ -476,8 +477,12 @@ impl AiPage {
                 status.update(cx, |status, cx| status.request_refresh(cx));
                 if written {
                     cx.emit(AiSaved);
-                    // Read the file again so the list of changes starts from what is saved.
-                    this.open_editor(window, cx);
+                    // Read the file again so the list of changes starts from what is saved. Choices
+                    // made while the save ran are carried over.
+                    match &this.stage {
+                        Stage::Editing(editor) if editor.form != sent => this.read_file(window, cx),
+                        _ => this.open_editor(window, cx),
+                    }
                 }
                 cx.notify();
             });

@@ -105,6 +105,39 @@ fn a_save_that_fails_keeps_what_was_typed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn changes_made_while_a_save_runs_are_kept(cx: &mut TestAppContext) {
+    let (handle, shell, _) = open(cx, Page::Words);
+    step(cx, handle, |window, cx| window.click("edit-words", cx));
+    step(cx, handle, |window, cx| {
+        window.click("words-editor", cx);
+        window.press("ctrl-end", cx);
+        window.input("Installationsteknik\n", cx);
+    });
+    // One step: the save has not run until the step is over.
+    step(cx, handle, |window, cx| {
+        window.click("save-words", cx);
+        window.click("words-editor", cx);
+        window.press("ctrl-end", cx);
+        window.input("Relä\n", cx);
+    });
+    step(cx, handle, |window, _| {
+        assert_eq!(window.find("words-count").label(), Some("3 av högst 500 ord används"));
+        assert_ne!(window.find("save-words").disabled(), Some(true), "the last word is not saved yet");
+    });
+
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.show(Page::Transcription, cx)));
+    cx.run_until_parked();
+    step(cx, handle, |window, cx| window.click("edit-transcription", cx));
+    step(cx, handle, |window, cx| window.click("speaker-labels", cx));
+    step(cx, handle, |window, cx| {
+        window.click("save-transcription", cx);
+        window.click("preprocess", cx);
+    });
+    // The fake file never changes, so both choices still differ from it.
+    step(cx, handle, |window, _| assert_eq!(window.find("changes").label(), Some("2 ändringar")));
+}
+
+#[gpui_kit::test]
 fn a_window_closed_during_a_save_still_restarts_and_tells(cx: &mut TestAppContext) {
     let (handle, _, calls) = open_refusing(cx, Page::Words, Some(Command::Unit(UnitAction::Restart, Unit::Transcription)));
     let told: Arc<Mutex<Vec<String>>> = Arc::default();

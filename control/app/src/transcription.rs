@@ -74,6 +74,21 @@ impl TranscriptionPage {
         .detach();
     }
 
+    /// Reads the file again and keeps the form, so the list of changes starts from what is saved.
+    fn read_file_under_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let task = operation::run(Command::ReadSettings(SettingsFile::Transcription), None, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let read = task.await.ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).and_then(|json| GatewayFile::parse(&json));
+            let _ = this.update(cx, |this, cx| {
+                if let (Some(file), Stage::Editing(editor)) = (read, &mut this.stage) {
+                    editor.file = file;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn build_editor(file: GatewayFile, window: &mut Window, cx: &mut Context<Self>) -> Editor {
         let form = TranscriptionForm::from_file(&file);
         let boost = cx.new(|_| SliderState::new().min(0.0).max(2.0).step(0.1).default_value(form.boost as f32));
@@ -126,6 +141,7 @@ impl TranscriptionPage {
             return;
         }
         let request = TranscriptionForm::request(&changes).to_string().into_bytes();
+        let sent = editor.form.clone();
         self.busy = Some("save-transcription");
         cx.notify();
         let write = (Command::WriteSettings(SettingsFile::Transcription), Some(request));
@@ -140,9 +156,13 @@ impl TranscriptionPage {
                 this.busy = None;
                 window.push_notification(told.notification(), cx);
                 status.update(cx, |status, cx| status.request_refresh(cx));
-                // The choices stay in the editor until they are in the file.
+                // The choices stay in the editor until they are in the file, also those made while
+                // the save ran.
                 if written {
-                    this.open_editor(window, cx);
+                    match &this.stage {
+                        Stage::Editing(editor) if editor.form != sent => this.read_file_under_editor(window, cx),
+                        _ => this.open_editor(window, cx),
+                    }
                 }
                 cx.notify();
             });
