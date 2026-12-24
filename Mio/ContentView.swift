@@ -113,6 +113,8 @@ struct ContentView: View {
             if newPhase == .active {
                 day.refresh(); followDayPhase(); resolveNotificationRoute(); resolveLink(); resumeAI()
                 if storesLoaded { workflow.refreshRestorePending() }
+                // Again here: at launch she may not have allowed notifications yet.
+                Task { await MioSystemServices.shared.planSigningReminder(expiration: MioSigningInfo.expiration) }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in day.refresh() }
@@ -496,7 +498,10 @@ private struct ControlsCard: View {
                     }
                     .buttonStyle(.bordered)
                 }
-                if !model.isLessonActive { LessonStartButton(model: model) }
+                // The notice of a pending restore above already stands in for the lesson button.
+                if !model.isLessonActive, !(workflow.restorePending && [.off, .failed, .unavailable].contains(model.runState)) {
+                    LessonStartButton(model: model)
+                }
                 if model.isLessonActive { Text("Lektionsläge · vardags-Mio är pausat").font(.footnote).foregroundStyle(.secondary) }
                 if model.currentSession?.isLesson == true, model.currentSession?.endedAt != nil,
                    [.off, .failed, .unavailable].contains(model.runState) {
@@ -660,10 +665,10 @@ private struct TranscriptCard: View {
                                 if segment.wasObservedInBackground {
                                     Text("BAKGRUND")
                                         .font(.caption2.bold())
-                                        .foregroundStyle(.blue)
+                                        .foregroundStyle(MioTheme.tint)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
-                                        .background(.blue.opacity(0.12), in: Capsule())
+                                        .background(MioTheme.tint.opacity(0.12), in: Capsule())
                                 }
                                 Spacer()
                             }
@@ -797,7 +802,7 @@ private struct FirstRunCard: View {
     var body: some View {
         Card(title: "Börja med Mio", symbol: "1.circle") {
             VStack(alignment: .leading, spacing: 9) {
-                Text("1. Para datorn under Inställningar → Parning. Starta sedan Mio och tillåt mikrofonen.")
+                Text("1. Para datorn under Inställningar → Avancerat → Parning. Starta sedan Mio och tillåt mikrofonen.")
                 Text("2. Säg några svenska meningar.")
                 Text("3. Prova ”Mio, notera att vi arbetar med procent”. Två korta vibrationer betyder att det sparats; du hittar det under Förslag och kan ångra i 24 timmar.")
                 Text("4. Använd Starta lektion för lektionsläge. Historik och råtext finns under Lektioner.")
@@ -945,7 +950,7 @@ private struct PrivacyLine: View {
                 .font(.subheadline)
         } icon: {
             Image(systemName: symbol)
-                .foregroundStyle(.blue)
+                .foregroundStyle(MioTheme.tint)
         }
     }
 }

@@ -135,6 +135,7 @@ final class MioLessonNotesV2Tests: XCTestCase {
         XCTAssertNil(oldResult.examHints)
         let oldSent = await old.requests()
         XCTAssertEqual(oldSent.compactMap { $0.url?.path }, ["/v1/lesson-notes"])
+        XCTAssertEqual(MioDiagnosticEvent(operation: .lessonNotesV2).route.rawValue, "/v2/lesson-notes", "diagnostics name the route used")
         XCTAssertEqual(MioCloudService.lessonNotesTimeout, 200)
     }
 

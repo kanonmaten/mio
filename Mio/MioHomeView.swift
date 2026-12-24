@@ -233,7 +233,7 @@ struct MioHomeView: View {
                             Text(pending > 0 ? "\(pending) att granska" : "Inget nytt att granska")
                                 .font(.headline)
                             if waiting > 0 {
-                                Text("\(waiting) sparade till senare")
+                                Text(waiting == 1 ? "1 sparat till senare" : "\(waiting) sparade till senare")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
@@ -248,6 +248,16 @@ struct MioHomeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("mio.home.review")
+        }
+    }
+
+    private var emptyDayText: String {
+        switch workflow.reminders.access() {
+        case .notDetermined where reminders.isEmpty:
+            "Att göra visas här när Mio får läsa Påminnelser. Det frågar Mio första gången du skickar en att göra-post."
+        case .denied where reminders.isEmpty:
+            "Att göra visas här när Mio får läsa Påminnelser. Tillåt det i Inställningar → Mio → Påminnelser."
+        default: "Inget att göra den här dagen."
         }
     }
 
@@ -368,15 +378,14 @@ struct MioHomeView: View {
                     }
                 }
                 Divider()
-                Label("\(briefing.sessionCount) sessioner · \(briefing.lessonCount) lektioner", systemImage: "waveform")
+                Label((briefing.sessionCount == 1 ? "1 session" : "\(briefing.sessionCount) sessioner") + " · "
+                      + (briefing.lessonCount == 1 ? "1 lektion" : "\(briefing.lessonCount) lektioner"), systemImage: "waveform")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
                 let today = reminderDay
                 if today.due.isEmpty && today.overdue.isEmpty {
-                    Text(reminders.isEmpty && workflow.reminders.access() != .granted
-                         ? "Att göra visas här när Mio får läsa Påminnelser. Det frågar Mio första gången du skickar en att göra-post."
-                         : "Inget att göra den här dagen.")
+                    Text(emptyDayText)
                         .foregroundStyle(.secondary)
                 }
                 if !today.due.isEmpty {
