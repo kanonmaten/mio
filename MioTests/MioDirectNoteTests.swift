@@ -94,6 +94,9 @@ final class MioDirectNoteTests: XCTestCase {
             ("tjugo över tre", date(day: 18, hour: 15, minute: 20)),
             ("tio över åtta i kväll", date(day: 18, hour: 20, minute: 10)),
             ("klockan arton trettio", date(day: 18, hour: 18, minute: 30)),
+            ("klockan fjorton och trettio", date(day: 18, hour: 14, minute: 30)),
+            ("klockan femton över elva", date(day: 18, hour: 11, minute: 15)),
+            ("tjugofem i tre", date(day: 18, hour: 14, minute: 35)),
             ("i morgon 14.30", date(day: 19, hour: 14, minute: 30)),
             ("i morgon 14:10", date(day: 19, hour: 14, minute: 10))
         ]

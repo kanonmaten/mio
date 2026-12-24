@@ -249,7 +249,7 @@ enum MioDirectCommandGrammar {
     /// "fem i tre veckor" is no time.
     private static let phraseEnd = #"(?=\s*(?:$|[.,;:!?]|(?:i|på|och|hos|vid|till|från|med|så|att|för|innan|imorgon|ikväll|idag)(?!\p{L})))"#
 
-    /// "klockan 14", "kl. 14.30", "14:30", "klockan tre", "klockan arton trettio", "halv tre",
+    /// "klockan 14", "kl. 14.30", "14:30", "klockan tre", "klockan arton (och) trettio", "halv tre",
     /// "fem i halv tre", "kvart i tre" and "tio över åtta". The part of the day decides between
     /// morning and evening; without one an hour from 1 to 6 means the afternoon, since she is at
     /// school in the morning. A written leading zero ("06.30") is always the morning.
@@ -260,7 +260,7 @@ enum MioDirectCommandGrammar {
             return resolved(hour: next == 1 ? 12 : next - 1, minute: 30 + shift, in: lower)
         }
         for (prefix, end) in [(clockPattern, #"(?![\p{L}\d])"#), (#"\b"#, phraseEnd)] {
-            let pattern = prefix + #"(?:en\s+)?(fem|tio|kvart|tjugo|5|10|20)\s+(?:minuter\s+)?(i|över)\s+("# + hourPattern + ")" + end
+            let pattern = prefix + #"(?:en\s+)?(femton|fem|tio|kvart|tjugofem|tjugo|5|10|15|20|25)\s+(?:minuter\s+)?(i|över)\s+("# + hourPattern + ")" + end
             guard let groups = captures(pattern, lower), let hour = groups[2].flatMap(number),
                   let minutes = groups[0].flatMap({ minuteWords[$0] ?? Int($0) }) else { continue }
             if groups[1] == "över" { return resolved(hour: hour, minute: minutes, in: lower) }
@@ -277,7 +277,7 @@ enum MioDirectCommandGrammar {
             guard minute == 0 || minute > 12 else { return .unreadable }
             return resolved(hour: hour, minute: minute, isExact: digits.hasPrefix("0"), in: lower)
         }
-        if let groups = captures(#"\b(?:klockan|kl\.?)\s+(\p{L}+)(?:\s+(noll\s+noll|femton|tjugo|trettio|fyrtio|fyrtiofem|femtio)"# + phraseEnd + ")?", lower),
+        if let groups = captures(#"\b(?:klockan|kl\.?)\s+(\p{L}+)(?:\s+(?:och\s+)?(noll\s+noll|femton|tjugo|trettio|fyrtio|fyrtiofem|femtio)"# + phraseEnd + ")?", lower),
            let word = groups[0] {
             if let hour = hourWords[word] {
                 return resolved(hour: hour, minute: groups[1].flatMap { minuteWords[$0] } ?? 0, in: lower)
