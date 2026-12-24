@@ -273,7 +273,18 @@ struct STTDiagnostic: Codable, Sendable {
 enum AudioUptime {
     private static let start = (continuous: ContinuousClock.now, suspending: SuspendingClock.now)
 
-    static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime + slept() }
+    static func now() -> TimeInterval {
+        let start = start
+        return now(systemUptime: ProcessInfo.processInfo.systemUptime,
+                   elapsed: start.continuous.duration(to: .now), awake: start.suspending.duration(to: .now))
+    }
+
+    /// The sum `now()` makes, with the two clocks given. A test cannot put the phone to sleep, so it
+    /// hands in the durations a sleep would produce and checks that the sleep reaches the clock the
+    /// pipeline reads.
+    static func now(systemUptime: TimeInterval, elapsed: Duration, awake: Duration) -> TimeInterval {
+        systemUptime + slept(elapsed: elapsed, awake: awake)
+    }
 
     /// Seconds the device has slept since the clock was first read.
     static func slept() -> TimeInterval {
