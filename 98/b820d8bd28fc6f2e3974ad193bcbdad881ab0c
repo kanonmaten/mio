@@ -1,0 +1,43 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_1669f0153deae0 30
+control/README.md
+  s_24c2053db3df0b::t_42254dee515fda 42,46,48,50,60,133
+control/app/src/network.rs
+  s_24c2053db3df0b::t_e834b236abe345 18,242
+control/app/src/overview.rs
+  s_24c2053db3df0b::t_202b84ca59dd95 254-261,273
+control/app/src/setup.rs
+  s_24c2053db3df0b::t_bb319c6c728689 16-17,20,69-75,77-78,127,132-133,158-159
+control/app/src/transcription.rs
+  s_24c2053db3df0b::t_b2b8a4fd349ae6 147,150,210,212
+control/app/tests/app/setup_computer.rs
+  s_24c2053db3df0b::t_5b5c8307d0e8bf 87-100
+control/core/src/platform/mod.rs
+  s_24c2053db3df0b::t_07b596182587b8 160-192
+control/core/src/platform/unix.rs
+  s_24c2053db3df0b::t_6d4437e0895c1a 28-33
+control/core/src/platform/windows.rs
+  s_24c2053db3df0b::t_ee644b9a1a8ceb 332,488-489,565-566,629-643
+control/core/src/status.rs
+  s_24c2053db3df0b::t_e75f38697f28b7 98-114
+control/core/src/updates.rs
+  s_24c2053db3df0b::t_c810e838a72e93 234-237,239-262,467,469,471-480
+docs/DECISIONS.md
+  s_24c2053db3df0b::t_787244af38a3f6 89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "98b820d8bd28fc6f2e3974ad193bcbdad881ab0c",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
