@@ -213,7 +213,7 @@ Varje uppgift (`ask`, `everyday`, `lesson`) kör ett granskat par av leverantör
 
 Mistral Medium 3.5 är borttagen (utfasad 2026-10-31). Cloudflare Workers AI är avböjt: dess JSON-läge garanterar inte schemat. Detaljer och källor i [besluten](../docs/DECISIONS.md).
 
-Tokenbudgeten per minut gäller per leverantör: `MIO_TOKENS_PER_MINUTE` för Groq (8 000 om den saknas) och `MIO_TOKENS_PER_MINUTE_ANTHROPIC`, `_MISTRAL`, `_NVIDIA`, `_OPENAI`, `_OPENROUTER` och `_GEMINI` för de andra (ingen gräns om den saknas; 2 000–1 000 000).
+Tokenbudgeten per minut gäller per leverantör: `MIO_TOKENS_PER_MINUTE` för Groq (8 000 om den saknas) och `MIO_TOKENS_PER_MINUTE_ANTHROPIC`, `_MISTRAL`, `_NVIDIA`, `_OPENAI`, `_OPENROUTER`, `_GEMINI` och `_BEDROCK` för de andra (ingen gräns om den saknas; 2 000–1 000 000).
 
 ### Lägga till en leverantör
 

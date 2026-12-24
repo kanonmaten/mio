@@ -29,6 +29,16 @@ Aktuell version är 0.10.0. Den är byggd och testad i simulatorn men inte släp
 
 Gör stegen i den här ordningen. Skripten på datorn körs som din vanliga användare, inte med `sudo`.
 
+På Windows 11 finns samma skript som `.ps1`. Kör dem i PowerShell från repot, med `powershell -ExecutionPolicy Bypass -File` framför:
+
+| Steg | Linux | Windows |
+|---|---|---|
+| 1. Pianissimo | `transcription-server/install.sh` | `.\transcription-server\install.ps1` |
+| 2. Gatewayen | `./server/install.sh` | `.\server\install.ps1`, som administratör |
+| 5. Parkoppla | `mio-pair` | `.\server\mio-pair.ps1`, som administratör |
+| Mio Kontroll | `./control/install.sh` | `.\control\install.ps1`, sedan `.\control\install.ps1 -Tjanst` som administratör |
+
+
 1. Installera Pianissimo på datorn med `transcription-server/install.sh`. Första gången tar det ungefär en halvtimme. Säger skriptet att Tailscale inte är inloggat på datorn, gör [steg 2 i Pianissimo-guiden](transcription-server/README.md#2-tailscale) (logga in och `tailscale serve`) innan du går vidare.
 2. Installera AI-gatewayen med `./server/install.sh`. Skriptet frågar efter en Mistral-nyckel och provar den med ett kort påhittat anrop.
 3. Installera Tailscale på telefonen, logga in med samma konto som på datorn och slå på VPN On Demand.
