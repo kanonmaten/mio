@@ -1,0 +1,55 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_1b6ef411dbe88f 13,31
+control/app/src/ai.rs
+  s_24c2053db3df0b::t_9b47bac061651a 21,23,28,124,234-240,256-258,263-267,271-283,317-318,322-323,326,424-428,455,458,461-463,465,467-474,476-478,480-485,487,489-491,511,514-516,524,527,530,558-562,677-678,709,783
+control/app/src/desktop.rs
+  s_24c2053db3df0b::t_43adc268fd6d03 3-5,8-19
+control/app/src/model.rs
+  s_24c2053db3df0b::t_b9f1563fd02865 33-35,77-87
+control/app/src/network.rs
+  s_24c2053db3df0b::t_e31bcc1719d5ac 16,21,115,126-155,158-159,168
+control/app/src/operation.rs
+  s_24c2053db3df0b::t_96f766bcd5d3c8 6,8,11,78-150
+control/app/src/overview.rs
+  s_24c2053db3df0b::t_8c759256329df5 147-150
+control/app/src/transcription.rs
+  s_24c2053db3df0b::t_47fb3db5847aeb 16,23,44-45,51-54,58,63-70,76-83,85-97,114,126,135,152,156-185,242,246
+control/app/src/tray/mod.rs
+  s_24c2053db3df0b::t_a886db56b30f52 154-156
+control/app/src/words.rs
+  s_24c2053db3df0b::t_bf3a48555e88f5 11,16,82-83,85,87-90,92,94-103,105-107
+control/app/tests/app/ai.rs
+  s_24c2053db3df0b::t_e63001c75600d4 500-543
+control/app/tests/app/transcription.rs
+  s_24c2053db3df0b::t_0f2bfc9d2e15f6 8-9,13,20-24,29-31,36-45,47,99-190
+control/core/src/ai_settings.rs
+  s_24c2053db3df0b::t_6bf6ad40d09d47 248-249,264-266,277-281,490-499,558,567,569,571,576-578,584-597,1030-1032,1034,1036-1037,1050-1063,1080
+control/core/src/platform/mod.rs
+  s_24c2053db3df0b::t_242dc7197913d5 125-134,212-225
+control/core/src/platform/unix.rs
+  s_24c2053db3df0b::t_8bca6be7dabe1e 59,65
+control/core/src/platform/windows.rs
+  s_24c2053db3df0b::t_d84d03734f7643 634,665-670,672-693,695-703
+control/core/src/privileged.rs
+  s_24c2053db3df0b::t_678d54bfa75fc5 19,23,26,30,47-49,52-55,95-98,295-296,298-306,311-344
+control/core/tests/privileged.rs
+  s_24c2053db3df0b::t_0b04f745301dc8 15,57-61,65-73,95,294-326
+docs/DECISIONS.md
+  s_24c2053db3df0b::t_edbbdd087c70c7 58,105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bfd83c1bffcef6bf1bfbd9250cf4793a2083b9a5",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
