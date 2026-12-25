@@ -552,8 +552,13 @@ impl AiForm {
     }
 
     /// After the lesson model changed: a level the new model is not reviewed for goes back to
-    /// the model's own, so the gateway never gets a level it would refuse.
+    /// the model's own, so the gateway never gets a level it would refuse. A model that only waits
+    /// for a new trial keeps it: `problems` stops saving until the trial has passed.
     pub fn fit_lesson_reasoning(&mut self, catalog: &Catalog) {
+        let (provider, model) = self.pair_for(REASONING_TASK);
+        if catalog.stale.iter().any(|pair| pair.is(provider, model)) {
+            return;
+        }
         if !self.lesson_reasoning_levels(catalog).contains(&self.lesson_reasoning) {
             self.lesson_reasoning.clear();
         }
@@ -1123,11 +1128,11 @@ mod tests {
         form.fit_lesson_reasoning(&stale);
         assert_eq!(form.lesson_reasoning, "", "the replacement has no levels");
 
-        // The trial passes: the pair and its level are what the file says, so nothing is left to save.
+        // The trial passes: the pair and its level are what the file says, so the level is no change to save.
         assert!(form.return_moved(&moved, &passed).is_empty());
         form.fit_lesson_reasoning(&passed);
         assert_eq!(form.lesson_reasoning, "medium");
-        assert!(form.changes(&file).is_empty(), "{:?}", form.changes(&file));
+        assert!(form.changes(&file).iter().all(|change| change.key != LESSON_REASONING_KEY), "{:?}", form.changes(&file));
     }
 
     #[test]
@@ -1142,10 +1147,13 @@ mod tests {
         set_key(&mut file, "NVIDIA_API_KEY", NVIDIA_TEST_KEY);
         file.values.insert("MIO_AI_TASK_PROFILES".into(), r#"{"lesson":{"provider":"nvidia","model":"nemotron-x"}}"#.into());
         file.values.insert(APPROVED_CANDIDATES_KEY.into(), format!("nvidia=nemotron-x@{}", key_fingerprint("forra-nyckeln")));
+        file.values.insert(LESSON_REASONING_KEY.into(), "high".into());
         let catalog = catalog.with_approved(&file);
         let mut form = AiForm::from_file(&file);
         let moved = form.move_stale_tasks(&catalog, &file);
         assert!(moved.is_empty(), "nothing may serve lessons: {moved:?}");
+        form.fit_lesson_reasoning(&catalog);
+        assert_eq!(form.lesson_reasoning, "high", "kept for the trial that brings the model back");
         assert_eq!(form.pair_for("lesson"), &("nvidia".into(), "nemotron-x".into()));
         assert_eq!(
             form.problems(&catalog, &file),

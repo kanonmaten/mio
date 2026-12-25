@@ -54,15 +54,17 @@ if (-not (Test-Path -LiteralPath $config)) { Fail 'AI-gatewayen är inte install
 # The secrets travel only through this pipe: never in argv, the environment or a file. The QR code
 # below shows them as pixels, and -Text additionally prints them as readable text.
 $settings = Get-Content -Raw -LiteralPath $config
-$hasTranscription = Test-Path -LiteralPath $transcriptionConfig
+$hasTranscription = $false
 $transcriptionPort = '8765'
 $transcriptionDenied = $false
-if ($hasTranscription) {
-    # Only the account that installed Pianissimo may read its settings, and the elevated window can
-    # belong to another one. AI can be paired all the same.
-    try { $transcription = Get-Content -Raw -LiteralPath $transcriptionConfig -Encoding UTF8 }
-    catch { $hasTranscription = $false; $transcriptionDenied = $true }
-}
+# Only the account that installed Pianissimo may read its settings, and the elevated window can
+# belong to another one; then even Test-Path can fail. AI can be paired all the same.
+try {
+    if (Test-Path -LiteralPath $transcriptionConfig) {
+        $transcription = Get-Content -Raw -LiteralPath $transcriptionConfig -Encoding UTF8
+        $hasTranscription = $true
+    }
+} catch { $transcriptionDenied = $true }
 if ($hasTranscription) {
     if ($transcription -match '(?m)^MIO_TRANSCRIPTION_PORT=(\d+)') { $transcriptionPort = $matches[1] }
     $settings += "`n" + $transcription
