@@ -125,7 +125,13 @@ pub fn real_http(port: u16, path: &str, bearer: Option<&str>, account: &str) -> 
         let taken = [std::net::IpAddr::from(std::net::Ipv4Addr::LOCALHOST), std::net::Ipv6Addr::LOCALHOST.into()]
             .into_iter()
             .any(|host| std::net::TcpStream::connect_timeout(&(host, port).into(), Duration::from_secs(1)).is_ok());
-        return Err(if taken { HttpError::Untrusted } else { HttpError::Refused });
+        if !taken {
+            return Err(HttpError::Refused);
+        }
+        // The right program may have opened its port between the two checks.
+        if !platform::port_owner().port_owned_by(port, account) {
+            return Err(HttpError::Untrusted);
+        }
     }
     crate::http::get(port, path, bearer, Duration::from_secs(5))
 }

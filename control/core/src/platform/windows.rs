@@ -649,8 +649,8 @@ pub static HINTS: super::Hints = super::Hints {
 /// the user and does not. The panel chooses the key itself, so the gateway's asks for none.
 pub fn install_by_hand(unit: crate::command::Unit) -> &'static str {
     match unit {
-        crate::command::Unit::Gateway => r"Öppna PowerShell som administratör i Mio-mappen och kör .\server\install.ps1 -UtanNyckel",
-        crate::command::Unit::Transcription => r"Öppna PowerShell i Mio-mappen och kör .\transcription-server\install.ps1",
+        crate::command::Unit::Gateway => r"Öppna PowerShell som administratör i Mio-mappen och kör powershell -ExecutionPolicy Bypass -File .\server\install.ps1 -UtanNyckel",
+        crate::command::Unit::Transcription => r"Öppna PowerShell i Mio-mappen och kör powershell -ExecutionPolicy Bypass -File .\transcription-server\install.ps1",
     }
 }
 
