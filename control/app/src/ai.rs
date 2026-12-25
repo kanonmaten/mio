@@ -543,22 +543,25 @@ impl AiPage {
         self.trying = Some(label.clone());
         cx.notify();
         let provider = PROVIDER_IDS.iter().find(|id| **id == pair.provider).copied().unwrap_or("groq");
+        // The running gateway does not know an approval made after it started.
+        let is_new = matches!(&self.stage, Stage::Editing(editor) if editor.catalog.find(&pair.provider, &pair.model).is_none());
         let task = operation::run(Command::TrialModel { provider, model: pair.model.clone() }, None, cx);
+        let status = self.status.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
+            let report = match task.await {
+                Ok(output) => trial_report(&label, &output),
+                Err(error) => TrialReport { label: label.clone(), passed: false, lines: vec![error.to_string()] },
+            };
+            // Outside the page's own update: the window may have been closed during the trial.
+            if is_new && report.passed {
+                status.update(cx, |status, cx| status.set_gateway_outdated(true, cx));
+            }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.trying = None;
-                this.trial = Some(match result {
-                    Ok(output) => trial_report(&label, &output),
-                    Err(error) => TrialReport { label: label.clone(), passed: false, lines: vec![error.to_string()] },
-                });
+                this.trial = Some(report);
                 // A passed candidate is now in `MIO_APPROVED_CANDIDATES`; reading the file again
                 // makes it selectable (`Catalog::with_approved`).
                 if this.trial.as_ref().is_some_and(|trial| trial.passed) {
-                    // The running gateway does not know an approval made after it started.
-                    if matches!(&this.stage, Stage::Editing(editor) if editor.catalog.find(&pair.provider, &pair.model).is_none()) {
-                        this.status.update(cx, |status, cx| status.set_gateway_outdated(true, cx));
-                    }
                     this.read_file(window, cx);
                 }
                 cx.notify();

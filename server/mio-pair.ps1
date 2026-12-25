@@ -54,10 +54,18 @@ if (-not (Test-Path -LiteralPath $config)) { Fail 'AI-gatewayen är inte install
 # The secrets travel only through this pipe: never in argv, the environment or a file. The QR code
 # below shows them as pixels, and -Text additionally prints them as readable text.
 $settings = Get-Content -Raw -LiteralPath $config
-$hasTranscription = Test-Path -LiteralPath $transcriptionConfig
+$hasTranscription = $false
 $transcriptionPort = '8765'
+$transcriptionDenied = $false
+# Only the account that installed Pianissimo may read its settings, and the elevated window can
+# belong to another one; then even Test-Path can fail. AI can be paired all the same.
+try {
+    if (Test-Path -LiteralPath $transcriptionConfig) {
+        $transcription = Get-Content -Raw -LiteralPath $transcriptionConfig -Encoding UTF8
+        $hasTranscription = $true
+    }
+} catch { $transcriptionDenied = $true }
 if ($hasTranscription) {
-    $transcription = Get-Content -Raw -LiteralPath $transcriptionConfig -Encoding UTF8
     if ($transcription -match '(?m)^MIO_TRANSCRIPTION_PORT=(\d+)') { $transcriptionPort = $matches[1] }
     $settings += "`n" + $transcription
 }
@@ -73,6 +81,9 @@ if ($hasTranscription) {
     if ($serve -notmatch "127\.0\.0\.1:$transcriptionPort(?!\d)") {
         Write-Host "VARNING: Tailscale skickar inte port 443 till Pianissimo än. Kör: tailscale serve --bg http://127.0.0.1:$transcriptionPort" -ForegroundColor Yellow
     }
+} elseif ($transcriptionDenied) {
+    Write-Host "Dator: $tailnetHost (AI på port 8443)"
+    Write-Host 'VARNING: Koden innehåller bara AI, eftersom det här kontot inte får läsa Pianissimos inställningar. Visa koden i Mio Kontroll i stället, inloggad som den som installerade Pianissimo.' -ForegroundColor Yellow
 } else {
     Write-Host "Dator: $tailnetHost (AI på port 8443; Pianissimo är inte installerat, så koden innehåller bara AI)"
 }

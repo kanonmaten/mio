@@ -500,6 +500,9 @@ pub struct Moved {
     pub from: (String, String),
     pub to: (String, String),
     pub line: Option<String>,
+    /// The lesson level at the time. The new pair may have none, so the form drops it, and it has
+    /// to come back with the pair.
+    pub reasoning: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -549,8 +552,13 @@ impl AiForm {
     }
 
     /// After the lesson model changed: a level the new model is not reviewed for goes back to
-    /// the model's own, so the gateway never gets a level it would refuse.
+    /// the model's own, so the gateway never gets a level it would refuse. A model that only waits
+    /// for a new trial keeps it: `problems` stops saving until the trial has passed.
     pub fn fit_lesson_reasoning(&mut self, catalog: &Catalog) {
+        let (provider, model) = self.pair_for(REASONING_TASK);
+        if catalog.stale.iter().any(|pair| pair.is(provider, model)) {
+            return;
+        }
         if !self.lesson_reasoning_levels(catalog).contains(&self.lesson_reasoning) {
             self.lesson_reasoning.clear();
         }
@@ -583,7 +591,7 @@ impl AiForm {
                     pair.1
                 )
             });
-            moved.push(Moved { task, from: current, to: pair.clone(), line });
+            moved.push(Moved { task, from: current, to: pair.clone(), line, reasoning: self.lesson_reasoning.clone() });
             self.set_task(task, pair);
         }
         moved
@@ -595,7 +603,14 @@ impl AiForm {
         let mut waiting = Vec::new();
         for step in moved.iter().filter(|step| *self.pair_for(step.task) == step.to).cloned().collect::<Vec<_>>() {
             if catalog.find(&step.from.0, &step.from.1).is_some_and(|pair| pair.allows(step.task)) {
-                self.set_task(step.task, step.from);
+                let lesson_moved = *self.pair_for(REASONING_TASK) == step.to;
+                self.set_task(step.task, step.from.clone());
+                if lesson_moved
+                    && *self.pair_for(REASONING_TASK) == step.from
+                    && !self.lesson_reasoning_levels(catalog).contains(&self.lesson_reasoning)
+                {
+                    self.lesson_reasoning = step.reasoning;
+                }
             } else {
                 waiting.push(step);
             }
@@ -957,7 +972,7 @@ mod tests {
                 { "provider": "mistral", "model": "mistral-small-x", "secretVariable": "MISTRAL_API_KEY", "reasoning": "off",
                   "tasks": ["ask", "everyday", "lesson"], "blocked": "Kräver prov." },
                 { "provider": "mistral", "model": "mistral-large-x", "secretVariable": "MISTRAL_API_KEY", "reasoning": "high",
-                  "tasks": ["lesson"], "blocked": "Kräver prov." },
+                  "reasoningLevels": ["medium", "high"], "tasks": ["lesson"], "blocked": "Kräver prov." },
                 { "provider": "nvidia", "model": "nemotron-x", "secretVariable": "NVIDIA_API_KEY", "reasoning": "off", "blocked": "Kräver prov." }] }))
         .unwrap()
     }
@@ -1096,6 +1111,31 @@ mod tests {
     }
 
     #[test]
+    fn the_lesson_level_comes_back_with_its_model() {
+        let approved = approval("mistral", "mistral-large-x");
+        let mut file = file_with_approved(&approved);
+        file.values.insert("MIO_AI_TASK_PROFILES".into(), r#"{"lesson":{"provider":"mistral","model":"mistral-large-x"}}"#.into());
+        let passed = catalog_with_candidates().with_approved(&file);
+        file.values.insert(LESSON_REASONING_KEY.into(), "medium".into());
+
+        // A new key: the approval no longer holds, and the replacement does not reason.
+        let mut replaced = file.clone();
+        set_key(&mut replaced, "MISTRAL_API_KEY", "another-synthetic-key");
+        let stale = catalog_with_candidates().with_approved(&replaced);
+        let mut form = AiForm::from_file(&replaced);
+        assert_eq!(form.lesson_reasoning, "medium");
+        let moved = form.move_stale_tasks(&stale, &replaced);
+        form.fit_lesson_reasoning(&stale);
+        assert_eq!(form.lesson_reasoning, "", "the replacement has no levels");
+
+        // The trial passes: the pair and its level are what the file says, so the level is no change to save.
+        assert!(form.return_moved(&moved, &passed).is_empty());
+        form.fit_lesson_reasoning(&passed);
+        assert_eq!(form.lesson_reasoning, "medium");
+        assert!(form.changes(&file).iter().all(|change| change.key != LESSON_REASONING_KEY), "{:?}", form.changes(&file));
+    }
+
+    #[test]
     fn a_task_with_nowhere_to_move_stays_and_the_problem_says_why() {
         // The only selectable pair serves Frågor and Vardag; the stale approval is the lesson pair.
         let catalog = Catalog::parse(&json!({ "models": [
@@ -1107,10 +1147,13 @@ mod tests {
         set_key(&mut file, "NVIDIA_API_KEY", NVIDIA_TEST_KEY);
         file.values.insert("MIO_AI_TASK_PROFILES".into(), r#"{"lesson":{"provider":"nvidia","model":"nemotron-x"}}"#.into());
         file.values.insert(APPROVED_CANDIDATES_KEY.into(), format!("nvidia=nemotron-x@{}", key_fingerprint("forra-nyckeln")));
+        file.values.insert(LESSON_REASONING_KEY.into(), "high".into());
         let catalog = catalog.with_approved(&file);
         let mut form = AiForm::from_file(&file);
         let moved = form.move_stale_tasks(&catalog, &file);
         assert!(moved.is_empty(), "nothing may serve lessons: {moved:?}");
+        form.fit_lesson_reasoning(&catalog);
+        assert_eq!(form.lesson_reasoning, "high", "kept for the trial that brings the model back");
         assert_eq!(form.pair_for("lesson"), &("nvidia".into(), "nemotron-x".into()));
         assert_eq!(
             form.problems(&catalog, &file),
