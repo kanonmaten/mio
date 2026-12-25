@@ -487,6 +487,8 @@ final class MioAnalysisCoordinator {
                     self.worker = nil; self.workerMode = nil; self.isWorking = false; self.activeSessionID = nil
                 }
             }
+            // True once everyday text has met a wrong setup on the PC: it then waits for the lessons.
+            var everydayGoesLast = false
             do {
                 while self.enabled, self.generation == token, !self.queue.isEmpty {
                     try Task.checkCancellation()
@@ -498,7 +500,7 @@ final class MioAnalysisCoordinator {
                           let connection = self.connection, try await self.connectionStillMatches(connection, token: token)
                     else { throw MioCloudError.changedConfiguration }
                     guard !self.queue.isEmpty else { break }
-                    self.promoteDueEverydayText()
+                    if !everydayGoesLast { self.promoteDueEverydayText() }
                     let work = self.queue.removeFirst()
                     // Marks the part as taken during the connection check too, so the notes button
                     // cannot queue it a second time.
@@ -589,10 +591,13 @@ final class MioAnalysisCoordinator {
                             continue
                         }
                         // The other way round: a wrong everyday task must not take the waiting
-                        // lesson notes with it. With no lesson in the queue AI stops and says why.
+                        // lesson notes with it. The text stays in the queue behind them, and with no
+                        // lesson left it is tried again, or AI stops and says why.
                         if work.request.mode == .everyday, case MioCloudError.gateway(_, .taskConfigurationInvalid) = error,
                            self.generation == token, self.enabled, self.queue.contains(where: { $0.request.mode == .lesson }) {
-                            self.queue.removeAll { $0.request.mode == .everyday }
+                            everydayGoesLast = true
+                            let everyday = [work] + self.queue.filter { $0.request.mode == .everyday }
+                            self.queue = self.queue.filter { $0.request.mode == .lesson } + everyday
                             self.isWorking = false; self.activeSessionID = nil
                             continue
                         }

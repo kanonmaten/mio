@@ -757,12 +757,13 @@ final class MioAnalysisCoordinatorContextTests: XCTestCase {
         let assistant = assistant(self)
         var clock = Date.now
         var sent: [MioCaptureMode] = []
+        var everydayChecks = 0
         let coordinator = MioAnalysisCoordinator(loadConnection: { syntheticCloudConnection() }, configurationMatches: { _ in true },
             prepareConnection: { connection, task in
-                if task == .everyday { throw MioCloudError.gateway(422, .taskConfigurationInvalid) }
+                if task == .everyday { everydayChecks += 1; throw MioCloudError.gateway(422, .taskConfigurationInvalid) }
                 return try await syntheticPreparedConnection(connection, task: task)
             },
-            send: { request, _ in sent.append(request.mode); throw CancellationError() },
+            send: { request, _ in sent.append(request.mode); throw MioCloudError.gateway(422, .taskConfigurationInvalid) },
             wait: { clock.addTimeInterval($0) }, now: { clock })
         defer { coordinator.disable() }
         try await coordinator.enable(existingSessions: [], task: .lesson)
@@ -772,9 +773,11 @@ final class MioAnalysisCoordinatorContextTests: XCTestCase {
             transcripts: [TranscriptSegment(createdAt: clock, text: "Del ett.", containsMio: false)], captureMode: .lesson)
         coordinator.summarizeLesson(lesson, assistant: assistant)
         coordinator.finishEveryday(nil, assistant: assistant)
-        for _ in 0..<40_000 { if !sent.isEmpty || !coordinator.enabled { break }; await Task.yield() }
-        XCTAssertEqual(sent.first, .lesson, "the lesson is still sent")
-        XCTAssertTrue(coordinator.enabled)
+        for _ in 0..<40_000 { if !coordinator.enabled { break }; await Task.yield() }
+        XCTAssertEqual(sent, [.lesson], "the lesson is still sent")
+        XCTAssertEqual(everydayChecks, 2, "the everyday text was kept and tried again after the lesson")
+        XCTAssertFalse(coordinator.enabled, "with no lesson left AI stops and says why")
+        XCTAssertNotNil(coordinator.errorMessage)
     }
 
     /// The export holds the snapshot while the answer is refused; the part is marked afterwards.

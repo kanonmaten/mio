@@ -311,11 +311,11 @@ enum MioDirectCommandGrammar {
             return resolved(hour: hour, minute: groups[1].flatMap { Int($0) } ?? 0, isExact: digits.hasPrefix("0"), in: lower)
         }
         // A bare dot is also how prices, chapters and dates are written, so it counts only right
-        // after a day, a part of a day or "vid", and not when the second half could be a month
-        // ("fredag 14.12").
-        if let groups = captures(#"\b(?:vid|i\s?dag|i\s?(?:över)?morgon|i\s?kväll|bitti|(?:för|efter)middag(?:en)?|kväll(?:en)?|morgonen|(?:mån|tis|ons|tors|fre|lör|sön)dag(?:en|s?kväll(?:en)?|s?\s?morgon(?:en)?)?)\s+(\d{1,2})\.(\d{2})(?![\d.]|\s*(?:kr|kronor|procent|%))"#, lower),
-           let digits = groups[0], let hour = Int(digits), let minute = groups[1].flatMap({ Int($0) }) {
-            guard minute == 0 || minute > 12 else { return .unreadable }
+        // after a day, a part of a day or "vid". Right after a day the second half could also be a
+        // month ("fredag 14.12"); after "bitti" or "kväll" it is always a time.
+        if let groups = captures(#"\b(?:(bitti|\p{L}*(?:för|efter)middag(?:en)?|\p{L}*kväll(?:en)?|morgonen|(?:mån|tis|ons|tors|fre|lör|sön)dags?\s?morgon(?:en)?)|vid|i\s?dag|i\s?(?:över)?morgon|(?:mån|tis|ons|tors|fre|lör|sön)dag(?:en)?)\s+(\d{1,2})\.(\d{2})(?![\d.]|\s*(?:kr|kronor|procent|%))"#, lower),
+           let digits = groups[1], let hour = Int(digits), let minute = groups[2].flatMap({ Int($0) }) {
+            guard groups[0] != nil || minute == 0 || minute > 12 else { return .unreadable }
             return resolved(hour: hour, minute: minute, isExact: digits.hasPrefix("0"), in: lower)
         }
         if let groups = captures(#"\b(?:klockan|kl\.?)\s+(\p{L}+)(?:\s+(?:och\s+)?(noll\s+noll|femton|tjugo|trettio|fyrtio|fyrtiofem|femtio)"# + phraseEnd + ")?", lower),

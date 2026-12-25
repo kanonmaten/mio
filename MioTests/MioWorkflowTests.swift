@@ -331,7 +331,8 @@ final class MioWorkflowTests: XCTestCase {
             let assistant = MioAssistantViewModel(repository: MioAssistantRepository(storageURL: root.appendingPathComponent("assistant.json")))
             let content = MioContentViewModel(repository: MioContentRepository(storageURL: root.appendingPathComponent("content.json")))
             let workflow = MioWorkflowCoordinator(capture: capture, content: content, assistant: assistant,
-                analysis: MioAnalysisCoordinator(), journal: MioDeletionJournal(storageURL: root.appendingPathComponent("operations.json")),
+                analysis: MioAnalysisCoordinator(isWanted: { false }),
+                journal: MioDeletionJournal(storageURL: root.appendingPathComponent("operations.json")),
                 diagnostics: MioDiagnosticsRepository(storageURL: root.appendingPathComponent("diagnostics.json")),
                 systemActions: MioSystemActionPort(cancel: { _ in .success }, removeAll: { .success }),
                 clearCredentials: {}, pendingLessonDefaults: defaults)

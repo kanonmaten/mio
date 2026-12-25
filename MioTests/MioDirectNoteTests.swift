@@ -73,10 +73,18 @@ final class MioDirectNoteTests: XCTestCase {
         XCTAssertEqual(command("Mio, kom ihåg att träna i morgon kväll klockan sju")?.date, date(day: 19, hour: 19))
         XCTAssertEqual(command("Mio, kom ihåg att träna klockan nio på kvällen")?.date, date(day: 18, hour: 21))
         XCTAssertEqual(command("Mio, kom ihåg filmen på fredag kväll klockan åtta")?.date, date(day: 20, hour: 20))
-        for (words, day, hour) in [("på fredag kväll 19.30", 20, 19), ("på fredagen 14.30", 20, 14), ("i morgon kväll 19.30", 19, 19),
-                                   ("i morgon bitti 07.30", 19, 7), ("på fredag morgon 07.30", 20, 7), ("i övermorgon 14.30", 20, 14)] {
-            XCTAssertEqual(command("Mio, kom ihåg att ringa mormor \(words)")?.date, date(day: day, hour: hour, minute: 30), words)
+        for (words, day, hour, minute) in [
+            ("på fredag kväll 19.30", 20, 19, 30), ("på fredagen 14.30", 20, 14, 30), ("i morgon kväll 19.30", 19, 19, 30),
+            ("i morgon bitti 07.30", 19, 7, 30), ("på fredag morgon 07.30", 20, 7, 30), ("i övermorgon 14.30", 20, 14, 30),
+            // After a part of the day the second half is never a month.
+            ("i morgon bitti 07.05", 19, 7, 5), ("på fredagskväll 19.10", 20, 19, 10), ("på fredag morgon 07.05", 20, 7, 5),
+        ] {
+            let read = command("Mio, kom ihåg att ringa mormor \(words)")
+            XCTAssertEqual(read?.date, date(day: day, hour: hour, minute: minute), words)
+            XCTAssertEqual(read?.hasTime, true, words)
+            XCTAssertEqual(read?.isTimeUncertain, false, words)
         }
+        XCTAssertEqual(command("Mio, kom ihåg att ringa mormor på fredag 14.12")?.isTimeUncertain, true, "could be 14 December")
         XCTAssertEqual(command("Mio, kom ihåg att gå ut med hunden i morgon klockan sex på morgonen")?.date, date(day: 19, hour: 6))
         XCTAssertEqual(command("Mio, kom ihåg medicinen i morgon bitti klockan sex")?.date, date(day: 19, hour: 6))
         XCTAssertEqual(command("Mio, kom ihåg bussen i morgon kl 06.30")?.date, date(day: 19, hour: 6, minute: 30))
@@ -354,10 +362,12 @@ final class MioDirectNoteTests: XCTestCase {
             XCTAssertEqual(read(cutSpeech([texts[0]])), texts[0], "nothing more was said: \(texts[0])")
             XCTAssertEqual(read(cutSpeech(texts, pause: 5)), texts[0], "too long a pause: \(texts[0])")
         }
-        for (first, second, joins) in [(1, 2, false), (1, 1, true), (nil, 2, true), (1, nil, true)] as [(Int?, Int?, Bool)] {
+        let joined = "Mio, kom ihåg att köpa mjölk Har du gjort läxan till fredag"
+        for (first, second, expected) in [(1, 2, "Mio, kom ihåg att köpa mjölk"), (1, 1, joined), (nil, 2, joined),
+                                          (1, nil, joined)] as [(Int?, Int?, String)] {
             var segments = cutSpeech(["Mio, kom ihåg att köpa mjölk", "Har du gjort läxan till fredag?"])
             segments[0].speaker = first; segments[1].speaker = second
-            XCTAssertEqual(read(segments) != "Mio, kom ihåg att köpa mjölk", joins, "speakers \(first ?? 0) and \(second ?? 0)")
+            XCTAssertEqual(read(segments), expected, "speakers \(first ?? 0) and \(second ?? 0)")
         }
         for texts in [["Mio, kom ihåg att köpa mjölk.", "På fredag ska vi på bio."], ["Jag såg Mio", "kom ihåg det"],
                       ["Vi ses sen", "på fredag"], ["Mio, kom ihåg att", "Mio, kom ihåg att köpa mjölk."]] {
@@ -435,6 +445,7 @@ final class MioDirectNoteTests: XCTestCase {
             f.capture.onCaptureStateChanged?(.off)
             for _ in 0..<2_000 { await Task.yield() }
             XCTAssertEqual(feedback, [expected], "once: \(text)")
+            XCTAssertEqual(f.capture.judgedInstructionID, session.transcripts.last?.id, "not judged again after resuming")
             XCTAssertEqual(reminders.saved.map(\.title), saved)
         }
     }
