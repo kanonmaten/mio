@@ -173,7 +173,7 @@ enum MioHealthCheck {
                                 action: .checkAgain)
         case .incompatible:
             return MioHealthRow(item: .computer, state: .problem,
-                                detail: "Mio på datorn behöver uppdateras. Gör det i Mio Kontroll på datorn.", action: .checkAgain)
+                                detail: "Mio på datorn behöver uppdateras. Kontrollera igen när det är gjort.", action: .checkAgain)
         case .unreachable:
             return MioHealthRow(item: .computer, state: .problem,
                                 detail: "Datorn svarar inte. Kontrollera att den är på och vaken.", action: .checkAgain)

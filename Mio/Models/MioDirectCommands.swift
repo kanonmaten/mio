@@ -127,6 +127,8 @@ enum MioDirectCommandGrammar {
         guard segment.speechContinues == true, endsInsideInstruction(text) else { return text }
         guard index + 1 < segments.count else { return nil }
         let next = segments[index + 1]
+        // Another person's answer is not the end of her instruction.
+        if let speaker = segment.speaker, let answering = next.speaker, speaker != answering { return text }
         let rest = next.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
         // Speech began within a second after the cut; anything later is another sentence. She may
         // also start over, and then the next part holds the whole instruction.
@@ -309,8 +311,9 @@ enum MioDirectCommandGrammar {
             return resolved(hour: hour, minute: groups[1].flatMap { Int($0) } ?? 0, isExact: digits.hasPrefix("0"), in: lower)
         }
         // A bare dot is also how prices, chapters and dates are written, so it counts only right
-        // after a day or "vid", and not when the second half could be a month ("fredag 14.12").
-        if let groups = captures(#"\b(?:vid|i\s?dag|i\s?(?:över)?morgon|i\s?kväll|i\s?eftermiddag|(?:mån|tis|ons|tors|fre|lör|sön)dag)\s+(\d{1,2})\.(\d{2})(?![\d.]|\s*(?:kr|kronor|procent|%))"#, lower),
+        // after a day, a part of a day or "vid", and not when the second half could be a month
+        // ("fredag 14.12").
+        if let groups = captures(#"\b(?:vid|i\s?dag|i\s?(?:över)?morgon|i\s?kväll|bitti|(?:för|efter)middag(?:en)?|kväll(?:en)?|morgonen|(?:mån|tis|ons|tors|fre|lör|sön)dag(?:en|s?kväll(?:en)?|s?\s?morgon(?:en)?)?)\s+(\d{1,2})\.(\d{2})(?![\d.]|\s*(?:kr|kronor|procent|%))"#, lower),
            let digits = groups[0], let hour = Int(digits), let minute = groups[1].flatMap({ Int($0) }) {
             guard minute == 0 || minute > 12 else { return .unreadable }
             return resolved(hour: hour, minute: minute, isExact: digits.hasPrefix("0"), in: lower)

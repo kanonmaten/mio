@@ -347,6 +347,10 @@ final class MioAnalysisCoordinator {
 
     /// True while detailed-note parts for this lesson are queued or a lesson part is in
     /// flight (a part leaves the queue before its connection check, hence the worker mode).
+    /// AI should run but has not started: at launch, or while the PC is out of reach. False when she
+    /// paused it herself or nothing is paired.
+    var isWaitingToStart: Bool { !enabled && isWanted() }
+
     func hasPendingLessonNotes(sessionID: UUID) -> Bool {
         enabled && (queue.contains { $0.session.id == sessionID && $0.request.mode == .lesson }
             || activeSessionID == sessionID || (worker != nil && workerMode == .lesson))
@@ -582,6 +586,14 @@ final class MioAnalysisCoordinator {
                             self.queue.removeAll { $0.request.mode == .lesson }
                             self.isWorking = false; self.activeSessionID = nil
                             self.status = "Lektionsanteckningarna väntar: AI för lektioner är fel inställd på datorn. Övrig AI fortsätter."
+                            continue
+                        }
+                        // The other way round: a wrong everyday task must not take the waiting
+                        // lesson notes with it. With no lesson in the queue AI stops and says why.
+                        if work.request.mode == .everyday, case MioCloudError.gateway(_, .taskConfigurationInvalid) = error,
+                           self.generation == token, self.enabled, self.queue.contains(where: { $0.request.mode == .lesson }) {
+                            self.queue.removeAll { $0.request.mode == .everyday }
+                            self.isWorking = false; self.activeSessionID = nil
                             continue
                         }
                         if work.request.mode == .everyday, needsSmaller || rejected,

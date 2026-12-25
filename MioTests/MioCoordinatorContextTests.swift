@@ -751,6 +751,32 @@ final class MioAnalysisCoordinatorContextTests: XCTestCase {
         XCTAssertFalse(coordinator.hasPendingLessonNotes(sessionID: lesson.id))
     }
 
+    /// The other way round: turning AI on from a lesson also queues everyday text, first in line.
+    @MainActor
+    func testAMisconfiguredEverydayTaskDoesNotStopWaitingLessonNotes() async throws {
+        let assistant = assistant(self)
+        var clock = Date.now
+        var sent: [MioCaptureMode] = []
+        let coordinator = MioAnalysisCoordinator(loadConnection: { syntheticCloudConnection() }, configurationMatches: { _ in true },
+            prepareConnection: { connection, task in
+                if task == .everyday { throw MioCloudError.gateway(422, .taskConfigurationInvalid) }
+                return try await syntheticPreparedConnection(connection, task: task)
+            },
+            send: { request, _ in sent.append(request.mode); throw CancellationError() },
+            wait: { clock.addTimeInterval($0) }, now: { clock })
+        defer { coordinator.disable() }
+        try await coordinator.enable(existingSessions: [], task: .lesson)
+        coordinator.observe(MioSession(transcripts: [TranscriptSegment(createdAt: clock, text: "Vi ses på torsdag.", containsMio: false)]),
+                            assistant: assistant)
+        let lesson = MioSession(startedAt: clock, endedAt: clock.addingTimeInterval(60),
+            transcripts: [TranscriptSegment(createdAt: clock, text: "Del ett.", containsMio: false)], captureMode: .lesson)
+        coordinator.summarizeLesson(lesson, assistant: assistant)
+        coordinator.finishEveryday(nil, assistant: assistant)
+        for _ in 0..<40_000 { if !sent.isEmpty || !coordinator.enabled { break }; await Task.yield() }
+        XCTAssertEqual(sent.first, .lesson, "the lesson is still sent")
+        XCTAssertTrue(coordinator.enabled)
+    }
+
     /// The export holds the snapshot while the answer is refused; the part is marked afterwards.
     @MainActor
     func testARejectedLessonPartWaitsForAnExport() async throws {
