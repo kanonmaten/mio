@@ -75,8 +75,13 @@ go_back() {
     set_revision "$current"
     rm -f "$trying"
     systemctl restart mio-transcription.service || true
-    "$script_dir/check.sh" --wait || true
+    # The new revision is to blame only when the old one starts again. A driver that stops both is
+    # no reason to skip it the next night.
+    if MIO_EXPECT_REVISION="$current" "$script_dir/check.sh" --wait && [[ -n $not_ready ]]; then
+        printf '%s\n' "$latest" >"$rejected"
+    fi
 }
+not_ready=""
 printf '%s\n' "$current" >"$trying"
 trap go_back EXIT
 set_revision "$latest"
@@ -97,6 +102,6 @@ if old:
 PY
     echo "Uppdaterad till ${latest:0:12}."
 else
-    printf '%s\n' "$latest" >"$rejected"
+    not_ready=1
     exit 1
 fi

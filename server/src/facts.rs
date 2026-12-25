@@ -333,8 +333,10 @@ pub fn follow_quote(text: &str, quote: &str) -> bool {
     let mut rest = text.to_owned();
     for (place, hour, minute) in written_times(text).into_iter().rev() {
         if quote_times.iter().any(|(_, h, m)| (*h, *m) == (hour, minute)) || says_time(&quote_pieces, hour, minute) {
-            // An ordinary word, so a name right after the time is still checked.
-            rest.replace_range(place, " klockslag ");
+            // An ordinary word, so a name right after the time is still checked. A hyphen stays
+            // next to it: "14.30-16" is a range, and a space there would make it minus 16.
+            let range = rest[place.end..].starts_with(['-', '−']);
+            rest.replace_range(place, if range { " klockslag" } else { " klockslag " });
         }
     }
     let text_words = words(&rest);
@@ -388,6 +390,9 @@ mod tests {
             assert!(!follow_quote("Provet börjar 15.30.", quote), "{quote}");
         }
         assert!(follow_quote("Provet är 13.00-14.30.", "provet är tretton noll noll till fjorton trettio"));
+        assert!(follow_quote("Provet är 14.30-16.", "provet är 14.30-16"));
+        assert!(follow_quote("Provet är 8.15-10.", "provet är åtta femton till tio"));
+        assert!(!follow_quote("Provet är 14.30-17.", "provet är 14.30-16"));
         assert!(follow_quote("Bussen går 8.05.", "bussen går åtta noll fem"));
         assert!(follow_quote("Provet börjar 14.00.", "provet börjar klockan fjorton"));
         assert!(!follow_quote("Provet börjar 14.30.", "gör uppgift fjorton och trettio"));
