@@ -174,11 +174,12 @@ step "Väntar på att modellen laddas (högst 5 min)"
 step "Senaste Pianissimo-version"
 # A model that could not be updated does not stop the install, as long as the service answers with
 # the one the settings name. An old model still in memory would hide settings that point to one that
-# cannot start. If it does not answer, check.sh says why and the install stops here.
-if ! sudo "$app_dir/update-model.sh"; then
-    MIO_EXPECT_REVISION="$(sudo sed -n 's/^MIO_MODEL_REVISION=//p' "$config")" "$app_dir/check.sh" --wait
-    echo "Modellen uppdaterades inte. Tjänsten fortsätter med den version den hade."
-fi
+# cannot start. The answer is asked for after a good run too: a damaged update-from lets the step
+# above pass without one. If it does not come, check.sh says why and the install stops here.
+updated=1
+sudo "$app_dir/update-model.sh" || updated=0
+MIO_EXPECT_REVISION="$(sudo sed -n 's/^MIO_MODEL_REVISION=//p' "$config")" "$app_dir/check.sh" --wait
+[ "$updated" -eq 1 ] || echo "Modellen uppdaterades inte. Tjänsten fortsätter med den version den hade."
 
 # The commit this was installed from; Mio Kontroll compares it with the repo to show updates.
 if commit="$(git -C "$source_dir" rev-parse HEAD 2>/dev/null)"; then
