@@ -331,7 +331,8 @@ final class MioWorkflowTests: XCTestCase {
             let assistant = MioAssistantViewModel(repository: MioAssistantRepository(storageURL: root.appendingPathComponent("assistant.json")))
             let content = MioContentViewModel(repository: MioContentRepository(storageURL: root.appendingPathComponent("content.json")))
             let workflow = MioWorkflowCoordinator(capture: capture, content: content, assistant: assistant,
-                analysis: MioAnalysisCoordinator(), journal: MioDeletionJournal(storageURL: root.appendingPathComponent("operations.json")),
+                analysis: MioAnalysisCoordinator(isWanted: { false }),
+                journal: MioDeletionJournal(storageURL: root.appendingPathComponent("operations.json")),
                 diagnostics: MioDiagnosticsRepository(storageURL: root.appendingPathComponent("diagnostics.json")),
                 systemActions: MioSystemActionPort(cancel: { _ in .success }, removeAll: { .success }),
                 clearCredentials: {}, pendingLessonDefaults: defaults)
@@ -362,6 +363,7 @@ final class MioWorkflowTests: XCTestCase {
         }
         XCTAssertEqual(second.assistant.lessons.map(\.sessionID), [session.id])
         XCTAssertFalse(second.workflow.pendingLessonIDs.contains(session.id))
+        XCTAssertNil(defaults.stringArray(forKey: MioWorkflowCoordinator.lessonNotesKey), "AI is not wanted here, so no notes are promised")
     }
 
     /// iOS may close the app during a lesson. The next launch ends the session, and has to register
@@ -388,12 +390,17 @@ final class MioWorkflowTests: XCTestCase {
         let assistant = MioAssistantViewModel(repository: MioAssistantRepository(storageURL: root.appendingPathComponent("assistant.json")))
         let content = MioContentViewModel(repository: MioContentRepository(storageURL: root.appendingPathComponent("content.json")))
         let workflow = MioWorkflowCoordinator(capture: capture, content: content, assistant: assistant,
-            analysis: MioAnalysisCoordinator(), journal: MioDeletionJournal(storageURL: root.appendingPathComponent("operations.json")),
+            analysis: MioAnalysisCoordinator(isWanted: { true }),
+            journal: MioDeletionJournal(storageURL: root.appendingPathComponent("operations.json")),
             diagnostics: MioDiagnosticsRepository(storageURL: root.appendingPathComponent("diagnostics.json")),
             systemActions: MioSystemActionPort(cancel: { _ in .success }, removeAll: { .success }),
             clearCredentials: {}, pendingLessonDefaults: defaults)
         await workflow.bootstrap()
         for _ in 0..<10_000 { if assistant.lessons.count == 2, workflow.pendingLessonIDs.isEmpty { break }; await Task.yield() }
+        // AI starts after this, so the notes have to be remembered or nobody asks for them.
+        XCTAssertFalse(workflow.analysis.enabled)
+        XCTAssertEqual(Set(defaults.stringArray(forKey: MioWorkflowCoordinator.lessonNotesKey) ?? []),
+                       [lesson.id.uuidString, waiting.id.uuidString])
         XCTAssertEqual(Set(assistant.lessons.map(\.sessionID)), [lesson.id, waiting.id])
         XCTAssertNotNil(capture.session(id: lesson.id)?.endedAt)
         XCTAssertTrue(workflow.pendingLessonIDs.isEmpty)

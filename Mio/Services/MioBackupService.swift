@@ -93,7 +93,7 @@ enum MioBackupError: Error, Equatable, LocalizedError, CaseIterable {
         switch self {
         case .notPaired: "Datorn är inte parad. Para den under Inställningar → Avancerat → Parning."
         case .keychainLocked: "Mio kunde inte läsa parningen eftersom telefonen var låst. Lås upp telefonen och försök igen; parningen och AI är som förut."
-        case .unsupported: "Datorn tar inte emot säkerhetskopior än. Uppdatera Mio på datorn i Mio Kontroll."
+        case .unsupported: "Datorn tar inte emot säkerhetskopior än. Uppdatera Mio på datorn och försök igen."
         case .capturing: "Mio lyssnar just nu. Stoppa lyssningen och försök igen."
         case .dataBusy: "Mio arbetar med dina data just nu. Vänta en stund och försök igen."
         case .unauthorized: "Datorn kände inte igen telefonen. Para om den under Inställningar → Avancerat → Parning."

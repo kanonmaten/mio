@@ -88,6 +88,9 @@ final class MioViewModel {
     @ObservationIgnored var onSilenceNotice: ((MioSilenceNotice) -> Void)?
     /// Two short or one long vibration after "Mio, kom ihåg/notera"; the app sets the native player.
     @ObservationIgnored var directFeedback: @MainActor (MioDirectFeedback) -> Void = { _ in }
+    /// The unfinished instruction that was read as it stood when listening ended. What she says after
+    /// resuming must not have it judged, and vibrated for, a second time.
+    @ObservationIgnored var judgedInstructionID: UUID?
     /// A sentence when no capture or lesson may start, or nil. Set by the workflow: while a chosen
     /// backup copy waits for the restart, anything recorded would be replaced at the next launch.
     @ObservationIgnored var captureBlocker: @MainActor () -> String? = { nil }
@@ -1060,7 +1063,8 @@ final class MioViewModel {
         let last = segments.count - 1
         var texts = [MioDirectCommandGrammar.instructionText(at: last, in: segments)]
         // The part before this one was waiting for it.
-        if last > 0, MioDirectCommandGrammar.instructionText(at: last - 1, in: Array(segments[..<last])) == nil {
+        if last > 0, segments[last - 1].id != judgedInstructionID,
+           MioDirectCommandGrammar.instructionText(at: last - 1, in: Array(segments[..<last])) == nil {
             texts.append(MioDirectCommandGrammar.instructionText(at: last - 1, in: segments))
         }
         // Judged together: she may break off and start over, and then only the second attempt counts.

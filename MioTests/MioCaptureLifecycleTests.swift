@@ -30,7 +30,9 @@ final class MioCaptureLifecycleTests: XCTestCase {
     @MainActor
     func testTheNotUnderstoodVibrationWaitsForTheRestOfTheInstruction() async throws {
         // The third time she starts over with a whole instruction, and only that one counts.
-        for (second, expected) in [("köpa mjölk.", 0), ("att.", 1), ("Mio, kom ihåg att köpa mjölk.", 0)] {
+        // The last one was already judged when she paused, so what she says later vibrates no more.
+        for (second, judged, expected) in [("köpa mjölk.", false, 0), ("att.", false, 1),
+                                           ("Mio, kom ihåg att köpa mjölk.", false, 0), ("att.", true, 0)] {
             let fixture = fixture()
             defer { try? FileManager.default.removeItem(at: fixture.root) }
             var handlers: MioCaptureHandlers?
@@ -57,6 +59,7 @@ final class MioCaptureLifecycleTests: XCTestCase {
             XCTAssertEqual(model.currentSession?.transcripts.map(\.text), ["Mio, kom ihåg"])
             XCTAssertEqual(model.currentSession?.transcripts.last?.speechContinues, true)
             XCTAssertTrue(feedback.isEmpty, "she is still talking")
+            if judged { model.judgedInstructionID = model.currentSession?.transcripts.last?.id }
             try await deliver([.init(text: second, start: 0.2, end: 1.0)], at: 2)
             XCTAssertNil(model.currentSession?.transcripts.last?.speechContinues)
             XCTAssertEqual(feedback.count, expected, second)

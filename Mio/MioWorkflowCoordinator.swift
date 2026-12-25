@@ -756,10 +756,14 @@ final class MioWorkflowCoordinator {
     /// Queues detailed notes for an ended lesson and remembers it until the notes are complete.
     func requestLessonNotes(_ session: MioSession, userInitiated: Bool) {
         analysis.summarizeLesson(session, assistant: assistant)
-        guard analysis.hasPendingLessonNotes(sessionID: session.id) else { return }
+        let isQueued = analysis.hasPendingLessonNotes(sessionID: session.id)
+        // A lesson cut off by a closed app is registered at launch, before AI has started. It is
+        // remembered here, and `resumeUnfinishedLessonNotes` queues it once AI runs. A lesson that
+        // ends while she has paused AI is not: there she asks for the notes herself.
+        guard isQueued || analysis.isWaitingToStart else { return }
         var stored = storedLessonNotes()
         if !stored.contains(session.id) { stored.append(session.id); storeLessonNotes(stored) }
-        if userInitiated { onLessonNotesStarted?(session.id) }
+        if isQueued, userInitiated { onLessonNotesStarted?(session.id) }
     }
 
     /// Re-queues listed lessons whose notes are still incomplete and drops finished or
@@ -962,6 +966,7 @@ final class MioWorkflowCoordinator {
     private func readWaitingInstruction(in session: MioSession, vibrates: Bool) {
         let last = session.transcripts.count - 1
         guard last >= 0, MioDirectCommandGrammar.instructionText(at: last, in: session.transcripts) == nil else { return }
+        capture.judgedInstructionID = session.transcripts[last].id
         if MioDirectCommandGrammar.understandsNothing(in: [session.transcripts[last].displayText]) {
             if vibrates { capture.directFeedback(.notUnderstood) }
         } else {
