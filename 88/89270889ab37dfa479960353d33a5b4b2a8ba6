@@ -1,0 +1,39 @@
+CHANGELOG.md
+  s_24c2053db3df0b::t_04ea982e0f8aea 45
+Mio/MioAnalysisCoordinator.swift
+  s_24c2053db3df0b::t_06baf40a6aa018 350-353,591-598
+Mio/MioViewModel.swift
+  s_24c2053db3df0b::t_40f76c2ce158e4 91-93,1066-1067
+Mio/MioWorkflowCoordinator.swift
+  s_24c2053db3df0b::t_df35e444152319 759-763,766,969
+Mio/Models/MioDirectCommands.swift
+  s_24c2053db3df0b::t_650c7df17d5453 130-131,314-316
+Mio/Models/MioHealthCheck.swift
+  s_24c2053db3df0b::t_cfacb1347c29ec 176
+Mio/Services/MioBackupService.swift
+  s_24c2053db3df0b::t_b520814caace67 96
+MioTests/MioCaptureLifecycleTests.swift
+  s_24c2053db3df0b::t_ef6326b40a4d9d 33-35,62
+MioTests/MioCoordinatorContextTests.swift
+  s_24c2053db3df0b::t_29e7cc143a5186 754-779
+MioTests/MioDirectNoteTests.swift
+  s_24c2053db3df0b::t_041b188c2b5bfe 76-79,357-361
+MioTests/MioWorkflowTests.swift
+  s_24c2053db3df0b::t_512a8f670b2adc 365,392-393,399-402
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8889270889ab37dfa479960353d33a5b4b2a8ba6",
+  "prompts": {},
+  "sessions": {
+    "s_24c2053db3df0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "135a5027-a731-46da-b912-9853f2e94330",
+        "model": "unknown"
+      },
+      "human_author": "Kanonmaten <86723077+kanonmaten@users.noreply.github.com>"
+    }
+  }
+}
