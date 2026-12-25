@@ -1,6 +1,25 @@
 # Bygg- och teststatus
 
-Senast uppdaterad **2026-12-08**. Version **0.10.0, ej släppt** (hette 0.9.1 till 2026-11-21) (0.9.0 är revisionen `8f90ddc`, ej taggad). Den här filen innehåller bara vad som faktiskt är kontrollerat. Äldre poster finns i Git-historiken (`git log -- docs/STATUS.md`). [Ändringsloggen](../CHANGELOG.md) beskriver vad koden gör; [helhetstestet](TESTPLAN_HELHET.md) beskriver acceptansproven.
+Senast uppdaterad **2026-12-25**. Version **0.10.0, ej släppt** (hette 0.9.1 till 2026-11-21) (0.9.0 är revisionen `8f90ddc`, ej taggad). Den här filen innehåller bara vad som faktiskt är kontrollerat. Äldre poster finns i Git-historiken (`git log -- docs/STATUS.md`). [Ändringsloggen](../CHANGELOG.md) beskriver vad koden gör; [helhetstestet](TESTPLAN_HELHET.md) beskriver acceptansproven.
+
+## Granskningen av hela Mio, 2026-12-25
+
+[MIO-145](https://linear.app/kanonmaten/issue/MIO-145): hela repot lästes mot planen, och felen rättades i PR [#110](https://github.com/kanonmaten/mio/pull/110) till [#140](https://github.com/kanonmaten/mio/pull/140). Kontrollerna nedan är gjorda på `f7d5e58`, som innehåller alla rättningar. De lokala kördes på utvecklardatorn med Windows 11.
+
+| Kontroll | Resultat |
+|---|---|
+| `server/` | 181 tester godkända, 0 misslyckade. Clippy utan fynd. |
+| `control/` | 183 tester godkända, 0 misslyckade. Clippy utan fynd. |
+| `transcription-server/` | 136 tester godkända. Ruff utan fynd. |
+| `tools/` | 18 tester godkända. Clippy utan fynd. |
+| `mio-verify swift-core` | 494 tester, 0 fel. |
+| `mio-verify project` | 348 kontroller, 0 fel. |
+| Bygg Mio IPA med `uitester` och `diagnostik` | [Körning 51696742664](https://github.com/kanonmaten/mio/actions/runs/51696742664): 507 enhetstester och 4 UI-tester i simulatorn, 0 fel. Den strikta samtidighetskontrollen gav inga relevanta varningar. |
+| Verifiera Mio på Linux | [Körning 51696676738](https://github.com/kanonmaten/mio/actions/runs/51696676738): båda jobben godkända. |
+| Verifiera gatewayen på Windows | [Körning 51696745886](https://github.com/kanonmaten/mio/actions/runs/51696745886): båda jobben godkända, även rökprovet av tjänsten. |
+| Installationerna på datorn | **Inte provat.** Inget av de tre installationsskripten är kört i sin helhet efter rättningarna. Listan står i [MIO-138](https://linear.app/kanonmaten/issue/MIO-138). |
+| Telefonen | **Inte provat.** Listan står i [MIO-139](https://linear.app/kanonmaten/issue/MIO-139). |
+| Riktiga modellanrop | **Inte gjorda.** Alla svar från AI i testerna är påhittade. |
 
 ## Bedrocks priser och kreditmätaren, 2026-12-08
 
